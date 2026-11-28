@@ -1,6 +1,6 @@
 # 工作区写入
 
-观澜对外承诺「不写入、不移动用户的业务文件」，但这不是绝对的。有六条路径会写用户的文件，每一条都带护栏：乐观并发、路径沙箱、人工确认、回收站而非删除、原稿留档。新增任何会写用户文件的路径，都必须挂上同一套护栏。
+观澜对外承诺「不写入、不移动用户的业务文件」，但这不是绝对的。有七条路径会写用户的文件，每一条都带护栏：乐观并发、路径沙箱、人工确认、回收站而非删除、原稿留档。新增任何会写用户文件的路径，都必须挂上同一套护栏。
 
 ## 职责与事实来源
 
@@ -9,6 +9,7 @@
 | 文件与文件夹操作 | 重命名、移动、新建文件夹与文档、移入回收站 | 唯一写线程，经 `FileOpCommand`、`FolderOpCommand`、`BatchFileOpCommand` | [`index/file_ops.rs`](../../native/crates/guanlan-core/src/index/file_ops.rs) |
 | 决策拍板回写 | 就地把 `[P1 - 待确认]` 改成已确认并填上确认人与日期 | 唯一写线程，`JobKind::DecisionWriteback` | [`index/writeback.rs`](../../native/crates/guanlan-core/src/index/writeback.rs) |
 | 智能体草案采纳 | 用草案内容替换工作树里的正式定稿 | 唯一写线程，`JobKind::AdoptDraft` | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs) 的 `execute_adopt` |
+| 拍板入宪（长期记忆） | 把已确认决策追加为记忆载体（AGENTS.md / CLAUDE.md）里的一条铁律；载体不存在时新建根级 AGENTS.md 模板 | 唯一写线程，拍板回写任务内按 `inscribe_memory` 旗标执行 | [`index/memory_inscribe.rs`](../../native/crates/guanlan-core/src/index/memory_inscribe.rs) |
 | MCP 宿主配置 | 在工作区根写 `.mcp.json` 或 `.cursor/mcp.json` | HTTP 处理器 `mcp_host_config`，直接落盘 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 | 桌面壳保存回写 | 决策回执表单保存 | Tauri 命令 `save_workspace_file` | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
 | 外部文件导入 | 把工作区外的文件复制进工作区内的指定目录 | Tauri 命令 `import_external_files` → `import_external_files_impl` | [`guanlan-desktop/src/system_bridge.rs`](../../native/crates/guanlan-desktop/src/system_bridge.rs) |
@@ -62,7 +63,8 @@
 
 | 护栏 | 拦什么 | 哪些路径有 |
 | --- | --- | --- |
-| `require_active_writable` | 开了只读保护的项目 | 文件操作、文件夹操作、批量操作、新建文档、桌面壳保存回写、拍板回写、草案采纳、写 MCP 宿主配置 |
+| `require_active_writable` | 开了只读保护的项目 | 文件操作、文件夹操作、批量操作、新建文档、桌面壳保存回写、拍板回写、草案采纳、写 MCP 宿主配置、拍板入宪 |
+| 隐式锚幂等 | 同一条决策重复入宪 | 拍板入宪（条目行的 `<!-- guanlan-decision:<id> -->` 已存在即跳过） |
 | `cross_write_preflight` | 属于只读挂载区的文件 | 单文件的重命名、移动、回收站与批量操作 |
 | `ensure_not_archived` | 已归档的文档 | 拍板回写、提交草案、采纳草案 |
 | 沙箱（词法 + 磁盘） | 越出工作区、经过符号链接的路径 | 全部写路径 |
@@ -72,6 +74,15 @@
 | 原稿留档 | 采纳后无法回滚 | 草案采纳 |
 
 只读保护覆盖全部会落盘的写路径（拍板回写、草案采纳与写 MCP 宿主配置的实写分支也已挂 `require_active_writable`；MCP 宿主配置的 `dry_run` 预览不落盘、不受此护栏拦截）。
+
+### 拍板入宪（长期记忆）
+
+1. 拍板回写成功后，若任务带 `inscribe_memory` 旗标，在同一写线程内执行 `apply_memory_inscription`。
+2. 载体定位：根级 AGENTS.md → 任意深度 AGENTS.md → CLAUDE.md；都没有则在根目录新建 AGENTS.md 并写入确定性模板（标题、说明、空小节），**不编造规则条目**。
+3. CAS：磁盘内容哈希必须等于载体最新版本的 `content_hash`，不等即返回冲突且**不写文件**（进 job report `memory.cas_conflict`）。
+4. 幂等：条目行带 `<!-- guanlan-decision:<decision_id> -->` 隐式锚，已存在直接返回 `already_present`。
+5. 小节定位：`## 架构与工程决策` 存在则插到该小节末尾（下一个 `## ` 之前），缺失则文末新建小节。
+6. 落盘后走 `reconcile_paths` 单路径对账，产生新版本；自写不产生回环版本（哈希幂等机制）。
 
 ## 约束与失败行为
 

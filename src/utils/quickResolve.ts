@@ -20,6 +20,7 @@ export interface QuickResolveInput {
   effectiveScope?: string;
   effectiveDate?: string;
   note?: string;
+  inscribeMemory?: boolean;
 }
 
 export type QuickResolveOutcome = 'ok' | 'conflict' | 'error';
@@ -60,6 +61,7 @@ export async function runQuickResolve(
     effectiveDate: input.effectiveDate ?? '',
     note: input.note ?? '',
   });
+  if (input.inscribeMemory) payload.inscribe_memory = true;
   const accepted = await postDecisionResolve(statementId, payload);
   if (!accepted.ok) return 'error';
 

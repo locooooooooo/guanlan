@@ -6,6 +6,7 @@ import type {
   BriefResolvedEntry,
 } from '../utils/homeBrief';
 import type { WorkBurst } from '../utils/sessionBursts';
+import type { MemoryRuleWall } from '../utils/memoryRules';
 import type { DecisionAssertion } from '../types/guanlan';
 import QuickResolveForm from './QuickResolveForm';
 import { STAGE_ACCENT } from '../utils/taskPackages';
@@ -292,6 +293,7 @@ function IterationCard(props: {
 function MemoryCard(props: {
   principleCount: number;
   entries: BriefMemoryEntry[];
+  ruleWall: MemoryRuleWall;
   onOpenDecision: (decisionId: string) => void;
   onOpenDoc: (fileId: string) => void;
 }) {
@@ -315,6 +317,38 @@ function MemoryCard(props: {
         }
       />
       <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2">
+        {props.ruleWall.activeCount > 0 && (
+          <details data-memory-rule-wall="" className="rounded-xl border border-border/70 bg-card px-3 py-2">
+            <summary className="cursor-pointer text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--ink-strong)]">
+              现行铁律 {props.ruleWall.activeCount} 条
+              {props.ruleWall.newThisWeek > 0 && (
+                <span className="ml-1.5 rounded-full bg-[color:color-mix(in_srgb,var(--sem-memory)_14%,transparent)] px-1.5 py-0.5 text-[10px] leading-none font-medium text-[color:var(--sem-memory-ink)]">
+                  本周新增 {props.ruleWall.newThisWeek}
+                </span>
+              )}
+            </summary>
+            <ul className="mt-1.5 space-y-1">
+              {props.ruleWall.rules
+                .filter((rule) => !rule.deprecated)
+                .slice(0, 8)
+                .map((rule) => (
+                  <li
+                    key={rule.key}
+                    data-memory-rule={rule.key}
+                    className="line-clamp-2 text-[11.5px] leading-4 text-[color:var(--ink-soft)]"
+                    title={`${rule.path}#L${rule.line}`}
+                  >
+                    {rule.text}
+                  </li>
+                ))}
+            </ul>
+            {props.ruleWall.unreadable.length > 0 && (
+              <p className="mt-1.5 text-[10.5px] leading-4 text-[color:var(--ink-faint)]">
+                另有 {props.ruleWall.unreadable.length} 份载体正文未就绪，条目未计入
+              </p>
+            )}
+          </details>
+        )}
         {props.entries.length === 0 && (
           <p className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
             近两日无新增记忆。拍板确认后会自动沉淀为长期记忆。
@@ -359,6 +393,7 @@ export const HomeBriefCards: React.FC<{
   iterationWindowLabel: string;
   principleCount: number;
   memoryEntries: BriefMemoryEntry[];
+  ruleWall: MemoryRuleWall;
   decisions: readonly DecisionAssertion[];
   onOpenDecision: (decisionId: string) => void;
   onQuickResolved?: (p: {
@@ -388,6 +423,7 @@ export const HomeBriefCards: React.FC<{
       <MemoryCard
         principleCount={props.principleCount}
         entries={props.memoryEntries}
+        ruleWall={props.ruleWall}
         onOpenDecision={props.onOpenDecision}
         onOpenDoc={props.onOpenDoc}
       />

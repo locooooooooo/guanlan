@@ -44,6 +44,7 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
   const [decisionText, setDecisionText] = useState('');
   const [confirmer, setConfirmer] = useState(lastConfirmer);
   const [note, setNote] = useState('');
+  const [inscribeMemory, setInscribeMemory] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<QuickResolveOutcome | null>(null);
 
@@ -64,6 +65,7 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
         decision: chosen,
         confirmer: confirmer.trim(),
         note: note.trim(),
+        inscribeMemory,
       },
       decisions
     );
@@ -143,6 +145,16 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
         placeholder="批注（可选）"
         className="w-full rounded-md border border-border/70 bg-card px-2 py-1 text-[12px] leading-4 text-[color:var(--ink-soft)] outline-none focus:border-[color:var(--btn-secondary-border-hover)]"
       />
+      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] leading-4 text-[color:var(--ink-soft)]">
+        <input
+          type="checkbox"
+          data-quick-resolve-inscribe=""
+          checked={inscribeMemory}
+          onChange={(e) => setInscribeMemory(e.target.checked)}
+          className="size-3 cursor-pointer accent-[color:var(--sem-memory)]"
+        />
+        <span>同步写入项目长期记忆（AGENTS.md）</span>
+      </label>
       {outcome && (
         <p
           data-quick-resolve-outcome={outcome}

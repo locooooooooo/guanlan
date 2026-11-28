@@ -35,6 +35,7 @@ use guanlan_core::index::file_ops::{
     MoveFileInput, MoveFolderInput, OsTrashDriver, RenameFileInput, RenameFolderInput, TrashDriver,
     TrashFileInput, TrashFolderInput,
 };
+use guanlan_core::index::memory_inscribe::{apply_memory_inscription, MemoryInscribeInput};
 use guanlan_core::index::state_engine::state_machine_recompute;
 use guanlan_core::index::writeback::apply_decision_writeback;
 use guanlan_core::index::{
@@ -68,6 +69,7 @@ pub enum JobKind {
         effective_scope: Option<String>,
         effective_date: Option<String>,
         note: Option<String>,
+        inscribe_memory: bool,
     },
     Diff {
         file_id: String,
@@ -189,9 +191,11 @@ impl JobKind {
                 effective_scope,
                 effective_date,
                 note,
+                inscribe_memory,
             } => serde_json::json!({
                 "kind": "decision_writeback", "statement_id": statement_id, "decision": decision,
                 "confirmer": confirmer, "role": role, "effective_scope": effective_scope,
+                "inscribe_memory": inscribe_memory,
                 "effective_date": effective_date, "note": note,
             }),
             JobKind::Diff {
@@ -290,6 +294,10 @@ impl JobKind {
                 effective_scope: text("effective_scope"),
                 effective_date: text("effective_date"),
                 note: text("note"),
+                inscribe_memory: value
+                    .get("inscribe_memory")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             }),
             "diff" => Some(JobKind::Diff {
                 file_id: text("file_id")?,
@@ -1755,6 +1763,7 @@ fn execute_job(
             effective_scope,
             effective_date,
             note,
+            inscribe_memory,
         } => {
             let input = WritebackInput {
                 statement_id: statement_id.clone(),
@@ -1766,6 +1775,19 @@ fn execute_job(
                 note: note.clone(),
             };
             let outcome = apply_decision_writeback(writer, &input)?;
+            let memory = if *inscribe_memory && outcome.cas_ok {
+                let input = MemoryInscribeInput {
+                    decision_id: outcome.decision_id.clone(),
+                    decision: decision.clone(),
+                    confirmer: confirmer.clone(),
+                    effective_date: effective_date.clone(),
+                    source_path: None,
+                    source_line: None,
+                };
+                Some(apply_memory_inscription(writer, &input)?)
+            } else {
+                None
+            };
             let result = serde_json::json!({
                 "writeback": {
                     "cas_ok": outcome.cas_ok,
@@ -1782,7 +1804,18 @@ fn execute_job(
                         "disk_content_hash": conflict.disk_content_hash,
                     })),
                     "draft_id": outcome.draft_id,
-                }
+                },
+                "memory": memory.as_ref().map(|m| serde_json::json!({
+                    "ok": m.ok,
+                    "path": m.path,
+                    "created_file": m.created_file,
+                    "already_present": m.already_present,
+                    "new_revision_id": m.new_revision_id,
+                    "cas_conflict": m.cas_conflict.as_ref().map(|c| serde_json::json!({
+                        "expected_content_hash": c.expected_content_hash,
+                        "disk_content_hash": c.disk_content_hash,
+                    })),
+                })),
             });
             let mut kinds = vec!["decision_writeback".to_owned()];
             if outcome.file_changed {
@@ -3012,6 +3045,7 @@ mod tests {
                 effective_scope: None,
                 effective_date: Some("2026-11-18".to_owned()),
                 note: None,
+                inscribe_memory: false,
             },
             JobKind::Diff {
                 file_id: "f_1".to_owned(),
@@ -3063,6 +3097,7 @@ mod tests {
             effective_scope: None,
             effective_date: None,
             note: None,
+            inscribe_memory: false,
         }
         .merge_tag()
         .is_none());

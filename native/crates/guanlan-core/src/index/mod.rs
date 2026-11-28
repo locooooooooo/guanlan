@@ -21,6 +21,7 @@ pub mod file_format;
 pub mod file_ops;
 pub mod ident;
 pub mod ignore;
+pub mod memory_inscribe;
 pub mod office;
 pub mod pdf;
 pub mod search_index;

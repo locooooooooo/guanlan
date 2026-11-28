@@ -1835,6 +1835,8 @@ struct ResolveRequest {
     effective_date: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    inscribe_memory: bool,
 }
 
 async fn decision_resolve(
@@ -1880,6 +1882,7 @@ async fn decision_resolve(
         effective_scope: request.effective_scope,
         effective_date: request.effective_date,
         note: request.note,
+        inscribe_memory: request.inscribe_memory,
     });
     Ok((
         StatusCode::ACCEPTED,

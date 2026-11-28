@@ -487,6 +487,7 @@ test('SSR：待拍板卡渲染议题/背景/方案胶囊与已拍板时间线，
       iterationWindowLabel: '昨日至今',
       principleCount: 1,
       memoryEntries: [],
+      ruleWall: { rules: [], activeCount: 0, newThisWeek: 0, carriers: [], unreadable: [] },
       onOpenDecision: () => {},
       onOpenDoc: () => {},
     })

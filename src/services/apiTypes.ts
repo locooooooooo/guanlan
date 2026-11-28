@@ -701,6 +701,7 @@ export interface DecisionResolveRequest {
   effective_scope?: string;
   effective_date?: string;
   note?: string;
+  inscribe_memory?: boolean;
 }
 
 /** 拍板受理（恒 202，端点永不 409——CAS 冲突走 job report） */

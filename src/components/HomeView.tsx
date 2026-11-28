@@ -15,6 +15,7 @@ import {
 } from '../utils/homeBrief';
 import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
+import { buildMemoryRuleWall, memoryCarriersOf } from '../utils/memoryRules';
 import { getRevisionContent } from '../utils/revisionContentStore';
 import { fetchRecentCommits } from '../services/workspaceClient';
 import { Button } from './ui/primitives';
@@ -120,6 +121,18 @@ const HomeView: React.FC<HomeViewProps> = ({
     if (anchorIso) return localDay(anchorIso);
     return sinceDay;
   }, [anchorIso, sinceDay]);
+  const ruleWall = useMemo(() => {
+    const carriers = memoryCarriersOf(files);
+    const contents = new Map<string, string | null>();
+    for (const carrier of carriers) {
+      const file = files.find((f) => f.file_id === carrier.fileId);
+      const rev = file?.revisions.find((r) => r.revision_id === file.current_revision_id)
+        ?? file?.revisions[file.revisions.length - 1];
+      const entry = rev ? getRevisionContent(rev.revision_id) : undefined;
+      contents.set(carrier.fileId, entry?.state === 'ready' ? entry.text ?? null : null);
+    }
+    return buildMemoryRuleWall({ carriers, contents, now: new Date() });
+  }, [files]);
   const memoryEntries = useMemo(
     () =>
       buildBriefMemoryEntries({
@@ -295,6 +308,7 @@ const HomeView: React.FC<HomeViewProps> = ({
             iterationWindowLabel="昨日至今"
             principleCount={principleCount}
             memoryEntries={memoryEntries.slice(0, 2)}
+            ruleWall={ruleWall}
             decisions={decisionList}
             onOpenDecision={onOpenDecision ?? noopDecision}
             onOpenDoc={onOpenDoc}
