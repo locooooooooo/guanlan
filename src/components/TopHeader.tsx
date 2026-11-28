@@ -76,7 +76,6 @@ interface TopHeaderProps {
   scanSummary: string;
   dataError: string | null;
   files: FileRecord[];
-  facets?: FileFacets | null;
   sidebarFilters: SidebarFilters;
   onUpdateSidebarFilters: (next: Partial<SidebarFilters>) => void;
   onResetSidebarFilters: () => void;
@@ -139,7 +138,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   scanSummary,
   dataError,
   files,
-  facets,
   sidebarFilters,
   onUpdateSidebarFilters,
   onResetSidebarFilters,
@@ -1057,7 +1055,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 filters={sidebarFilters}
                 onChange={onUpdateSidebarFilters}
                 onReset={onResetSidebarFilters}
-                facets={facets}
               />
             )}
 

@@ -235,7 +235,7 @@ test('LeftSidebar 渲染 coss SegmentedControl / ScrollArea / 确立已读基线
       files,
       readingStates,
       activeFileId: 'f1',
-      filters: { quickScope: 'unread', folder: 'all', format: 'all', role: 'all', topic: 'all' },
+      filters: { quickScope: 'unread', folder: 'all', semanticRole: 'all', role: 'all', topic: 'all' },
       onUpdateFilters: () => {},
       onResetFilters: () => {},
       onOpenFileToRead: () => {},
@@ -688,7 +688,7 @@ test('UI 渲染验收：左栏 InputGroup 快筛/三态排序/静默徽标与胶
     React.createElement(LeftSidebar, {
       files: [f1, f2],
       readingStates: {},
-      filters: { quickScope: 'all', folder: 'all', format: 'all', role: 'all', topic: 'all' },
+      filters: { quickScope: 'all', folder: 'all', semanticRole: 'all', role: 'all', topic: 'all' },
       onUpdateFilters: () => {},
       onResetFilters: () => {},
       activeFileId: 'f1',

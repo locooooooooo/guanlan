@@ -42,8 +42,8 @@ test('ensureFileDetail 目录元数据未变时仅局部水合 hydratedFilesById
     'activeFile 须优先返回已水合的详情记录'
   );
   assert.ok(
-    storeSrc.includes('if (!sidebarFilterActive) return files;'),
-    '无筛选时 filteredFiles 直接复用 files 引用'
+    storeSrc.includes('if (!sidebarFilterActive) return coreOnly;'),
+    '无筛选时 filteredFiles 直接复用提纯后的引用（只过滤一次噪音黑名单）'
   );
 });
 

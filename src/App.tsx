@@ -97,7 +97,6 @@ function AppContent() {
         scanSummary={scanSummary}
         dataError={dataError}
         files={filteredFiles}
-        facets={fileFacets ?? undefined}
         sidebarFilters={sidebarFilters}
         onUpdateSidebarFilters={(partial) =>
           setSidebarFilters((prev) => ({ ...prev, ...partial }))

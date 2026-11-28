@@ -115,7 +115,7 @@ test('TopHeader ? 快捷键速查浮层 SSR：关闭态零 DOM，展开态含完
     sidebarFilters: {
       quickScope: 'all' as const,
       folder: 'all',
-      format: 'all' as const,
+      semanticRole: 'all' as const,
       role: 'all' as const,
       topic: 'all',
     },

@@ -33,6 +33,10 @@
 4. 最后是抽屉与弹窗栈 `AppModalsStack`。
 5. 切换聚焦项目期间，额外渲染 `ProjectSwitchTransition`（见下）。
 
+### 资产库概览
+
+资产库概览是**两栏**：左侧目录树（`GlobalDirectorySidebar`，始终完整可见）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——它们只在目录树与搜索里可见），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件操作（重命名/移动/回收站）走右键菜单 `FileContextMenu`，写入护栏不变。
+
 ### 全景溯源
 
 全景溯源有两态：**每日脉络**（`DailyReviewStream`，[`src/components/DailyReviewStream.tsx`](../../src/components/DailyReviewStream.tsx)）把事件流按日/周折叠成摘要条，展开后是「迭代包 / 人类决策 / 记忆演进」三轨语义卡（`buildDailyReviewStream`，[`src/utils/dailyReview.ts`](../../src/utils/dailyReview.ts)；噪音文件黑名单与五大语义角色过滤在此生效），证据走既有阅读器与拍板弹层；**全局星图**（`KnowledgeGraph` 画布）保留时间轴、卡片与回放能力，顶栏只有视图切换、粒度、域筛选与司辰聚焦，画布不再渲染司辰立绘。日历降级为每日脉络顶栏的「月历」次要入口，`CalendarBoardView` 与其窗口化测试原样保留。

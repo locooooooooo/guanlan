@@ -33,7 +33,7 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
     handleFollowReturnBreadcrumb, handleNavigateLinkedFile, decisions, relations, handleOpenDecisionReference,
     handleAddEvidencePointer, openContextDrawer, handleAddDecisionReceiptToBasket,
     handleDecisionResolved, handleBlockingCleared, libraryInspectorOpen,
-    setLibraryInspectorOpen, overviewInspectorCollapsed, config, stateOverview, filteredFiles, sidebarFilterLabel,
+    setLibraryInspectorOpen, config, stateOverview, filteredFiles, sidebarFilterLabel,
     selectedDecisionId, handleSavePersonalNote, handleOpenFileTimeline, eventTrail,
     setEventTrail, pinnedRevisionId, setActiveTab, triggerSidebarInlineAction, dirShell,
   } = ctx;
@@ -382,9 +382,7 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
           )}
         </div>
 
-        {(isMobileRightOpen ||
-          libraryInspectorOpen ||
-          (libraryMode === 'overview' && !overviewInspectorCollapsed)) && (
+        {(isMobileRightOpen || libraryInspectorOpen) && (
           <div
             className={`${
               isMobileRightOpen

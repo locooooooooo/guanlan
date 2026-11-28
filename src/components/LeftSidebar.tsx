@@ -119,6 +119,14 @@ import {
   SegmentedControlItem,
 } from './ui';
 import { formatClassOf, formatUiMeta, type FormatClass } from '../utils/formatMeta';
+import {
+  ASSET_ROLE_CHIP_COLOR,
+  ASSET_ROLE_LABELS,
+  ASSET_ROLE_ORDER,
+  countAssetsBySemanticRole,
+  isNoiseFilePath,
+  type AssetSemanticRole,
+} from '../utils/assetRoles';
 
 export type QuickScope =
   | 'all'
@@ -129,7 +137,7 @@ export type QuickScope =
 export interface SidebarFilters {
   quickScope: QuickScope;
   folder: string | 'all';
-  format: FileFormat | 'all';
+  semanticRole: 'all' | AssetSemanticRole;
   role: ContentRole | 'all';
   topic: string | 'all';
 }
@@ -1258,7 +1266,6 @@ export interface FilterDropdownProps {
   filters: SidebarFilters;
   onChange: (next: Partial<SidebarFilters>) => void;
   onReset: () => void;
-  facets?: FileFacets | null;
 }
 
 const SECTION_LABEL =
@@ -1269,7 +1276,6 @@ export const FilterDropdown: React.FC<FilterDropdownProps> = ({
   filters,
   onChange,
   onReset,
-  facets,
 }) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -1304,7 +1310,7 @@ export const FilterDropdown: React.FC<FilterDropdownProps> = ({
   );
 
   const activeFilterCount =
-    (filters.format !== 'all' ? 1 : 0) +
+    (filters.semanticRole !== 'all' ? 1 : 0) +
     (filters.role !== 'all' ? 1 : 0) +
     (filters.topic !== 'all' ? 1 : 0);
 
@@ -1334,57 +1340,33 @@ export const FilterDropdown: React.FC<FilterDropdownProps> = ({
           <div className="space-y-1.5">
             <div
               className={SECTION_LABEL}
-              title="格式计数取自当前文件扫描快照（含所有已纳管格式）"
+              title="五大语义角色按路径与格式判定，计数不含基础设施噪音文件"
             >
               <FileCode className="w-3.5 h-3.5 text-[color:var(--ink-faint)]" />
-              <span>文件格式</span>
+              <span>资产语义</span>
             </div>
             <div className="flex flex-wrap gap-1">
               {(() => {
-                const mergedCounts = new Map<string, number>();
-                if (facets?.formats) {
-                  for (const [k, v] of Object.entries(facets.formats)) {
-                    if (typeof v === 'number' && v >= 0) mergedCounts.set(k, v);
-                  }
-                } else {
-                  for (const f of files) {
-                    mergedCounts.set(f.format, (mergedCounts.get(f.format) ?? 0) + 1);
-                  }
+                const coreFiles = files.filter((f) => !isNoiseFilePath(f.relative_path));
+                const counts = countAssetsBySemanticRole(coreFiles);
+                if (filters.semanticRole !== 'all' && !(filters.semanticRole in counts)) {
+                  counts[filters.semanticRole] = 0;
                 }
-                for (const pinned of ['md', 'svg', 'pdf']) {
-                  if (!mergedCounts.has(pinned)) mergedCounts.set(pinned, 0);
-                }
-                if (filters.format !== 'all' && !mergedCounts.has(filters.format)) {
-                  mergedCounts.set(filters.format, 0);
-                }
-                const pinnedOrder = new Map<string, number>([
-                  ['md', 0],
-                  ['svg', 1],
-                  ['pdf', 2],
-                ]);
-                const ordered = Array.from(mergedCounts.entries()).sort((a, b) => {
-                  const pa = pinnedOrder.get(a[0]);
-                  const pb = pinnedOrder.get(b[0]);
-                  if (pa !== undefined && pb !== undefined) return pa - pb;
-                  if (pa !== undefined) return -1;
-                  if (pb !== undefined) return 1;
-                  if (b[1] !== a[1]) return b[1] - a[1];
-                  return a[0].localeCompare(b[0]);
-                });
-                return ordered.map(([fmtId, total]) => {
-                  const active = filters.format === fmtId;
-                  const ui = formatUiMeta(fmtId);
+                return ASSET_ROLE_ORDER.map((roleId) => {
+                  const active = filters.semanticRole === roleId;
                   return (
                     <Chip
-                      key={fmtId}
+                      key={roleId}
                       dot
-                      dotColor={ui.dotColor}
+                      dotColor={ASSET_ROLE_CHIP_COLOR[roleId]}
                       active={active}
-                      count={total}
-                      onClick={() => onChange({ format: active ? 'all' : fmtId })}
+                      count={counts[roleId]}
+                      onClick={() =>
+                        onChange({ semanticRole: active ? 'all' : roleId })
+                      }
                       className="min-w-[calc(33.333%-0.2rem)] flex-1 justify-center cursor-pointer"
                     >
-                      <span>{ui.label}</span>
+                      <span>{ASSET_ROLE_LABELS[roleId]}</span>
                     </Chip>
                   );
                 });
@@ -1392,7 +1374,7 @@ export const FilterDropdown: React.FC<FilterDropdownProps> = ({
             </div>
           </div>
 
-          {roles.length > 0 && (
+                    {roles.length > 0 && (
             <div className="space-y-1.5">
               <div
                 className={SECTION_LABEL}
@@ -1610,7 +1592,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const sidebarFiltersActive =
     filters.quickScope !== 'all' ||
     filters.folder !== 'all' ||
-    filters.format !== 'all' ||
+    filters.semanticRole !== 'all' ||
     filters.role !== 'all' ||
     filters.topic !== 'all';
   const smartViewFiles = useMemo(
@@ -2022,7 +2004,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     if (
       prev.quickScope !== filters.quickScope ||
       prev.folder !== filters.folder ||
-      prev.format !== filters.format ||
+      prev.semanticRole !== filters.semanticRole ||
       prev.role !== filters.role ||
       prev.topic !== filters.topic
     ) {

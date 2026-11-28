@@ -1273,7 +1273,7 @@ test('侧栏目录树·渲染：智能视图默认折叠让位目录树，激活
         files,
         readingStates,
         activeFileId: 'f_a',
-        filters: { quickScope, folder: 'all', format: 'all', role: 'all', topic: 'all' },
+        filters: { quickScope, folder: 'all', semanticRole: 'all', role: 'all', topic: 'all' },
         onUpdateFilters: () => {},
         onResetFilters: () => {},
         onOpenFileToRead: () => {},

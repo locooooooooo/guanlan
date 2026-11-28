@@ -69,8 +69,8 @@ test('LeftSidebar 展开目录或切文件不再跑未缓存全量扫描、O(M²
     'AppLibraryStage 须把已缓存的 packageList 传给 RightInspector，禁止重复 groupFilesIntoPackages'
   );
   assert.ok(
-    stageSrc.includes("(libraryMode === 'overview' && !overviewInspectorCollapsed)) && ("),
-    'RightInspector 关闭时不挂载，禁止隐藏态随选文件空跑'
+    stageSrc.includes('(isMobileRightOpen || libraryInspectorOpen) && ('),
+    'RightInspector 仅在阅读态溯源或移动端显式打开时挂载，概览不再常驻右栏'
   );
 
   const inspectorSrc = readSrc('components/RightInspector.tsx');
@@ -117,7 +117,7 @@ test('LeftSidebar 5,000 份文件首屏渲染保持高速且高密目录统计�
       files,
       readingStates: {},
       activeFileId: 'f_0_0',
-      filters: { quickScope: 'all', folder: 'all', format: 'all', role: 'all', topic: 'all' },
+      filters: { quickScope: 'all', folder: 'all', semanticRole: 'all', role: 'all', topic: 'all' },
       onUpdateFilters: () => {},
       onResetFilters: () => {},
       onOpenFileToRead: () => {},

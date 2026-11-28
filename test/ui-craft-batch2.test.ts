@@ -195,7 +195,7 @@ test('顶栏快速检索与工程术语净化：命中高亮 <mark>、z-40 叠�
       sidebarFilters: {
         quickScope: 'all',
         folder: 'all',
-        format: 'all',
+        semanticRole: 'all',
         role: 'all',
         topic: 'all',
       },

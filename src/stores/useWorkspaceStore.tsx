@@ -166,6 +166,11 @@ import {
   isUnresolvedDecision,
 } from '../utils/stateProjection';
 import {
+  ASSET_ROLE_LABELS,
+  isNoiseFilePath,
+  semanticRoleOfPath,
+} from '../utils/assetRoles';
+import {
   deliveredInitiativesOf,
   initiativeArchiveWarn,
 } from '../utils/initiativeLifecycle';
@@ -494,7 +499,7 @@ export function useWorkspaceStore() {
   const [sidebarFilters, setSidebarFilters] = useState<SidebarFilters>({
     quickScope: 'all',
     folder: 'all',
-    format: 'all',
+    semanticRole: 'all',
     role: 'all',
     topic: 'all',
   });
@@ -515,7 +520,6 @@ export function useWorkspaceStore() {
   const [isMobileLeftOpen, setIsMobileLeftOpen] = useState<boolean>(false);
   const [isMobileRightOpen, setIsMobileRightOpen] = useState<boolean>(false);
   const [libraryInspectorOpen, setLibraryInspectorOpen] = useState<boolean>(false);
-  const [overviewInspectorCollapsed, setOverviewInspectorCollapsed] = useState<boolean>(false);
   const [silentMergingEvents, setSilentMergingEvents] = useState<boolean>(false);
   const [decisionRadarSignal, setDecisionRadarSignal] = useState<number>(0);
   const [contextPointers, setContextPointers] = useState<EvidencePointer[]>([]);
@@ -1258,13 +1262,14 @@ export function useWorkspaceStore() {
   const sidebarFilterActive =
     sidebarFilters.quickScope !== 'all' ||
     sidebarFilters.folder !== 'all' ||
-    sidebarFilters.format !== 'all' ||
+    sidebarFilters.semanticRole !== 'all' ||
     sidebarFilters.role !== 'all' ||
     sidebarFilters.topic !== 'all';
 
   const filteredFiles = useMemo(() => {
-    if (!sidebarFilterActive) return files;
-    return files.filter((f) => {
+    const coreOnly = files.filter((f) => !isNoiseFilePath(f.relative_path));
+    if (!sidebarFilterActive) return coreOnly;
+    return coreOnly.filter((f) => {
       const st = readingStates[f.file_id];
       if (activeSmartMemberIds && !activeSmartMemberIds.has(f.file_id)) {
         return false;
@@ -1285,7 +1290,10 @@ export function useWorkspaceStore() {
       ) {
         return false;
       }
-      if (sidebarFilters.format !== 'all' && f.format !== sidebarFilters.format) {
+      if (
+        sidebarFilters.semanticRole !== 'all' &&
+        semanticRoleOfPath(f.relative_path, f.format) !== sidebarFilters.semanticRole
+      ) {
         return false;
       }
       if (sidebarFilters.role !== 'all' && f.role !== sidebarFilters.role) {
@@ -1998,7 +2006,9 @@ export function useWorkspaceStore() {
     sidebarFilters.quickScope === 'bookmarked' ? '收藏' : '',
     activeSmartViewDef ? `智能视图：${activeSmartViewDef.label}` : '',
     sidebarFilters.folder !== 'all' ? sidebarFilters.folder : '',
-    sidebarFilters.format !== 'all' ? sidebarFilters.format.toUpperCase() : '',
+    sidebarFilters.semanticRole !== 'all'
+      ? ASSET_ROLE_LABELS[sidebarFilters.semanticRole]
+      : '',
     sidebarFilters.role !== 'all' ? sidebarFilters.role : '',
     sidebarFilters.topic !== 'all' ? sidebarFilters.topic : '',
   ]
@@ -2009,7 +2019,7 @@ export function useWorkspaceStore() {
     setSidebarFilters({
       quickScope: 'all',
       folder: 'all',
-      format: 'all',
+      semanticRole: 'all',
       role: 'all',
       topic: 'all',
     });
@@ -2074,7 +2084,7 @@ export function useWorkspaceStore() {
     return () => cancelAnimationFrame(frame);
   }, [libraryMode, activeFile?.file_id, pinnedRevisionId]);
 
-  const sidebarFilterKey = `${sidebarFilters.quickScope}|${sidebarFilters.folder}|${sidebarFilters.format}|${sidebarFilters.role}|${sidebarFilters.topic}`;
+  const sidebarFilterKey = `${sidebarFilters.quickScope}|${sidebarFilters.folder}|${sidebarFilters.semanticRole}|${sidebarFilters.role}|${sidebarFilters.topic}`;
   const prevSidebarFilterKeyRef = useRef(sidebarFilterKey);
   useEffect(() => {
     const prevKey = prevSidebarFilterKeyRef.current;
@@ -3230,7 +3240,7 @@ export function useWorkspaceStore() {
     setSidebarFilters({
       quickScope: 'all',
       folder: 'all',
-      format: 'all',
+      semanticRole: 'all',
       role: 'all',
       topic: 'all',
     });
@@ -4231,11 +4241,7 @@ export function useWorkspaceStore() {
       }
       if (action === 'toggle-right-inspector') {
         if (activeTab === 'library') {
-          if (libraryMode === 'overview') {
-            setOverviewInspectorCollapsed((v) => !v);
-          } else {
-            setLibraryInspectorOpen((v) => !v);
-          }
+          setLibraryInspectorOpen((v) => !v);
           return true;
         }
         return false;
@@ -4573,7 +4579,6 @@ export function useWorkspaceStore() {
     isSettingsOpen, setIsSettingsOpen, isMcpConsoleOpen, setIsMcpConsoleOpen,
     isContextDrawerOpen, setIsContextDrawerOpen, isMobileLeftOpen, setIsMobileLeftOpen,
     isMobileRightOpen, setIsMobileRightOpen, libraryInspectorOpen, setLibraryInspectorOpen,
-    overviewInspectorCollapsed, setOverviewInspectorCollapsed,
     decisionRadarSignal, setDecisionRadarSignal, isHelpOpen, setIsHelpOpen,
     isMountPanelOpen, setMountPanelOpen, mountedWs,
     isReviewBoardOpen, setIsReviewBoardOpen, reviewBoard, reviewBoardLoading,

@@ -225,7 +225,7 @@ test('appThemeStore 三态轮换（light→dark→system→light）与 TopHeader
       scanSummary: '已同步 120 份',
       dataError: null,
       files: [],
-      sidebarFilters: { quickScope: 'all', folder: 'all', format: 'all', role: 'all', topic: 'all' },
+      sidebarFilters: { quickScope: 'all', folder: 'all', semanticRole: 'all', role: 'all', topic: 'all' },
       onUpdateSidebarFilters: () => {},
       onResetSidebarFilters: () => {},
       libraryMode: 'read',

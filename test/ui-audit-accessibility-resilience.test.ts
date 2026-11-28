@@ -137,7 +137,7 @@ test('多状态诚实呈现：HomeView 错误态绝不伪装空态，LeftSidebar
     filters: {
       quickScope: 'all' as const,
       folder: 'all' as const,
-      format: 'all' as const,
+      semanticRole: 'all' as const,
       role: 'all' as const,
       topic: 'all' as const,
     },

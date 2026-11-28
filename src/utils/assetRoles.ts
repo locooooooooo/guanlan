@@ -29,6 +29,18 @@ export const ASSET_ROLE_ORDER: readonly AssetSemanticRole[] = [
   'engineering',
 ];
 
+/**
+ * 角色胶囊点色：记忆/决策取三原色语义令牌，契约/业务/工程为中性灰阶——
+ * 高辨识度色彩只留给「人的决策、智能体迭代、记忆沉淀」三件事。
+ */
+export const ASSET_ROLE_CHIP_COLOR: Readonly<Record<AssetSemanticRole, string>> = {
+  memory: 'var(--sem-memory)',
+  decision: 'var(--sem-decision)',
+  contract: 'var(--accent-slate-ink)',
+  business: 'var(--ink-faint)',
+  engineering: 'var(--ink-soft)',
+};
+
 const MEMORY_BASENAME_STEMS: ReadonlySet<string> = new Set([
   'agents',
   'claude',

@@ -49,6 +49,7 @@ import {
 } from '../utils/taskPackages';
 import type { StageRole, TaskPackage } from '../utils/taskPackages';
 import TaskPackageGallery from './TaskPackageGallery';
+import { semanticRoleOfPath } from '../utils/assetRoles';
 
 interface AtlasViewProps {
   files: FileRecord[];
@@ -994,6 +995,19 @@ export const AtlasView: React.FC<AtlasViewProps> = ({
     );
   };
 
+  const galleryPackages = useMemo(
+    () =>
+      packages.filter((pkg) => {
+        const docs = pkg.docs.length > 0 ? pkg.docs : [];
+        if (docs.length === 0) return true;
+        return docs.some((d) => {
+          const f = fileById.get(d.fileId);
+          return !f || semanticRoleOfPath(f.relative_path, f.format) !== 'engineering';
+        });
+      }),
+    [packages, fileById]
+  );
+
   const renderEmbeddedOverviewSections = () => {
     const activeStages = STAGE_SLOT_ORDER.filter((role) => stageCounts[role] > 0);
     const collapseSingleItemContainers = packages.length <= 1 && files.length <= 1;
@@ -1033,7 +1047,7 @@ export const AtlasView: React.FC<AtlasViewProps> = ({
           </Frame>
         )}
         <TaskPackageGallery
-          packages={packages}
+          packages={galleryPackages}
           fileById={fileById}
           svgDataUris={svgDataUris}
           activeFileId={activeFileId}

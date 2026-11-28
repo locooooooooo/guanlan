@@ -119,7 +119,7 @@ function renderSidebar(
       filters: {
         quickScope: 'all',
         folder: 'all',
-        format: 'all',
+        semanticRole: 'all',
         role: 'all',
         topic: 'all',
       },
@@ -140,7 +140,7 @@ test('LeftSidebar：智能视图默认折叠让位目录树，激活态自动展
     filters: {
       quickScope: 'agent_drafts',
       folder: 'all',
-      format: 'all',
+      semanticRole: 'all',
       role: 'all',
       topic: 'all',
     },

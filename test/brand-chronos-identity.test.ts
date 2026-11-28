@@ -138,7 +138,7 @@ test('顶栏、首启引导、关于观澜与首页全链路渲染升级后的�
       scanSummary: '',
       dataError: null,
       files: [],
-      sidebarFilters: { quickScope: 'all', folder: 'all', format: 'all', role: 'all', topic: 'all' },
+      sidebarFilters: { quickScope: 'all', folder: 'all', semanticRole: 'all', role: 'all', topic: 'all' },
       onUpdateSidebarFilters: () => {},
       onResetSidebarFilters: () => {},
       libraryMode: 'read',
