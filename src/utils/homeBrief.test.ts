@@ -3,14 +3,12 @@ import { describe, it } from 'node:test';
 
 import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
 import {
-  buildBriefIterationPackages,
   buildBriefMemoryEntries,
   buildBriefPendingDecisions,
   buildBriefResolvedTimeline,
   buildMorningBriefLine,
   countEffectivePrinciples,
 } from './homeBrief';
-import { groupFilesIntoPackages } from './taskPackages';
 
 function decisionOf(patch: Partial<DecisionAssertion>): DecisionAssertion {
   return {
@@ -232,41 +230,6 @@ describe('buildBriefMemoryEntries 记忆词条', () => {
   });
 });
 
-describe('buildBriefIterationPackages 意图级工作包', () => {
-  const files = [
-    fileOf({ file_id: 'f1', relative_path: '01-方案文档/产品需求与任务包/Win32路径兼容/方案.md', title: 'Win32 路径兼容方案' }),
-    fileOf({ file_id: 'f2', relative_path: '01-方案文档/产品需求与任务包/Win32路径兼容/契约.md', title: '存储契约' }),
-    fileOf({ file_id: 'f3', relative_path: 'docs/旧方案.md', title: '旧方案' }),
-  ];
-  const packages = groupFilesIntoPackages(files);
-
-  it('按包聚合窗口内活跃工作包，headline 取清洗后的最新结论，文件列表截到 8 份', () => {
-    const fileById = new Map(files.map((f) => [f.file_id, f]));
-    const briefs = buildBriefIterationPackages({
-      packages: packages.map((p, i) => ({
-        ...p,
-        lastActivity: i === 0 ? '2026-11-28T10:00:00+08:00' : '2026-11-20T10:00:00+08:00',
-        latestConclusion: '**存储契约**已同步 v2',
-      })),
-      fileById,
-      sinceDay: '2026-11-27',
-    });
-    assert.equal(briefs.length, 1);
-    assert.equal(briefs[0].headline, '存储契约已同步 v2');
-    assert.equal(briefs[0].fileCount, 2);
-    assert.ok(briefs[0].files.some((x) => x.title === 'Win32 路径兼容方案' && x.fileId === 'f1'));
-  });
-
-  it('窗口外无活跃包时返回空数组', () => {
-    const briefs = buildBriefIterationPackages({
-      packages: packages.map((p) => ({ ...p, lastActivity: '2026-01-01T00:00:00+08:00' })),
-      fileById: new Map(),
-      sinceDay: '2026-11-27',
-    });
-    assert.deepEqual(briefs, []);
-  });
-});
-
 describe('buildMorningBriefLine 一句话晨报', () => {
   it('有活动时输出完整三段句', () => {
     assert.equal(
@@ -293,6 +256,32 @@ describe('buildMorningBriefLine 一句话晨报', () => {
     assert.equal(
       buildMorningBriefLine({ dateLabel: '11月28日', iterationCount: -3, memoryCount: Number.NaN, pendingCount: 1 }),
       '11月28日 · 智能体昨日至今暂无迭代，当前有 1 项待你拍板。'
+    );
+  });
+  it('锚点措辞：自上次批阅以来', () => {
+    assert.equal(
+      buildMorningBriefLine({
+        dateLabel: '11月28日',
+        iterationCount: 2,
+        memoryCount: 1,
+        pendingCount: 2,
+        anchorLabel: '11-25 14:00',
+      }),
+      '11月28日 · 自上次批阅（11-25 14:00）以来完成 2 项迭代，新增 1 条记忆，当前有 2 项待你拍板。'
+    );
+  });
+
+  it('锚点窗口零增量时回退最近活跃日脉搏，不显空冷', () => {
+    assert.equal(
+      buildMorningBriefLine({
+        dateLabel: '11月28日',
+        iterationCount: 0,
+        memoryCount: 0,
+        pendingCount: 1,
+        anchorLabel: '11-25 14:00',
+        fallbackPulse: '11/25 4 条事件',
+      }),
+      '11月28日 · 上次批阅后暂无新改动；最近活跃日：11/25 4 条事件，当前有 1 项待你拍板。'
     );
   });
 });

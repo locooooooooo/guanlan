@@ -1,19 +1,21 @@
 import React, { useMemo } from 'react';
 import { AlertTriangle, BookMarked, Hourglass, Layers, Orbit, RotateCw } from 'lucide-react';
-import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
+import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
 import { BRAND_SLOGAN, BRAND_SLOGAN_NOTE } from '../utils/brandIdentity';
 import { buildStageFlowModel } from '../utils/homeInsights';
 import { unresolvedDecisionCount } from '../utils/stateProjection';
 import {
-  buildBriefIterationPackages,
   buildBriefMemoryEntries,
   buildBriefPendingDecisions,
   buildBriefResolvedTimeline,
   buildMorningBriefLine,
   countEffectivePrinciples,
 } from '../utils/homeBrief';
+import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
+import { loadReviewAnchor } from '../utils/reviewAnchor';
+import { getRevisionContent } from '../utils/revisionContentStore';
 import { Button } from './ui/primitives';
 import HomeBriefCards from './HomeBriefCards';
 
@@ -21,6 +23,9 @@ interface HomeViewProps {
   files: FileRecord[];
   events: TimelineEvent[];
   decisions?: DecisionAssertion[];
+  edges?: RelationEdge[];
+  workspaceKey?: string;
+  commits?: RecentCommit[];
   onOpenDoc: (fileId: string) => void;
   onOpenPackageBoard: () => void;
   onOpenPanorama: () => void;
@@ -58,6 +63,9 @@ const HomeView: React.FC<HomeViewProps> = ({
   files,
   events,
   decisions,
+  edges,
+  workspaceKey,
+  commits,
   onOpenDoc,
   onOpenPackageBoard,
   onOpenPanorama,
@@ -81,35 +89,69 @@ const HomeView: React.FC<HomeViewProps> = ({
   const decisionList = useMemo(() => decisions ?? [], [decisions]);
   const pendingDecisions = useMemo(() => buildBriefPendingDecisions(decisionList, 2), [decisionList]);
   const resolvedTimeline = useMemo(() => buildBriefResolvedTimeline(decisionList), [decisionList]);
+  const anchorIso = useMemo(
+    () => (workspaceKey ? loadReviewAnchor(workspaceKey) : null),
+    [workspaceKey]
+  );
   const principleCount = useMemo(() => countEffectivePrinciples(decisionList), [decisionList]);
+  const memoryWindowDay = useMemo(() => {
+    if (anchorIso) return localDay(anchorIso);
+    return sinceDay;
+  }, [anchorIso, sinceDay]);
   const memoryEntries = useMemo(
     () =>
       buildBriefMemoryEntries({
         decisions: decisionList,
         files,
         events,
-        sinceDay,
+        sinceDay: memoryWindowDay,
         limit: 50,
       }),
-    [decisionList, files, events, sinceDay]
+    [decisionList, files, events, memoryWindowDay]
   );
-  const iterationPackages = useMemo(
-    () => buildBriefIterationPackages({ packages, fileById, sinceDay, limit: 3 }),
-    [packages, fileById, sinceDay]
+  const bursts = useMemo(
+    () =>
+      buildWorkBursts({
+        events,
+        files,
+        decisions: decisionList,
+        edges,
+        commits,
+        anchorIso,
+        dayLimit: 3,
+        resolveRevisionText: (fileId, revisionId) => {
+          const entry = getRevisionContent(revisionId);
+          return entry?.state === 'ready' ? entry.text ?? null : null;
+        },
+      }),
+    [events, files, decisionList, edges, commits, anchorIso]
   );
-  const activeIterationCount = useMemo(
-    () => packages.filter((p) => p.lastActivity && localDay(p.lastActivity) >= sinceDay).length,
-    [packages, sinceDay]
-  );
+  const anchorLabel = useMemo(() => {
+    if (!anchorIso) return null;
+    const d = new Date(anchorIso);
+    return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }, [anchorIso]);
+  const latestActivePulse = useMemo(() => {
+    const dayCounts = new Map<string, number>();
+    for (const ev of events) {
+      const day = localDay(ev.observed_at);
+      dayCounts.set(day, (dayCounts.get(day) ?? 0) + 1);
+    }
+    const days = [...dayCounts.keys()].sort();
+    const latest = days[days.length - 1];
+    return latest ? `${latest.slice(5).replace('-', '/')} ${dayCounts.get(latest)} 条事件` : null;
+  }, [events]);
   const briefLine = useMemo(
     () =>
       buildMorningBriefLine({
         dateLabel: briefDateLabel(),
-        iterationCount: activeIterationCount,
+        iterationCount: bursts.length,
         memoryCount: memoryEntries.length,
         pendingCount: unresolvedDecisionCount(decisionList),
+        anchorLabel,
+        fallbackPulse: bursts.length === 0 ? latestActivePulse : null,
       }),
-    [activeIterationCount, memoryEntries.length, decisionList]
+    [bursts.length, memoryEntries.length, decisionList, anchorLabel, latestActivePulse]
   );
   const stageFlow = useMemo(() => buildStageFlowModel(packages), [packages]);
 
@@ -227,7 +269,7 @@ const HomeView: React.FC<HomeViewProps> = ({
           <HomeBriefCards
             pending={pendingDecisions}
             resolved={resolvedTimeline}
-            iterations={iterationPackages}
+            bursts={bursts}
             iterationWindowLabel="昨日至今"
             principleCount={principleCount}
             memoryEntries={memoryEntries.slice(0, 2)}

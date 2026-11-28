@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { ArrowRight, Brain, ChevronDown, Scale, Zap } from 'lucide-react';
 import type {
-  BriefIterationPackage,
   BriefMemoryEntry,
   BriefPendingDecision,
   BriefResolvedEntry,
 } from '../utils/homeBrief';
+import type { WorkBurst } from '../utils/sessionBursts';
 import { STAGE_ACCENT } from '../utils/taskPackages';
 
 const CARD_BASE =
@@ -164,7 +164,7 @@ function Badge(props: { children: React.ReactNode }) {
 }
 
 function IterationCard(props: {
-  packages: BriefIterationPackage[];
+  bursts: WorkBurst[];
   windowLabel: string;
   onOpenDoc: (fileId: string) => void;
 }) {
@@ -177,36 +177,36 @@ function IterationCard(props: {
         title="智能体每日迭代"
         meta={
           <Badge>
-            {props.packages.length > 0 ? `${props.windowLabel} ${props.packages.length} 项` : props.windowLabel}
+            {props.bursts.length > 0 ? `${props.windowLabel} ${props.bursts.length} 个回合` : props.windowLabel}
           </Badge>
         }
       />
       <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2">
-        {props.packages.length === 0 && (
+        {props.bursts.length === 0 && (
           <p className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
-            窗口内暂无活跃工作包，进展见「全景溯源 · 每日脉络」。
+            窗口内暂无活跃工作回合，进展见「全景溯源 · 每日脉络」。
           </p>
         )}
-        {props.packages.map((pkg) => {
-          const expanded = expandedId === pkg.id;
+        {props.bursts.map((burst) => {
+          const expanded = expandedId === burst.id;
           return (
-            <div key={pkg.id} data-brief-iteration-row={pkg.id}>
+            <div key={burst.id} data-brief-iteration-row={burst.id}>
               <button
                 type="button"
                 aria-expanded={expanded}
-                onClick={() => setExpandedId(expanded ? null : pkg.id)}
+                onClick={() => setExpandedId(expanded ? null : burst.id)}
                 className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-left shadow-xs hover:border-ring/40 motion-safe:transition-colors"
               >
                 <span
                   aria-hidden="true"
                   className="size-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: STAGE_ACCENT[pkg.stage] }}
+                  style={{ backgroundColor: STAGE_ACCENT[burst.dominantStage as keyof typeof STAGE_ACCENT] }}
                 />
                 <span className="min-w-0 flex-1 truncate text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
-                  {pkg.name}
+                  {burst.headline}
                 </span>
                 <span className="shrink-0 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[10.5px] leading-none text-[color:var(--ink-soft)]">
-                  涉及 {pkg.fileCount} 份文件
+                  涉及 {burst.fileIds.length} 份文件
                 </span>
                 <ChevronDown
                   className={`size-3.5 shrink-0 text-[color:var(--ink-faint)] motion-safe:transition-transform ${expanded ? 'rotate-180' : ''}`}
@@ -218,13 +218,13 @@ function IterationCard(props: {
                   data-brief-iteration-detail=""
                   className="mt-1.5 space-y-1.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5"
                 >
-                  {pkg.headline && (
+                  {burst.changedSectionTitles.length > 0 && (
                     <p className="line-clamp-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-strong)]">
-                      {pkg.headline}
+                      {burst.changedSectionTitles.join('、')}
                     </p>
                   )}
                   <div className="flex flex-wrap gap-x-3 gap-y-1">
-                    {pkg.files.map((file) => (
+                    {burst.files.map((file) => (
                       <button
                         key={file.fileId}
                         type="button"
@@ -313,7 +313,7 @@ function MemoryCard(props: {
 export const HomeBriefCards: React.FC<{
   pending: BriefPendingDecision[];
   resolved: BriefResolvedEntry[];
-  iterations: BriefIterationPackage[];
+  bursts: WorkBurst[];
   iterationWindowLabel: string;
   principleCount: number;
   memoryEntries: BriefMemoryEntry[];
@@ -324,7 +324,7 @@ export const HomeBriefCards: React.FC<{
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <PendingDecisionCard items={props.pending} resolved={props.resolved} onOpenDecision={props.onOpenDecision} />
       <IterationCard
-        packages={props.iterations}
+        bursts={props.bursts}
         windowLabel={props.iterationWindowLabel}
         onOpenDoc={props.onOpenDoc}
       />

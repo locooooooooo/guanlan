@@ -482,7 +482,7 @@ test('SSR：待拍板卡渲染议题/背景/方案胶囊与已拍板时间线，
     React.createElement(HomeBriefCards, {
       pending: buildBriefPendingDecisions(decisions, 2),
       resolved: buildBriefResolvedTimeline(decisions),
-      iterations: [],
+      bursts: [],
       iterationWindowLabel: '昨日至今',
       principleCount: 1,
       memoryEntries: [],

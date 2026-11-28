@@ -165,6 +165,7 @@ import {
   initiativeStateOfPackage,
   isUnresolvedDecision,
 } from '../utils/stateProjection';
+import { rememberReviewActivity } from '../utils/reviewAnchor';
 import {
   ASSET_ROLE_LABELS,
   isNoiseFilePath,
@@ -1664,6 +1665,12 @@ export function useWorkspaceStore() {
             next[idx] = latest;
             return next;
           });
+          if (readingWorkspaceIdRef.current) {
+            rememberReviewActivity(
+              readingWorkspaceIdRef.current,
+              latest.confirmationBasis?.confirmedAt ?? nowLocalIso()
+            );
+          }
           pushDecisionChangeNote(
             decisionChangeNoteFromAssertion(latest, {
               blockingCleared: false,
@@ -2530,6 +2537,9 @@ export function useWorkspaceStore() {
   };
 
   const handleMarkFullyRead = (fileId: string, revisionId: string) => {
+    if (readingWorkspaceIdRef.current) {
+      rememberReviewActivity(readingWorkspaceIdRef.current, nowLocalIso());
+    }
     const targetRevId =
       revisionId?.trim() || fileCacheRef.current.get(fileId)?.current_revision_id || '';
     if (!targetRevId) return;
@@ -3054,6 +3064,9 @@ export function useWorkspaceStore() {
           at: nowLocalIso(),
         })
       );
+      if (readingWorkspaceIdRef.current) {
+        rememberReviewActivity(readingWorkspaceIdRef.current, nowLocalIso());
+      }
       void fetchStateOverview().then((overview) => {
         if (overview.ok) setStateOverview(overview.data);
       });

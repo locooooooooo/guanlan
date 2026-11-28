@@ -8,7 +8,6 @@ import {
   DECISION_STATUS_CONFLICT,
   DECISION_STATUS_PENDING,
 } from './stateProjection';
-import type { TaskPackage } from './taskPackages';
 
 const MEMORY_EVENT_KINDS = new Set(['appeared', 'modified', 'discovered', 'workspace_baseline']);
 
@@ -159,61 +158,21 @@ export function countEffectivePrinciples(decisions: readonly DecisionAssertion[]
   ).length;
 }
 
-export interface BriefIterationFile {
-  fileId: string;
-  title: string;
-}
-
-export interface BriefIterationPackage {
-  id: string;
-  name: string;
-  stage: TaskPackage['stage'];
-  fileCount: number;
-  lastActivity: string;
-  headline: string;
-  files: BriefIterationFile[];
-}
-
-/**
- * 意图级工作包：按任务包口径把「动过的文件」聚合成 2–3 条「事」，替代
- * 逐文件罗列。headline 取包内最新结论（清洗后），窗口按本地日比较。
- */
-export function buildBriefIterationPackages(input: {
-  packages: readonly TaskPackage[];
-  fileById: ReadonlyMap<string, FileRecord>;
-  sinceDay: string;
-  limit?: number;
-}): BriefIterationPackage[] {
-  const { packages, fileById, sinceDay } = input;
-  const limit = input.limit ?? 3;
-  const active = packages
-    .filter((p) => p.lastActivity && localDay(p.lastActivity) >= sinceDay)
-    .sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : -1))
-    .slice(0, limit);
-  return active.map((p) => ({
-    id: p.id,
-    name: p.name,
-    stage: p.stage,
-    fileCount: p.docs.length,
-    lastActivity: p.lastActivity,
-    headline: cleanDisplayText(p.latestConclusion),
-    files: p.docs.slice(0, 8).map((d) => {
-      const f = fileById.get(d.fileId);
-      return { fileId: d.fileId, title: f?.title || d.title };
-    }),
-  }));
-}
-
 export interface MorningBriefInput {
   dateLabel: string;
   iterationCount: number;
   memoryCount: number;
   pendingCount: number | null;
+  anchorLabel?: string | null;
+  fallbackPulse?: string | null;
 }
 
 /**
  * 一句话司辰晨报：计数全部来自真实派生，负值/NaN 视为 0（诚实下界）；
  * pendingCount 传 null 表示数据未就绪，措辞如实降级，绝不拿 0 冒充已对账。
+ * anchorLabel 传上次批阅锚点的人话标签（如「11-25 14:00」），null 表示尚无
+ * 批阅记录（沿用「昨日至今」措辞）；锚点窗口零增量时用 fallbackPulse
+ * （最近活跃日脉搏短语）回退，消灭跨天打开的空卡冷场。
  */
 export function buildMorningBriefLine(input: MorningBriefInput): string {
   const safe = (n: number) =>
@@ -224,10 +183,13 @@ export function buildMorningBriefLine(input: MorningBriefInput): string {
   const pending = pendingReady ? safe(input.pendingCount as number) : 0;
 
   const parts: string[] = [];
+  const windowLabel = input.anchorLabel ? `自上次批阅（${input.anchorLabel}）以来` : '智能体昨日至今';
   if (iteration > 0) {
-    parts.push(`智能体昨日至今完成 ${iteration} 项迭代`);
+    parts.push(`${windowLabel}完成 ${iteration} 项迭代`);
+  } else if (input.anchorLabel && input.fallbackPulse) {
+    parts.push(`上次批阅后暂无新改动；最近活跃日：${input.fallbackPulse}`);
   } else {
-    parts.push('智能体昨日至今暂无迭代');
+    parts.push(`${windowLabel}暂无迭代`);
   }
   if (memory > 0) {
     parts.push(`新增 ${memory} 条记忆`);

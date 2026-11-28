@@ -211,6 +211,8 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
           <HomeView
             files={files}
             events={events}
+            edges={ctx.relations}
+            workspaceKey={config.rootKey}
             dataSource={dataSource}
             dataError={dataError}
             retryingConnection={retryingConnection}
