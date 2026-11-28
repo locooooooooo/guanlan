@@ -230,6 +230,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/revisions/{revision_id}/pdf", get(revision_pdf))
         .route("/api/v1/decisions", get(decisions))
         .route("/api/v1/relations", get(relations))
+        .route("/api/v1/git/commits", get(git_commits))
         .route("/api/v1/reading-state", get(reading_state_list))
         .route("/api/v1/reading-state/batch", post(reading_state_batch))
         .route("/api/v1/storage/stats", get(storage_stats))
@@ -3046,6 +3047,160 @@ async fn cross_write_preflight(state: &AppState, file_id: &str) -> Result<(), Ap
 
 async fn graph(Query(_params): Query<HashMap<String, String>>) -> ApiError {
     GuanlanError::NotImplemented("graph").into()
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct GitCommitItem {
+    pub sha: String,
+    pub date: String,
+    pub subject: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct GitCommitsResponse {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commits: Option<Vec<GitCommitItem>>,
+}
+
+const GIT_LOG_TIMEOUT_SECS: u64 = 5;
+const GIT_LOG_CACHE_TTL_SECS: u64 = 60;
+
+type GitLogCache = std::collections::HashMap<String, (std::time::Instant, Vec<GitCommitItem>)>;
+
+fn git_log_cache() -> &'static std::sync::Mutex<GitLogCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<GitLogCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn run_git_log(
+    root: &str,
+    since: Option<&str>,
+    limit: u32,
+) -> Result<Vec<GitCommitItem>, &'static str> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new("git");
+    command
+        .args([
+            "-C",
+            root,
+            "log",
+            "--date=iso-strict",
+            "--max-count",
+            &limit.to_string(),
+            "--format=%H%x1f%as%x1f%s",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(since_iso) = since {
+        command.arg(format!("--since={since_iso}"));
+    }
+    let mut child = command.spawn().map_err(|_| "git_unavailable")?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(GIT_LOG_TIMEOUT_SECS);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("git_timeout");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => return Err("git_error"),
+        }
+    };
+    if !status.success() {
+        return Err("git_error");
+    }
+    let mut stdout = Vec::new();
+    child
+        .stdout
+        .take()
+        .expect("stdout 已管道化")
+        .read_to_end(&mut stdout)
+        .map_err(|_| "git_error")?;
+    let text = String::from_utf8_lossy(&stdout);
+    let items = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            let mut parts = line.split('\u{1f}');
+            let sha = parts.next()?.trim().to_owned();
+            let date = parts.next()?.trim().to_owned();
+            let subject = parts.next()?.trim().to_owned();
+            if sha.is_empty() || date.is_empty() {
+                return None;
+            }
+            Some(GitCommitItem { sha, date, subject })
+        })
+        .collect();
+    Ok(items)
+}
+
+async fn git_commits(
+    State(state): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<GitCommitsResponse>, ApiError> {
+    let limit = params
+        .get("limit")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(20)
+        .clamp(1, 50);
+    let since = params
+        .get("since")
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    let root = run_query(&state, |store| Ok(store.workspace()?.root_path.clone())).await?;
+    if !PathBuf::from(&root).join(".git").exists() {
+        return Ok(Json(GitCommitsResponse {
+            ok: false,
+            reason: Some("not_a_repository".to_owned()),
+            commits: None,
+        }));
+    }
+    let cache_key = format!("{root}|{since:?}|{limit}");
+    if let Ok(cache) = git_log_cache().lock() {
+        if let Some((stored_at, items)) = cache.get(&cache_key) {
+            if stored_at.elapsed() < std::time::Duration::from_secs(GIT_LOG_CACHE_TTL_SECS) {
+                return Ok(Json(GitCommitsResponse {
+                    ok: true,
+                    reason: None,
+                    commits: Some(items.clone()),
+                }));
+            }
+        }
+    }
+    let root_for_task = root.clone();
+    let spawned =
+        tokio::task::spawn_blocking(move || run_git_log(&root_for_task, since.as_deref(), limit))
+            .await;
+    match spawned {
+        Err(join) => Err(ApiError::with_generation(
+            GuanlanError::Internal(format!("git log 任务失败：{join}")),
+            &state,
+        )),
+        Ok(Err(reason)) => Ok(Json(GitCommitsResponse {
+            ok: false,
+            reason: Some(reason.to_owned()),
+            commits: None,
+        })),
+        Ok(Ok(items)) => {
+            if let Ok(mut cache) = git_log_cache().lock() {
+                cache.insert(cache_key, (std::time::Instant::now(), items.clone()));
+            }
+            Ok(Json(GitCommitsResponse {
+                ok: true,
+                reason: None,
+                commits: Some(items),
+            }))
+        }
+    }
 }
 
 async fn index_jobs(

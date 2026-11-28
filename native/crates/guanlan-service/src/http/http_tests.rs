@@ -4049,3 +4049,93 @@ async fn quiet_md_folder_ops_create_doc_batch_and_mount_tree_end_to_end() {
     jobs.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[tokio::test]
+async fn git_commits_degrades_honestly_and_reads_real_repo() {
+    fn note_skipped(reason: impl std::fmt::Display) {
+        eprintln!("[skip] {reason}");
+        if let Ok(path) = std::env::var("GUANLAN_TEST_SKIP_LOG") {
+            let current = std::thread::current();
+            let name = current.name().unwrap_or("(未知测试名)");
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                use std::io::Write;
+                let _ = file.write_all(
+                    format!(
+                        "{name}: {reason}
+"
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
+    }
+
+    let (fixture, root, _ws) = setup_workspace("http-git");
+    let app = app_for(&fixture, &root, "inst_test000000git");
+
+    let (status, json) = get(&app, "/api/v1/git/commits").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["ok"], false, "非 git 仓库诚实降级：{json}");
+    assert_eq!(json["reason"], "not_a_repository");
+    assert!(json.get("commits").is_none());
+
+    let git_usable = std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !git_usable {
+        note_skipped("git 不可执行：git/commits 真仓断言跳过");
+        return;
+    }
+
+    let run_git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_AUTHOR_NAME", "测试者")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "测试者")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .expect("git 命令执行")
+    };
+    assert!(run_git(&["init", "-q"]).status.success(), "git init");
+    std::fs::write(
+        std::path::Path::new(&root).join("note.md"),
+        "# 真仓标题联测\n",
+    )
+    .expect("write file");
+    assert!(run_git(&["add", "."]).status.success(), "git add");
+    assert!(
+        run_git(&["commit", "-q", "-m", "v10: 工作回合提交标题联测"])
+            .status
+            .success(),
+        "git commit"
+    );
+
+    let (status, json) = get(&app, "/api/v1/git/commits").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["ok"], true, "{json}");
+    let commits = json["commits"].as_array().expect("commits");
+    assert_eq!(commits.len(), 1, "{json}");
+    assert_eq!(commits[0]["subject"], "v10: 工作回合提交标题联测");
+    assert_eq!(commits[0]["sha"].as_str().map(|s| s.len()), Some(40));
+
+    let (status, json) = get(
+        &app,
+        "/api/v1/git/commits?since=2099-01-01T00:00:00%2B00:00&limit=5",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["ok"], true);
+    assert_eq!(
+        json["commits"].as_array().expect("commits").len(),
+        0,
+        "未来 since 过滤后为空：{json}"
+    );
+}

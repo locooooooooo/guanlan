@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, BookMarked, Hourglass, Layers, Orbit, RotateCw } from 'lucide-react';
 import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
@@ -16,6 +16,7 @@ import {
 import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
 import { getRevisionContent } from '../utils/revisionContentStore';
+import { fetchRecentCommits } from '../services/workspaceClient';
 import { Button } from './ui/primitives';
 import HomeBriefCards from './HomeBriefCards';
 
@@ -25,7 +26,6 @@ interface HomeViewProps {
   decisions?: DecisionAssertion[];
   edges?: RelationEdge[];
   workspaceKey?: string;
-  commits?: RecentCommit[];
   onOpenDoc: (fileId: string) => void;
   onOpenPackageBoard: () => void;
   onOpenPanorama: () => void;
@@ -65,7 +65,6 @@ const HomeView: React.FC<HomeViewProps> = ({
   decisions,
   edges,
   workspaceKey,
-  commits,
   onOpenDoc,
   onOpenPackageBoard,
   onOpenPanorama,
@@ -93,6 +92,20 @@ const HomeView: React.FC<HomeViewProps> = ({
     () => (workspaceKey ? loadReviewAnchor(workspaceKey) : null),
     [workspaceKey]
   );
+  const [recentCommits, setRecentCommits] = useState<RecentCommit[]>([]);
+  useEffect(() => {
+    if (dataSource !== 'real' || files.length === 0) return;
+    let cancelled = false;
+    const since = anchorIso ?? new Date(Date.now() - 7 * 86_400_000).toISOString();
+    void fetchRecentCommits(since, 30).then((res) => {
+      if (cancelled) return;
+      if (res.ok && Array.isArray(res.commits)) setRecentCommits(res.commits);
+      else setRecentCommits([]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataSource, files.length, anchorIso]);
   const principleCount = useMemo(() => countEffectivePrinciples(decisionList), [decisionList]);
   const memoryWindowDay = useMemo(() => {
     if (anchorIso) return localDay(anchorIso);
@@ -116,7 +129,7 @@ const HomeView: React.FC<HomeViewProps> = ({
         files,
         decisions: decisionList,
         edges,
-        commits,
+        commits: recentCommits,
         anchorIso,
         dayLimit: 3,
         resolveRevisionText: (fileId, revisionId) => {
@@ -124,7 +137,7 @@ const HomeView: React.FC<HomeViewProps> = ({
           return entry?.state === 'ready' ? entry.text ?? null : null;
         },
       }),
-    [events, files, decisionList, edges, commits, anchorIso]
+    [events, files, decisionList, edges, recentCommits, anchorIso]
   );
   const anchorLabel = useMemo(() => {
     if (!anchorIso) return null;

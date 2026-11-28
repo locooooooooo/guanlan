@@ -34,6 +34,7 @@
 | 胶囊 | `POST /capsules/preview`、`/export`、`/inspect`、`/file` | 离线资料包 |
 | 检索与挂载 | `GET /search`、`POST /search/rebuild`、`/mounts`、`GET /search/cross` | 混合倒排检索、只读参考工作区 |
 | 诊断 | `GET /audit/ledger`、`POST /mcp/host-config` | 账本与沙箱审计、写 MCP 宿主配置 |
+| Git 只读 | `GET /git/commits?since=&limit=` | 近期提交首行（工作回合标题用）；见下 |
 | 多项目 | `/projects`、`/projects/{id}/activate`、`/rescan`、`/tree`、`/overview`、`/search` 及项目内的文件操作 | 见[服务运行时](service-runtime.md) |
 | 未实现 | `GET /graph` | 唯一的 501 桩 |
 
@@ -64,6 +65,10 @@
 - 单区间返回 206 加 `Content-Range`；多区间或语法不可解析回退全量 200；起点越界返回 416。
 
 预览、Office、PDF 三个端点只支持 ETag 与 304，不支持 Range。
+
+### Git 近期提交（只读）
+
+`GET /api/v1/git/commits?since=<ISO>&limit=<1..50>`（[`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) 的 `git_commits`）：工作区根存在 `.git` 时按需 spawn `git log --date=iso-strict --format=%H%x1f%as%x1f%s`（5 秒硬超时并 kill 子进程，结果缓存 60 秒），返回 `{ok:true, commits:[{sha,date,subject}]}`；工作区不是 git 仓库返回 `{ok:false, reason:"not_a_repository"}`，git 不可执行 / 超时 / 失败分别返回 `git_unavailable / git_timeout / git_error`——前端据此把「提交摘要」这一级标题诚实降级，绝不编造。只读端点：不写盘、不进采集、与身份公式无关。路由测试：`http::tests::git_commits_degrades_honestly_and_reads_real_repo`（CI 无 git 时真仓断言按 `GUANLAN_TEST_SKIP_LOG` 口径点名跳过）。
 
 ## 错误包络
 

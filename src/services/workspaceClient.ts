@@ -824,6 +824,38 @@ export async function fetchRevisionContentsBatch(
 
 
 /** 全量文件引用边 */
+export interface GitCommitDto {
+  sha: string;
+  date: string;
+  subject: string;
+}
+
+export interface GitCommitsResponse {
+  ok: boolean;
+  reason?: string;
+  commits?: GitCommitDto[];
+}
+
+/** 只读拉取工作区近期提交首行（服务端 spawn git log，5s 超时 + 60s 缓存）；
+ *  非 git 仓库 / git 不可用时 ok:false + reason，前端据此诚实降级。 */
+export async function fetchRecentCommits(
+  since?: string,
+  limit?: number
+): Promise<GitCommitsResponse> {
+  const params = new URLSearchParams();
+  if (since) params.set("since", since);
+  if (limit) params.set("limit", String(limit));
+  const qs = params.toString();
+  const raw = await requestJson(`/api/v1/git/commits${qs ? `?${qs}` : ""}`);
+  const body = raw.data as GitCommitsResponse | null;
+  return (
+    body ?? {
+      ok: false,
+      reason: raw.aborted ? "aborted" : "unavailable",
+    }
+  );
+}
+
 export async function fetchRelations(): Promise<ApiResult<RelationsResponse>> {
   return toResult<RelationsResponse>(await requestJson('/api/v1/relations'));
 }
