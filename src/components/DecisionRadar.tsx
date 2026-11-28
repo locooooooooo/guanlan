@@ -124,10 +124,11 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
     [considered]
   );
   const loadedUnresolvedCount = unresolvedDecisionCount(considered);
-  const unresolvedCount =
-    typeof unresolvedTotal === 'number' && unresolvedTotal >= 0
-      ? unresolvedTotal
-      : loadedUnresolvedCount;
+  const countIsLowerBound =
+    typeof unresolvedTotal === 'number' && unresolvedTotal > loadedUnresolvedCount;
+  const unresolvedCountLabel = countIsLowerBound
+    ? `${loadedUnresolvedCount}+`
+    : `${loadedUnresolvedCount}`;
 
   const renderRow = (dec: DecisionAssertion) => {
     const firstEvidence = dec.evidences[0];
@@ -242,19 +243,19 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        aria-label={`未决决策 ${unresolvedCount}`}
+        aria-label={`未决决策 ${unresolvedCountLabel}`}
         title={
-          unresolvedCount > 0
-            ? `有 ${unresolvedCount} 项待拍板决策 · 点击查看证据原文`
+          loadedUnresolvedCount > 0
+            ? `有 ${unresolvedCountLabel} 项待拍板决策 · 点击查看证据原文`
             : '未决决策（当前 0 项）· 点击查看已定案决策'
         }
         className={`glx-pill-tactile h-[var(--ctl-h-sm)] px-2.5 rounded-[var(--r-pill)] border flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-          unresolvedCount > 0
+          loadedUnresolvedCount > 0
             ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_14%,var(--card))] border-[color:color-mix(in_srgb,var(--stage-ink-decision)_45%,transparent)] text-[color:var(--stage-ink-decision-text)] hover:border-[color:color-mix(in_srgb,var(--stage-ink-decision)_70%,transparent)] shadow-[0_2px_8px_-2px_rgba(168,118,43,0.22)]'
             : 'bg-card/65 border-border text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] hover:bg-card hover:border-[color:var(--btn-secondary-border-hover)]'
         }`}
       >
-        {unresolvedCount > 0 ? (
+        {loadedUnresolvedCount > 0 ? (
           <span
             aria-hidden="true"
             className="glx-live-dot size-1.5 shrink-0 rounded-full bg-[color:var(--stage-ink-decision)] text-[color:var(--stage-ink-decision)]"
@@ -263,10 +264,10 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
           <Scale className="w-3 h-3 shrink-0 opacity-75" />
         )}
         <span className="hidden lg:inline text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium">
-          {unresolvedCount > 0 ? '待拍板' : '决策'}
+          {loadedUnresolvedCount > 0 ? '待拍板' : '决策'}
         </span>
         <span className="font-mono text-[length:var(--text-micro)] font-semibold tabular-nums">
-          {unresolvedCount}
+          {unresolvedCountLabel}
         </span>
         <ChevronDown
           className={`w-3 h-3 shrink-0 motion-safe:transition-transform ${open ? 'rotate-180' : ''}`}
@@ -282,14 +283,14 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
         >
           <div className="flex items-baseline justify-between gap-2 px-1 pb-1.5 border-b border-[#26243D]/10">
             <span className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-strong)]">
-              未决决策 {unresolvedCount}
+              未决决策 {unresolvedCountLabel}
             </span>
             <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
               只读 · 点一行跳到首条证据原文
             </span>
           </div>
 
-          {unresolvedCount === 0 && (
+          {loadedUnresolvedCount === 0 && (
             <p className="px-1 py-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
               当前没有未决决策。
             </p>

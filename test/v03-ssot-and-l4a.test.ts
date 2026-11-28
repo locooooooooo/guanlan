@@ -27,17 +27,18 @@ function makePendingDecision(idx: number): DecisionAssertion {
   };
 }
 
-test('DecisionRadar displays server SSOT unresolvedTotal over paginated decisions.length', () => {
+test('DecisionRadar pill count matches the dropdown list it renders; server total only marks a lower bound', () => {
   const twoItems = [makePendingDecision(1), makePendingDecision(2)];
-  const html = renderToStaticMarkup(
+  const truncHtml = renderToStaticMarkup(
     React.createElement(DecisionRadar, {
       decisions: twoItems,
       unresolvedTotal: 288,
       onOpenDecision: () => {},
     }),
   );
-  assert.match(html, /待拍板/);
-  assert.match(html, />288</);
+  assert.match(truncHtml, /待拍板/);
+  assert.match(truncHtml, />2\+</, '服务端总数高于已加载样本时徽标如实显示下界「2+」');
+  assert.ok(!truncHtml.includes('>288<'), '不把服务端全库总数直接当徽标数字（避免与下拉列表口径分裂）');
 
   const fallbackHtml = renderToStaticMarkup(
     React.createElement(DecisionRadar, {
