@@ -1,6 +1,5 @@
 import React from 'react';
 import { BookOpen, GitBranch } from 'lucide-react';
-import { ChronosMascotNode } from '../ChronosMascotNode';
 import PackageGroupFrame, { PACKAGE_GROUP_FRAME_H } from '../canvas/PackageGroupFrame';
 import RichDocPreviewCard from '../canvas/RichDocPreviewCard';
 import { cleanDisplayText } from '../../utils/displayText';

@@ -40,10 +40,8 @@ import ReviewBoardDrawer from '../src/components/ReviewBoardDrawer';
 import { FileTimelineDrawer } from '../src/components/FileTimelineDrawer';
 import { QuickPreviewModal } from '../src/components/QuickPreviewModal';
 import { ContextCapsuleModal } from '../src/components/ContextCapsuleModal';
-import {
-  groupTimelineRenderItemsByDay,
-  TimelineView,
-} from '../src/components/TimelineView';
+import DailyReviewStream from '../src/components/DailyReviewStream';
+import { buildDailyReviewStream } from '../src/utils/dailyReview';
 import {
   ATLAS_LARGE_FOLDER_CAP,
   AtlasView,
@@ -535,80 +533,55 @@ test('ModalsAndDrawers 巨石拆解(<120行) + 分栏设置弹窗 + Sheet (inset
 });
 
 
-test('TimelineView 司辰时光流：按日 Frame 聚组 + Toolbar/SegmentedControl + 「在星图定位此日」直跳', () => {
-  const buckets = groupTimelineRenderItemsByDay(
-    [
-      { id: 'e1', day: '2026-11-23', count: 1 },
-      { id: 'e2', day: '2026-11-23', count: 3 },
-      { id: 'e3', day: '2026-11-22', count: 2 },
-      { id: 'e4', day: '', count: 1 },
-    ],
-    (x) => ({ day: x.day, eventCount: x.count })
-  );
-  assert.equal(buckets.length, 3);
-  assert.equal(buckets[0].day, '2026-11-23');
-  assert.equal(buckets[0].eventCount, 4);
-  assert.equal(buckets[0].items.length, 2);
-  assert.equal(buckets[1].day, '2026-11-22');
-  assert.equal(buckets[2].day, 'undated');
-  assert.equal(buckets[2].label, '日期待考');
-
+test('DailyReviewStream 每日脉络：按日摘要条折叠 + 展开三轨卡 + 空态诚实', () => {
   const f1 = makeFile('f1', '01-方案文档/架构/spec.md', 'md', [
     { id: 'r1', v: 2, observedAt: '2026-11-23T09:15:00+08:00' },
   ]);
+  const stream = buildDailyReviewStream({
+    events: [
+      {
+        event_id: 'ev1',
+        kind: 'modified',
+        file_id: 'f1',
+        revision_id: 'r1',
+        observed_at: '2026-11-23T09:15:00+08:00',
+        source_time: '2026-11-23',
+        occurred_source: 'document_self',
+        occurred_precision: 'day',
+        topic_lane: '01-方案文档/架构',
+        headline: 'spec.md 更新了核心架构章节',
+        detail: '补充 coss 原语体系说明',
+        format: 'md',
+      } as never,
+    ],
+    decisions: [],
+    files: [f1],
+  });
   const html = renderToStaticMarkup(
-    React.createElement(TimelineView, {
-      events: [
-        {
-          event_id: 'ev1',
-          kind: 'modified',
-          file_id: 'f1',
-          revision_id: 'r1',
-          observed_at: '2026-11-23T09:15:00+08:00',
-          source_time: '2026-11-23',
-          occurred_source: 'document_self',
-          occurred_precision: 'day',
-          topic_lane: '01-方案文档/架构',
-          headline: 'spec.md 更新了核心架构章节',
-          detail: '补充 coss 原语体系说明',
-          format: 'md',
-        },
-      ],
-      eventOrder: 'occurred',
-      onToggleOrder: () => {},
-      kindFilter: 'all',
-      onKindFilterChange: () => {},
-      files: [f1],
-      readingStates: {},
-      selectedEventId: 'ev1',
-      onSelectEvent: () => {},
-      onOpenFileFromTimeline: () => {},
-      onOpenDecisionFromTimeline: () => {},
+    React.createElement(DailyReviewStream, {
+      days: stream,
+      unit: 'day',
+      onOpenFile: () => {},
+      onOpenDecision: () => {},
       onJumpToStarMap: () => {},
     })
   );
-  assert.ok(html.includes('data-timeline-chronos-stream=""'), '应渲染司辰时光流根锚点');
-  assert.ok(html.includes('data-slot="toolbar"'), '顶部筛选条应统一为 coss Toolbar');
-  assert.ok(html.includes('data-slot="segmented-control"'), '时间口径与日期范围应使用 SegmentedControl');
-  assert.ok(html.includes('data-slot="frame"'), '日级沉淀卡组应使用 coss Frame');
-  assert.ok(html.includes('data-timeline-day-frame="2026-11-23"'));
-  assert.ok(html.includes('data-timeline-jump-starmap="2026-11-23"'), '应提供一键「在星图定位此日」直跳入口');
-  assert.ok(html.includes('data-testid="core-only-toggle"'), '必须守住「仅看核心文档」开关');
+  assert.ok(html.includes('data-review-day="2026-11-23"'), '按日摘要条锚点带真实日期');
+  assert.ok(html.includes('data-review-day-bar'), '摘要条按钮化（折叠/展开）');
+  assert.ok(html.includes('data-review-day-starmap="2026-11-23"'), '保留「在星图定位此日」直跳入口');
+  assert.ok(html.includes('迭代 1 · 拍板 0 · 记忆 0'), '三计数真实口径');
+  assert.ok(html.includes('spec.md 更新了核心架构章节') === false, '收起态不铺开卡面（先摘要后原文）');
 
+  const emptyStream = buildDailyReviewStream({ events: [], decisions: [], files: [] });
   const emptyHtml = renderToStaticMarkup(
-    React.createElement(TimelineView, {
-      events: [],
-      kindFilter: 'all',
-      onKindFilterChange: () => {},
-      files: [],
-      readingStates: {},
-      selectedEventId: '',
-      onSelectEvent: () => {},
-      onOpenFileFromTimeline: () => {},
-      onOpenDecisionFromTimeline: () => {},
+    React.createElement(DailyReviewStream, {
+      days: emptyStream,
+      unit: 'day',
+      onOpenFile: () => {},
+      onOpenDecision: () => {},
     })
   );
-  assert.ok(emptyHtml.includes('data-slot="empty"'), '空筛选结果应使用 coss Empty');
+  assert.ok(emptyHtml.includes('当前窗口内暂无可复盘的事件'), '空态白话说明');
 });
 
 test('AtlasView 资产库概览：超大目录代表件折叠 60fps 护栏 + CardFrame 数据指纹 + Toolbar 模式切换', () => {

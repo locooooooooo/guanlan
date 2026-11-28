@@ -33,6 +33,10 @@
 4. 最后是抽屉与弹窗栈 `AppModalsStack`。
 5. 切换聚焦项目期间，额外渲染 `ProjectSwitchTransition`（见下）。
 
+### 全景溯源
+
+全景溯源有两态：**每日脉络**（`DailyReviewStream`，[`src/components/DailyReviewStream.tsx`](../../src/components/DailyReviewStream.tsx)）把事件流按日/周折叠成摘要条，展开后是「迭代包 / 人类决策 / 记忆演进」三轨语义卡（`buildDailyReviewStream`，[`src/utils/dailyReview.ts`](../../src/utils/dailyReview.ts)；噪音文件黑名单与五大语义角色过滤在此生效），证据走既有阅读器与拍板弹层；**全局星图**（`KnowledgeGraph` 画布）保留时间轴、卡片与回放能力，顶栏只有视图切换、粒度、域筛选与司辰聚焦，画布不再渲染司辰立绘。日历降级为每日脉络顶栏的「月历」次要入口，`CalendarBoardView` 与其窗口化测试原样保留。
+
 ### 首页
 
 `HomeView` 是单项目「今日观澜」简报页（[`src/components/HomeView.tsx`](../../src/components/HomeView.tsx)）：居中单栏画布，从上到下是一句话晨报（`buildMorningBriefLine`，[`src/utils/homeBrief.ts`](../../src/utils/homeBrief.ts)）、三张递进主卡（`HomeBriefCards`：待你拍板 / 智能体每日迭代 / 项目长期记忆，语义色取 `--sem-*` 令牌）与阶段健康度细行（`buildStageFlowModel`）。待拍板计数与晨报口径都来自同一份已考虑决策列表（`unresolvedDecisionCount`），不消费服务端全库未决总数。多项目不做同屏平铺：切换统一走顶栏 `TopHeader` 下拉。全局目录侧栏默认收起（`sidebarTree.loadSidebarShellPrefs` 的回退默认；用户显式展开过则尊重既有偏好），按需从侧栏开关呼出。首页不再渲染事件走势、态势驾驶舱、任务包橱窗与近期待阅；`homeInsights.ts` 里的走势/驾驶舱模型保留纯函数与测试，供后续视图复用。

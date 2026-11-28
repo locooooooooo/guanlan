@@ -3,17 +3,14 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  buildTimelineFocusGroups,
-  collectNavigableTimelineEvents,
-} from '../src/hooks/useTimelineKeyboardNav';
-import {
   buildSpatialNavCards,
   resolveActiveSpatialCard,
 } from '../src/components/graph/useCanvasSpatialNav';
 import { TopHeader } from '../src/components/TopHeader';
-import { TimelineView } from '../src/components/TimelineView';
 import { EMPTY_WORKSPACE_CONFIG } from '../src/stores/useWorkspaceStore';
+import DailyReviewStream from '../src/components/DailyReviewStream';
 import type { FileRecord, TimelineEvent } from '../src/types/guanlan';
+import { buildDailyReviewStream } from '../src/utils/dailyReview';
 
 function makeEvent(id: string, fileId: string, extra: Partial<TimelineEvent> = {}): TimelineEvent {
   return {
@@ -56,51 +53,6 @@ function makeFile(fileId: string, relPath: string): FileRecord {
     ],
   };
 }
-
-test('useTimelineKeyboardNav：折叠组只占 1 步，展开后遍历全成员；三类组归属映射精确', () => {
-  const e1 = makeEvent('ev_1', 'f1');
-  const b1 = makeEvent('ev_b1', 'f2', { batch_id: 'batch_9' });
-  const b2 = makeEvent('ev_b2', 'f3', { batch_id: 'batch_9' });
-  const v1 = makeEvent('ev_v1', 'f4');
-  const v2 = makeEvent('ev_v2', 'f4');
-  const c1 = makeEvent('ev_c1', 'f5');
-  const c2 = makeEvent('ev_c2', 'f6');
-
-  const collapsedSeq = collectNavigableTimelineEvents([
-    { kind: 'single', members: [e1], isOpen: true },
-    { kind: 'batch', members: [b1, b2], isOpen: false },
-    { kind: 'version', members: [v1, v2], isOpen: false },
-    { kind: 'cluster', members: [c1, c2], isOpen: false },
-  ]);
-  assert.deepEqual(
-    collapsedSeq.map((e) => e.event_id),
-    ['ev_1', 'ev_b1', 'ev_v1', 'ev_c1']
-  );
-
-  const expandedSeq = collectNavigableTimelineEvents([
-    { kind: 'single', members: [e1], isOpen: true },
-    { kind: 'batch', members: [b1, b2], isOpen: true },
-    { kind: 'version', members: [v1, v2], isOpen: true },
-    { kind: 'cluster', members: [c1, c2], isOpen: false },
-  ]);
-  assert.deepEqual(
-    expandedSeq.map((e) => e.event_id),
-    ['ev_1', 'ev_b1', 'ev_b2', 'ev_v1', 'ev_v2', 'ev_c1']
-  );
-
-  const groups = buildTimelineFocusGroups({
-    events: [e1, b1, b2, v1, v2, c1, c2],
-    versionGroups: [{ key: 'f4|2026-11-21', members: [v1, v2] }],
-    clusterMembers: [{ key: 'ident_x', members: [c1, c2] }],
-  });
-  assert.equal(groups.has('ev_1'), false);
-  assert.equal(groups.get('ev_b2')?.kind, 'batch');
-  assert.equal(groups.get('ev_b2')?.headEvent.event_id, 'ev_b1');
-  assert.equal(groups.get('ev_v2')?.kind, 'version');
-  assert.equal(groups.get('ev_v2')?.headEvent.event_id, 'ev_v1');
-  assert.equal(groups.get('ev_c2')?.kind, 'cluster');
-  assert.equal(groups.get('ev_c2')?.headEvent.event_id, 'ev_c1');
-});
 
 test('useCanvasSpatialNav：构建事件卡 + 富预览卡真实世界中心坐标，富卡选中优先解析', () => {
   const cards = buildSpatialNavCards({
@@ -201,21 +153,44 @@ test('TopHeader ? 快捷键速查浮层 SSR：关闭态零 DOM，展开态含完
   }
 });
 
-test('TimelineView SSR：事件卡渲染 data-event-id 供 J/K/H/L 键盘滚动锚定', () => {
-  const f1 = makeFile('f1', 'docs/spec.md');
-  const e1 = makeEvent('ev_alpha', 'f1', { headline: '更新规范文档' });
+test('DailyReviewStream SSR：按日摘要条 + 展开三轨卡 + 查看证据入口，卡面无内部哈希', () => {
+  const f1 = makeFile('f1', '01-方案文档/产品需求与任务包/Win32兼容/方案.md');
+  const events = [
+    makeEvent('ev_alpha', 'f1', { headline: '完成 Win32 路径兼容调整' }),
+    makeEvent('ev_dec', 'f1', {
+      kind: 'decision_raised',
+      decision_id: 'dec_1',
+      headline: '热键待确认',
+    }),
+  ];
+  const decisions = [
+    {
+      decision_id: 'dec_1',
+      code: 'P1',
+      question: '热键统一采用什么？',
+      status: '待确认',
+      isCandidateOnly: false,
+      options: [],
+      recommendation: '',
+      impactBlocked: [],
+      impactAllowed: [],
+      evidences: [],
+      topic: '',
+    } as never,
+  ];
+  const stream = buildDailyReviewStream({ events, decisions, files: [f1] });
   const html = renderToStaticMarkup(
-    React.createElement(TimelineView, {
-      events: [e1],
-      kindFilter: 'all',
-      onKindFilterChange: () => {},
-      files: [f1],
-      readingStates: {},
-      selectedEventId: 'ev_alpha',
-      onSelectEvent: () => {},
-      onOpenFileFromTimeline: () => {},
-      onOpenDecisionFromTimeline: () => {},
+    React.createElement(DailyReviewStream, {
+      days: stream,
+      unit: 'day',
+      defaultExpandedKeys: stream.map((d) => d.key),
+      onOpenFile: () => {},
+      onOpenDecision: () => {},
     })
   );
-  assert.ok(html.includes('data-event-id="ev_alpha"'));
+  assert.ok(html.includes('data-review-day'), '按日摘要条锚点');
+  assert.ok(html.includes('完成 Win32 路径兼容调整'), '迭代包 headline 展示');
+  assert.ok(html.includes('热键统一采用什么？'), '拍板议题展示');
+  assert.ok(html.includes('查看证据'), '证据入口');
+  assert.ok(!html.includes('f_'), '卡面不出现内部文件哈希');
 });

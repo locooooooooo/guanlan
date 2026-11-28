@@ -4,6 +4,7 @@ import type {
   EventDayGroup,
   EventDayItem,
   EventDaysResult,
+  EventPageItem,
 } from '../services/workspaceClient';
 import type { FileFormat, FileRecord, TimelineEvent } from '../types/guanlan';
 import { formatLocalClock, localDay } from './timeFormat';
@@ -1223,3 +1224,38 @@ export function activeAccumulationSummary(
   };
 }
 
+/**
+ * wire 事件 → 视图模型（原 TimelineView 出口平移至此；store 与流视图共用）。
+ * payload 里的 changed_sections / added_lines / removed_lines / decision_id 全部透传。
+ */
+export function pageItemToEvent(item: EventPageItem): TimelineEvent {
+  const payload = (item.payload || {}) as Record<string, unknown>;
+  const folder = item.file_path
+    ? item.file_path.split(/[\/]/).slice(0, -1).join('/') || '工作区'
+    : '工作区';
+  return {
+    event_id: item.event_id,
+    kind: item.kind as TimelineEvent['kind'],
+    file_id: item.file_id || '',
+    revision_id: item.revision_id || '',
+    observed_at: item.observed_at,
+    source_time: item.occurred_at || undefined,
+    occurred_source: item.occurred_source ?? null,
+    occurred_precision: item.occurred_precision ?? null,
+    topic_lane: folder,
+    headline: item.headline,
+    detail: item.detail,
+    format: item.format ?? null,
+    changedSections: Array.isArray(payload.changed_sections)
+      ? (payload.changed_sections as string[])
+      : undefined,
+    addedLines: typeof payload.added_lines === 'number' ? payload.added_lines : undefined,
+    removedLines:
+      typeof payload.removed_lines === 'number' ? payload.removed_lines : undefined,
+    isRollback: payload.is_rollback === true,
+    action: typeof payload.action === 'string' ? payload.action : undefined,
+    time_basis: typeof payload.time_basis === 'string' ? payload.time_basis : null,
+    decision_id:
+      typeof payload.decision_id === 'string' ? payload.decision_id : undefined,
+  };
+}

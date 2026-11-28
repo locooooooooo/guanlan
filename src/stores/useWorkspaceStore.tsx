@@ -178,7 +178,7 @@ import {
   type CanvasTheme,
 } from '../utils/canvasThemeStore';
 import { LibraryMode, PrimaryTab } from '../components/TopHeader';
-import { pageItemToEvent } from '../components/TimelineView';
+import { pageItemToEvent } from '../utils/graphEvents';
 import type { PanoramaMode } from '../components/GraphCanvasView';
 import { enterEventFrame, type EventFrame } from '../components/KnowledgeGraph';
 import { SidebarFilters } from '../components/LeftSidebar';
@@ -277,9 +277,8 @@ export const DAYS_QUERY_LIMIT = 120;
 export const INITIAL_CANVAS_THEME = readCanvasTheme();
 
 const PANORAMA_MODE_OPTIONS: { value: PanoramaMode; label: string }[] = [
-  { value: 'canvas', label: '星图' },
-  { value: 'list', label: '列表' },
-  { value: 'calendar', label: '日历' },
+  { value: 'list', label: '每日脉络' },
+  { value: 'canvas', label: '全局星图' },
 ];
 
 const TIMELINE_RETURN_TARGET: { activeTab: PrimaryTab; panoramaMode: PanoramaMode } = {

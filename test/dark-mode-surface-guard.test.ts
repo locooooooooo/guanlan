@@ -16,7 +16,7 @@ const UNGUARDED_LIGHT_BG_RE =
 const DARK_SAFE_COMPONENTS = [
   'components/RightInspector.tsx',
   'components/modals/AgentContextDrawer.tsx',
-  'components/TimelineView.tsx',
+  'components/DailyReviewStream.tsx',
   'components/ContextCapsuleModal.tsx',
   'components/WorkspaceGateModal.tsx',
   'components/modals/McpConsoleModal.tsx',

@@ -272,7 +272,14 @@ test('全景溯源顶栏改版：功能分簇、详情按压态与列表/日历�
   assert.ok(appMainSrc.includes('data-panorama-topbar="list"'));
   assert.ok(appMainSrc.includes('data-panorama-topbar="calendar"'));
   const domainMatches = appMainSrc.match(/domainCounts\.code > 0 && renderDomainToolbar/g) ?? [];
-  assert.equal(domainMatches.length, 3, '星图/列表/日历三态均应在无代码文件时隐藏域筛选条');
+  assert.equal(
+    domainMatches.length,
+    2,
+    '星图/日历在无代码文件时隐藏域筛选条；每日脉络改用五大语义角色筛选'
+  );
+  assert.ok(appMainSrc.includes('data-review-role-filter'), '每日脉络顶栏挂语义角色筛选');
+  assert.ok(appMainSrc.includes('data-review-unit-switch'), '每日脉络顶栏挂日/周粒度切换');
+  assert.ok(appMainSrc.includes('data-open-panorama-calendar'), '日历降级为每日脉络内的月历次要入口');
 });
 
 test('司辰信息载体改版：自适应胶囊铭牌、世界坐标纠偏落点气泡与三格遥测悬停卡', () => {

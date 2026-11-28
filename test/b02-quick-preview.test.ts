@@ -340,7 +340,6 @@ describe('独立组件边界与全视图接线护栏', () => {
       .map((p) => fs.readFileSync(path.join(SRC_ROOT, p), 'utf8'))
       .join(String.fromCharCode(10))
     const sidebar = fs.readFileSync(path.join(SRC_ROOT, 'components/LeftSidebar.tsx'), 'utf8');
-    const timeline = fs.readFileSync(path.join(SRC_ROOT, 'components/TimelineView.tsx'), 'utf8');
     const menu = fs.readFileSync(path.join(SRC_ROOT, 'components/FileContextMenu.tsx'), 'utf8');
 
     assert.doesNotMatch(reader, /QuickPreviewModal/);
@@ -348,7 +347,6 @@ describe('独立组件边界与全视图接线护栏', () => {
     assert.match(app, /useQuickPreview\(/);
     assert.match(sidebar, /data-sidebar-file=/);
     assert.match(sidebar, /onQuickPreview/);
-    assert.match(timeline, /data-action="quick-preview"/);
     assert.match(menu, /data-menu-action="quick-preview"/);
   });
 });

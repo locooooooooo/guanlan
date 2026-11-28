@@ -3,7 +3,17 @@ import React, { useMemo, useState } from 'react';
 import { BookMarked } from 'lucide-react';
 import HomeView from '../HomeView';
 import { KnowledgeGraph } from '../KnowledgeGraph';
-import { TimelineView } from '../TimelineView';
+import DailyReviewStream from '../DailyReviewStream';
+import {
+  ASSET_ROLE_LABELS,
+  ASSET_ROLE_ORDER,
+  type AssetSemanticRole,
+} from '../../utils/assetRoles';
+import {
+  buildDailyReviewStream,
+  filterEventsBySemanticRole,
+  type DailyReviewUnit,
+} from '../../utils/dailyReview';
 import { CalendarBoardView } from '../CalendarBoardView';
 import { CalendarSidePanels } from '../CalendarSidePanels';
 import { Button } from '../ui/primitives';
@@ -69,6 +79,78 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
   const panoramaEventDays = useMemo(
     () => filterPanoramaEventDays(eventDays, mutedFolders, panoramaDomain),
     [eventDays, mutedFolders, panoramaDomain]
+  );
+  const [reviewUnit, setReviewUnit] = useState<DailyReviewUnit>('day');
+  const [reviewRole, setReviewRole] = useState<'all' | AssetSemanticRole>('all');
+  const reviewDays = useMemo(() => {
+    const fileById = new Map(domainFiltered.files.map((f) => [f.file_id, f]));
+    const scoped = filterEventsBySemanticRole(domainFiltered.events, fileById, reviewRole);
+    return buildDailyReviewStream({
+      events: scoped,
+      decisions,
+      files: domainFiltered.files,
+      unit: reviewUnit,
+      order: eventOrder,
+    });
+  }, [domainFiltered.files, domainFiltered.events, decisions, reviewRole, reviewUnit, eventOrder]);
+
+  const renderReviewRoleFilter = () => {
+    const options: { key: 'all' | AssetSemanticRole; label: string }[] = [
+      { key: 'all', label: '全部' },
+      ...ASSET_ROLE_ORDER.map((role) => ({ key: role, label: ASSET_ROLE_LABELS[role] })),
+    ];
+    return (
+      <div
+        role="group"
+        aria-label="每日脉络语义筛选"
+        data-review-role-filter=""
+        className="inline-flex items-center rounded-lg border border-border/80 bg-muted/60 p-0.5"
+      >
+        {options.map((option) => (
+          <button
+            key={option.key}
+            type="button"
+            role="button"
+            aria-pressed={reviewRole === option.key}
+            data-review-role={option.key}
+            onClick={() => setReviewRole(option.key)}
+            className={`cursor-pointer whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] leading-none font-medium motion-safe:transition-colors ${
+              reviewRole === option.key
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
+  const renderReviewUnitSwitch = () => (
+    <div
+      role="group"
+      aria-label="每日脉络粒度"
+      data-review-unit-switch=""
+      className="inline-flex items-center rounded-lg border border-border/80 bg-muted/60 p-0.5"
+    >
+      {(['day', 'week'] as const).map((u) => (
+        <button
+          key={u}
+          type="button"
+          aria-pressed={reviewUnit === u}
+          data-review-unit={u}
+          onClick={() => setReviewUnit(u)}
+          className={`cursor-pointer whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] leading-none font-medium motion-safe:transition-colors ${
+            reviewUnit === u
+              ? 'bg-card text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          {u === 'day' ? '日' : '周'}
+        </button>
+      ))}
+    </div>
   );
 
   const renderDomainToolbar = (inCanvasBar = false) => (
@@ -275,26 +357,25 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             data-panorama-topbar="list"
             className="mx-3.5 mt-2.5 px-4 py-1.5 rounded-[14px] depth-2-card flex flex-wrap items-center justify-between gap-2.5 shrink-0"
           >
-            <div className="flex items-center gap-3 min-w-0 flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
               {renderPanoramaModeSwitch()}
-              {domainCounts.code > 0 && renderDomainToolbar()}
+              {renderReviewUnitSwitch()}
+              {renderReviewRoleFilter()}
+              <button
+                type="button"
+                data-open-panorama-calendar=""
+                onClick={() => setPanoramaMode('calendar')}
+                title="打开月历视图按日核对沉淀"
+                className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border/80 bg-card px-2.5 py-0.5 font-sans text-[11px] leading-none font-medium text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]"
+              >
+                月历
+              </button>
             </div>
             <span className="flex items-center gap-2 font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)] shrink-0">
-              {mutedFolders.length > 0 && (
-                <Badge
-                  variant="secondary"
-                  size="sm"
-                  data-panorama-muted-badge={mutedFolders.length}
-                  title={`已静默 ${mutedFolders.length} 个目录（隐藏 ${unmutedPanorama.mutedFileCount} 份噪点资产），可在左侧目录树底缘恢复`}
-                  className="font-mono text-[10px]"
-                >
-                  已静默 {mutedFolders.length} 目录
-                </Badge>
-              )}
               <span className="whitespace-nowrap">
-                {panoramaDomain === 'all' && mutedFolders.length === 0
-                  ? `${workspaceSummary?.counts.events ?? events.length} 条事件`
-                  : `${domainFiltered.files.length} 资产 · ${domainFiltered.events.length} 条事件`}
+                {reviewDays.length > 0
+                  ? `${reviewDays[0].label === reviewDays[0].key ? reviewDays[0].key : reviewDays[0].label} 回溯至 ${reviewDays[reviewDays.length - 1].key} · ${reviewDays.length} 个${reviewUnit === 'day' ? '日' : '周'}`
+                  : `${domainFiltered.events.length} 条事件`}
               </span>
               <button
                 type="button"
@@ -308,39 +389,26 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               </button>
             </span>
           </div>
-          <TimelineView
-            events={domainFiltered.events}
-            page={panoramaEventPage}
-            loadingPage={eventPageLoading}
-            undatedOnly={undatedOnly}
-            eventOrder={eventOrder}
-            onToggleOrder={toggleEventOrder}
-            onLoadMore={loadMoreEvents}
-            onRefresh={refreshEvents}
-            onToggleUndated={toggleUndatedEvents}
-            files={domainFiltered.files}
-            readingStates={readingStates}
-            eventDays={panoramaEventDays}
-            dateFilter={dateFilter.from || 'all'}
-            onDateFilterChange={(d) => void applyDayFilter(d === 'all' ? undefined : d)}
-            kindFilter={eventKindFilter}
-            onKindFilterChange={(kind) => void applyKindFilter(kind)}
-            onResetFilters={() => void resetEventFilters()}
-            selectedEventId={selectedEventId}
-            onSelectEvent={(ev) => {
-              setSelectedEventId(ev.event_id);
-              if (ev.file_id) {
-                setActiveFileId(ev.file_id);
-                setPinnedRevisionId(ev.revision_id);
-              }
-            }}
-            onOpenFileFromTimeline={handleOpenFileFromTimelineOrGraph}
-            onOpenFileTimeline={handleOpenFileTimeline}
-            onQuickPreview={openQuickPreview}
-            onOpenDecisionFromTimeline={handleOpenDecisionReference}
-            onJumpToStarMap={handleJumpFromCalendarToStarMap}
-            systemActions={systemActions}
-          />
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <DailyReviewStream
+              days={reviewDays}
+              loadingPage={eventPageLoading}
+              hasMore={Boolean(panoramaEventPage?.has_more)}
+              onLoadMore={loadMoreEvents}
+              onRefresh={refreshEvents}
+              unit={reviewUnit}
+              onOpenFile={(fileId) => {
+                const file = domainFiltered.files.find((f) => f.file_id === fileId);
+                handleOpenFileFromTimelineOrGraph(
+                  fileId,
+                  file?.current_revision_id ?? '',
+                  'read'
+                );
+              }}
+              onOpenDecision={handleOpenDecisionReference}
+              onJumpToStarMap={handleJumpFromCalendarToStarMap}
+            />
+          </div>
         </main>
       )}
 
