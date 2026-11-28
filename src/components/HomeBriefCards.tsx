@@ -1,0 +1,341 @@
+import React, { useState } from 'react';
+import { ArrowRight, Brain, ChevronDown, Scale, Zap } from 'lucide-react';
+import type {
+  BriefIterationPackage,
+  BriefMemoryEntry,
+  BriefPendingDecision,
+  BriefResolvedEntry,
+} from '../utils/homeBrief';
+import { STAGE_ACCENT } from '../utils/taskPackages';
+
+const CARD_BASE =
+  'depth-2-card relative flex min-h-0 flex-col rounded-2xl border border-border/80 bg-card p-5 shadow-xs';
+
+function CardHeader(props: {
+  icon: React.ReactNode;
+  tone: string;
+  title: string;
+  meta: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-[var(--r-ctl)]"
+          style={{ backgroundColor: `color-mix(in srgb, ${props.tone} 14%, transparent)`, color: props.tone }}
+        >
+          {props.icon}
+        </span>
+        <h2 className="truncate text-[14.5px] leading-5 font-semibold tracking-tight text-[color:var(--ink-strong)]">
+          {props.title}
+        </h2>
+      </div>
+      {props.meta}
+    </div>
+  );
+}
+
+function PendingDecisionCard(props: {
+  items: BriefPendingDecision[];
+  resolved: BriefResolvedEntry[];
+  onOpenDecision: (decisionId: string) => void;
+}) {
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const visibleResolved = timelineOpen ? props.resolved : props.resolved.slice(0, 1);
+  return (
+    <section data-brief-card="decision" className={CARD_BASE} aria-label="待你拍板">
+      <CardHeader
+        icon={<Scale className="size-3.5" />}
+        tone="var(--sem-decision)"
+        title="待你拍板"
+        meta={
+          <span
+            data-brief-decision-count=""
+            className="rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold tabular-nums"
+            style={{
+              backgroundColor: `color-mix(in srgb, var(--sem-decision) 14%, transparent)`,
+              color: 'var(--sem-decision-ink)',
+            }}
+          >
+            {props.items.length > 0 ? `${props.items.length} 项高优` : '已收口'}
+          </span>
+        }
+      />
+      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3">
+        {props.items.length === 0 && (
+          <p className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
+            全部已定案，当前无阻塞。
+          </p>
+        )}
+        {props.items.map((item) => (
+          <article
+            key={item.decisionId}
+            data-brief-pending-item={item.decisionId}
+            className="rounded-xl border border-border/70 bg-card px-3 py-2.5 shadow-xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="line-clamp-2 text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
+                {item.question}
+              </h3>
+              <span
+                className="mt-0.5 shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium"
+                style={{
+                  backgroundColor: `color-mix(in srgb, var(--sem-decision) 12%, transparent)`,
+                  color: 'var(--sem-decision-ink)',
+                }}
+              >
+                {item.status}
+              </span>
+            </div>
+            <p
+              data-brief-pending-context=""
+              className="mt-1 truncate text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]"
+              title={item.conflictNote || (item.sourcePath ? `来自 ${item.sourcePath}` : '')}
+            >
+              {item.conflictNote ||
+                (item.sourcePath
+                  ? `来自 ${item.sourcePath} · 阻塞 ${item.impactCount} 项推进`
+                  : `阻塞 ${item.impactCount} 项推进`)}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {item.options.map((option) => (
+                <span
+                  key={option}
+                  className="max-w-[180px] truncate rounded-full border border-border/70 bg-muted/45 px-2 py-0.5 text-[11px] leading-none text-[color:var(--ink-strong)]"
+                >
+                  {option}
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={() => props.onOpenDecision(item.decisionId)}
+                className="ml-auto inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] leading-none font-medium text-[color:var(--sem-decision-ink)] hover:underline"
+              >
+                查看原文依据
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          </article>
+        ))}
+        {props.resolved.length > 0 && (
+          <div
+            data-brief-resolved-timeline=""
+            className="mt-auto border-t border-border/60 pt-2.5"
+          >
+            {visibleResolved.map((entry) => (
+              <p
+                key={entry.decisionId}
+                className="flex items-baseline gap-1.5 truncate text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]"
+              >
+                <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[color:var(--ink-faint)]">
+                  {entry.date.slice(5)} 定
+                </span>
+                <span className="truncate">{entry.headline}</span>
+              </p>
+            ))}
+            {props.resolved.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setTimelineOpen((prev) => !prev)}
+                aria-expanded={timelineOpen}
+                className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11px] leading-none font-medium text-[color:var(--ink-faint)] hover:text-[color:var(--ink-strong)]"
+              >
+                {timelineOpen ? '收起已拍板' : `共 ${props.resolved.length} 条已拍板`}
+                <ChevronDown
+                  className={`size-3 motion-safe:transition-transform ${timelineOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Badge(props: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-[10.5px] leading-none text-[color:var(--ink-soft)]">
+      {props.children}
+    </span>
+  );
+}
+
+function IterationCard(props: {
+  packages: BriefIterationPackage[];
+  windowLabel: string;
+  onOpenDoc: (fileId: string) => void;
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  return (
+    <section data-brief-card="iteration" className={CARD_BASE} aria-label="智能体每日迭代">
+      <CardHeader
+        icon={<Zap className="size-3.5" />}
+        tone="var(--sem-iteration)"
+        title="智能体每日迭代"
+        meta={
+          <Badge>
+            {props.packages.length > 0 ? `${props.windowLabel} ${props.packages.length} 项` : props.windowLabel}
+          </Badge>
+        }
+      />
+      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2">
+        {props.packages.length === 0 && (
+          <p className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
+            窗口内暂无活跃工作包，进展见「全景溯源 · 每日脉络」。
+          </p>
+        )}
+        {props.packages.map((pkg) => {
+          const expanded = expandedId === pkg.id;
+          return (
+            <div key={pkg.id} data-brief-iteration-row={pkg.id}>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpandedId(expanded ? null : pkg.id)}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-left shadow-xs hover:border-ring/40 motion-safe:transition-colors"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: STAGE_ACCENT[pkg.stage] }}
+                />
+                <span className="min-w-0 flex-1 truncate text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
+                  {pkg.name}
+                </span>
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[10.5px] leading-none text-[color:var(--ink-soft)]">
+                  涉及 {pkg.fileCount} 份文件
+                </span>
+                <ChevronDown
+                  className={`size-3.5 shrink-0 text-[color:var(--ink-faint)] motion-safe:transition-transform ${expanded ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {expanded && (
+                <div
+                  data-brief-iteration-detail=""
+                  className="mt-1.5 space-y-1.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5"
+                >
+                  {pkg.headline && (
+                    <p className="line-clamp-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-strong)]">
+                      {pkg.headline}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    {pkg.files.map((file) => (
+                      <button
+                        key={file.fileId}
+                        type="button"
+                        data-brief-iteration-file={file.fileId}
+                        onClick={() => props.onOpenDoc(file.fileId)}
+                        className="max-w-full cursor-pointer truncate text-[11px] leading-4 text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] hover:underline"
+                        title={file.title}
+                      >
+                        {file.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function MemoryCard(props: {
+  principleCount: number;
+  entries: BriefMemoryEntry[];
+  onOpenDecision: (decisionId: string) => void;
+  onOpenDoc: (fileId: string) => void;
+}) {
+  return (
+    <section data-brief-card="memory" className={CARD_BASE} aria-label="项目长期记忆">
+      <CardHeader
+        icon={<Brain className="size-3.5" />}
+        tone="var(--sem-memory)"
+        title="项目长期记忆"
+        meta={
+          <span
+            data-brief-memory-count=""
+            className="rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold tabular-nums"
+            style={{
+              backgroundColor: `color-mix(in srgb, var(--sem-memory) 14%, transparent)`,
+              color: 'var(--sem-memory-ink)',
+            }}
+          >
+            生效原则 {props.principleCount} 条
+          </span>
+        }
+      />
+      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2">
+        {props.entries.length === 0 && (
+          <p className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
+            近两日无新增记忆。拍板确认后会自动沉淀为长期记忆。
+          </p>
+        )}
+        {props.entries.map((entry) => (
+          <button
+            key={entry.decisionId ?? entry.fileId ?? entry.headline}
+            type="button"
+            data-brief-memory-entry=""
+            onClick={() => {
+              if (entry.decisionId) props.onOpenDecision(entry.decisionId);
+              else if (entry.fileId) props.onOpenDoc(entry.fileId);
+            }}
+            className="flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border/70 bg-card px-3 py-2 text-left shadow-xs hover:border-ring/40 motion-safe:transition-colors"
+          >
+            <span className="line-clamp-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium text-[color:var(--ink-strong)]">
+              {entry.headline}
+            </span>
+            <span className="flex items-center gap-1.5 text-[10.5px] leading-none text-[color:var(--ink-faint)]">
+              <span className="font-mono tabular-nums">{entry.date.slice(5)}</span>
+              <span aria-hidden="true" className="opacity-40">
+                ·
+              </span>
+              <span>{entry.kind === 'decision' ? '源自人工拍板' : '记忆载体更新'}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 首页三张递进主卡：待你拍板（琥珀·人的决策）、智能体每日迭代（青蓝·进展）、
+ * 项目长期记忆（松石绿·积累）。卡面文字不超过两行，原文一律走「查看依据/展开」。
+ */
+export const HomeBriefCards: React.FC<{
+  pending: BriefPendingDecision[];
+  resolved: BriefResolvedEntry[];
+  iterations: BriefIterationPackage[];
+  iterationWindowLabel: string;
+  principleCount: number;
+  memoryEntries: BriefMemoryEntry[];
+  onOpenDecision: (decisionId: string) => void;
+  onOpenDoc: (fileId: string) => void;
+}> = (props) => {
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <PendingDecisionCard items={props.pending} resolved={props.resolved} onOpenDecision={props.onOpenDecision} />
+      <IterationCard
+        packages={props.iterations}
+        windowLabel={props.iterationWindowLabel}
+        onOpenDoc={props.onOpenDoc}
+      />
+      <MemoryCard
+        principleCount={props.principleCount}
+        entries={props.memoryEntries}
+        onOpenDecision={props.onOpenDecision}
+        onOpenDoc={props.onOpenDoc}
+      />
+    </div>
+  );
+};
+
+export default HomeBriefCards;

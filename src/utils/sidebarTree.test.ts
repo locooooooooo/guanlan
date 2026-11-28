@@ -21,14 +21,12 @@ import { LeftSidebar } from '../components/LeftSidebar';
 import { TopHeader } from '../components/TopHeader';
 import { DirOpsModal } from '../components/DirOpsModal';
 import { AddProjectModal } from '../components/AddProjectModal';
-import { MultiProjectOverviewStrip } from '../components/MultiProjectOverviewStrip';
 import { EMPTY_WORKSPACE_CONFIG } from '../stores/useWorkspaceStore';
 import type { FileRecord } from '../types/guanlan';
 import type {
   MountedFileEntryDto,
   MountedWorkspaceDto,
   ProjectEntryDto,
-  ProjectsOverviewResponseDto,
   ProjectTreeFileEntryDto,
 } from '../services/apiTypes';
 
@@ -271,7 +269,7 @@ test('buildProjectFolderTree & projectSearchHitsToItems：多项目树空目录�
   assert.equal(mapped[0].sourceWorkspace?.name, '项目 B');
 });
 
-test('多项目 SSR：LeftSidebar 仅展示当前单项目，切换入口在 TopHeader 下拉 + AddProjectModal + MultiProjectOverviewStrip', () => {
+test('多项目 SSR：LeftSidebar 仅展示当前单项目，切换入口在 TopHeader 下拉 + AddProjectModal', () => {
   const projects: ProjectEntryDto[] = [
     {
       project_id: 'proj_a',
@@ -421,47 +419,6 @@ test('多项目 SSR：LeftSidebar 仅展示当前单项目，切换入口在 Top
   assert.ok(modalHtml.includes('data-add-project-modal="open"'));
   assert.ok(modalHtml.includes('添加项目文件夹'));
   assert.ok(modalHtml.includes('顶部项目下拉'), '添加项目弹窗文案指向顶部下拉切换');
-
-  const overview: ProjectsOverviewResponseDto = {
-    ok: true,
-    active_project_id: 'proj_a',
-    total_projects: 2,
-    online_projects: 2,
-    total_files: 8,
-    total_pending_decisions: 3,
-    projects,
-    pending_decisions: [
-      {
-        project_id: 'proj_b',
-        project_name: '项目 Beta',
-        decision_id: 'dec_b1',
-        code: 'D-101',
-        question: '是否开启多项目模式？',
-        status: '待确认',
-        file_id: 'beta_f1',
-        relative_path: 'beta-note.md',
-        title: 'beta-note',
-        line_start: 5,
-        observed_at: '2026-11-22T02:00:00Z',
-      },
-    ],
-    recent_files: [],
-  };
-  const overviewHtml = renderToStaticMarkup(
-    React.createElement(MultiProjectOverviewStrip, {
-      overview,
-      projects,
-      activeProjectId: 'proj_a',
-      onAddProject: noop,
-      onFocusProject: noop,
-      onOpenCrossDecision: noop,
-      onOpenCrossFile: noop,
-    })
-  );
-  assert.ok(overviewHtml.includes('data-multi-project-overview'));
-  assert.ok(overviewHtml.includes('项目 Alpha'));
-  assert.ok(overviewHtml.includes('项目 Beta'));
-  assert.ok(overviewHtml.includes('是否开启多项目模式？'));
 });
 
 

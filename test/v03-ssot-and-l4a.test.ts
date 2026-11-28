@@ -57,28 +57,22 @@ test('DecisionRadar displays server SSOT unresolvedTotal over paginated decision
   assert.ok(zeroHtml.includes('>决策<') && zeroHtml.includes('>0<'), '未决为 0 时仍展示「决策」可见按钮标签');
 });
 
-test('HomeView displays server SSOT decisionsUnresolvedTotal consistently in greeting pill and focus card', () => {
+test('HomeView counts pending decisions from the same considered list as its card; server total stays off the home surface', () => {
   const twoItems = [makePendingDecision(1), makePendingDecision(2)];
   const html = renderToStaticMarkup(
     React.createElement(HomeView, {
       files: [],
-      readingStates: {},
       events: [],
-      summary: null,
-      eventDays: null,
-      recentItems: [],
       decisions: twoItems,
-      decisionsUnresolvedTotal: 288,
       onOpenDoc: () => {},
-      onResumeReading: () => {},
-      onMarkFullyRead: () => {},
       onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
       onOpenDecision: () => {},
     }),
   );
-  assert.match(html, /288\s*项待拍板/);
-  assert.match(html, />288</);
+  assert.match(html, /当前有 2 项待你拍板/, '晨报计数与待拍板卡同源（已考虑列表口径）');
+  assert.ok(html.includes('data-brief-pending-item'), '待拍板卡展示高优条目');
+  assert.ok(!html.includes('288'), '首页不再展示服务端全库未决总数，杜绝「0 vs 列表」口径分裂');
 });
 
 test('useWorkspaceStore polls L4A by queue_depth > 0, reacts to SSE l4a notice, and wires SSOT unresolved_total', () => {

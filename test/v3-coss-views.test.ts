@@ -21,10 +21,8 @@ import {
   nextAppThemeMode,
 } from '../src/stores/appThemeStore';
 import { TopHeader } from '../src/components/TopHeader';
-import { MultiProjectOverviewStrip } from '../src/components/MultiProjectOverviewStrip';
-import FeaturedFocusCards from '../src/components/FeaturedFocusCards';
-import TaskPackageGallery from '../src/components/TaskPackageGallery';
 import HomeView from '../src/components/HomeView';
+import TaskPackageGallery from '../src/components/TaskPackageGallery';
 import {
   CommandPalette,
   formatPaletteVersionBadge,
@@ -251,83 +249,7 @@ test('appThemeStore 三态轮换（light→dark→system→light）与 TopHeader
 });
 
 
-test('MultiProjectOverviewStrip / FeaturedFocusCards / TaskPackageGallery / HomeView 结构与防穿帮验收', () => {
-  const mpHtml = renderToStaticMarkup(
-    React.createElement(MultiProjectOverviewStrip, {
-      overview: null,
-      projects: [
-        {
-          project_id: 'p1',
-          name: '大型示例工程',
-          root_path: 'H:/workspace/ai-repo',
-          status: 'online',
-          is_active: true,
-          readonly: false,
-          is_scanning: false,
-          index_generation: 5,
-          added_at: '2026-11-01T10:00:00+08:00',
-          last_opened_at: '2026-11-23T10:00:00+08:00',
-          file_count: 5519,
-          folder_count: 212,
-          pending_decisions_count: 288,
-          last_scan_at: '2026-11-23T10:00:00+08:00',
-        },
-        {
-          project_id: 'p2',
-          name: '第二协作项目',
-          root_path: 'H:/workspace/collab',
-          status: 'online',
-          is_active: false,
-          readonly: false,
-          is_scanning: false,
-          index_generation: 2,
-          added_at: '2026-11-10T10:00:00+08:00',
-          last_opened_at: '2026-11-23T09:00:00+08:00',
-          file_count: 720,
-          folder_count: 42,
-          pending_decisions_count: 14,
-          last_scan_at: '2026-11-23T09:00:00+08:00',
-        },
-      ],
-      activeProjectId: 'p1',
-      onAddProject: () => {},
-      onFocusProject: () => {},
-      onOpenCrossDecision: () => {},
-      onOpenCrossFile: () => {},
-    })
-  );
-  assert.ok(mpHtml.includes('data-slot="frame"'), '多项目工作台应接入 coss Frame');
-  assert.ok(mpHtml.includes('data-slot="frame-panel"'), '多项目工作台应接入 coss FramePanel');
-  assert.ok(mpHtml.includes('data-slot="group"'), '星图/资料入口应使用 coss Group');
-  assert.ok(mpHtml.includes('whitespace-nowrap shrink-0">720 文件<'), '文件计数必须强制 whitespace-nowrap 防止 720 文\\n件折行');
-  assert.ok(
-    mpHtml.includes('whitespace-nowrap shrink-0 text-[color:var(--accent-wave)] font-medium">288 待拍板<'),
-    '待拍板计数必须强制 whitespace-nowrap'
-  );
-
-  const fcHtml = renderToStaticMarkup(
-    React.createElement(FeaturedFocusCards, {
-      decisionItems: [
-        { decisionId: 'd1', question: '是否全站启用 coss 精密容器？', status: '待确认' },
-        { decisionId: 'd2', question: '5500 份超大工程日历默认窗口档位', status: '来源不一致' },
-      ],
-      decisionCount: 288,
-      activePackage: {
-        id: 'pkg1',
-        name: '观澜 v1.2 升级专项',
-        stage: '执行',
-        docCount: 60,
-        awaitingAcceptance: 4,
-        badgeLine: 'v8 · 执行中',
-      },
-      onOpenDecision: () => {},
-      onOpenPackageBoard: () => {},
-    })
-  );
-  assert.ok(fcHtml.includes('data-featured-mini-layer="0"'));
-  assert.ok(fcHtml.includes('data-featured-mini-layer="1"'));
-  assert.ok(fcHtml.includes('h-[70px]') && fcHtml.includes('h-[44px]'), '上下分离微卡高度和=114px < 120px 舞台高度，零重叠零孤字');
-
+test('TaskPackageGallery / HomeView 结构与防穿帮验收', () => {
   const f1 = makeFile('f1', '01-方案文档/产品需求与任务包/A/spec.md', 'md', [
     { id: 'r1', v: 2, observedAt: '2026-11-23T09:00:00+08:00' },
   ]);
@@ -378,22 +300,15 @@ test('MultiProjectOverviewStrip / FeaturedFocusCards / TaskPackageGallery / Home
   const homeHtml = renderToStaticMarkup(
     React.createElement(HomeView, {
       files: [f1, f2],
-      readingStates: {},
       events: [],
-      summary: null,
-      eventDays: null,
-      recentItems: [],
       decisions: [],
-      decisionsUnresolvedTotal: 0,
       onOpenDoc: () => {},
-      onResumeReading: () => {},
-      onMarkFullyRead: () => {},
       onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })
   );
-  assert.ok(homeHtml.includes('data-slot="frame"'));
-  assert.ok(homeHtml.includes('data-slot="card-frame"'));
+  assert.ok(homeHtml.includes('data-home-brief-line'), '首页晨报挂载');
+  assert.ok(homeHtml.includes('data-brief-card="decision"'), '三张递进主卡挂载');
 });
 
 
@@ -902,43 +817,14 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
   const quietHomeHtml = renderToStaticMarkup(
     React.createElement(HomeView, {
       files: [singleMd],
-      readingStates: {},
       events: [],
-      summary: null,
-      eventDays: {
-        ok: true,
-        index_generation: 1,
-        order: 'occurred',
-        granularity: 'day',
-        from: null,
-        to: null,
-        total: 2,
-        hidden_days: 0,
-        undated_count: 0,
-        groups: [
-          {
-            date: '2026-11-23',
-            count: 2,
-            by_kind: { appeared: 2 },
-            formats: {},
-            decisions: [],
-            samples: [],
-          },
-        ],
-      },
-      recentItems: [],
       decisions: [],
-      decisionsUnresolvedTotal: 0,
       onOpenDoc: () => {},
-      onResumeReading: () => {},
-      onMarkFullyRead: () => {},
       onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })
   );
-  assert.ok(quietHomeHtml.includes('决策已收口'), '0 项待拍板时采用冷静语义文案');
-  assert.ok(quietHomeHtml.includes('暂无决策记录'), '无决策数据时展示明确白话说明');
-  assert.ok(quietHomeHtml.includes('读/决策/格式总览'), '态势卡片头部去掉隐晦英文 ATLAS 缩写');
-  assert.ok(!quietHomeHtml.includes('决策拍板 <span class="font-mono tabular-nums text-foreground">0</span>'), '趋势图例隐藏数量为 0 的分项');
+  assert.ok(quietHomeHtml.includes('全部已定案，当前无阻塞'), '0 项待拍板时采用冷静语义文案');
+  assert.ok(quietHomeHtml.includes('生效原则'), '记忆卡头部保留生效原则计数');
 });
 

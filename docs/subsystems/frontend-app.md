@@ -33,6 +33,10 @@
 4. 最后是抽屉与弹窗栈 `AppModalsStack`。
 5. 切换聚焦项目期间，额外渲染 `ProjectSwitchTransition`（见下）。
 
+### 首页
+
+`HomeView` 是单项目「今日观澜」简报页（[`src/components/HomeView.tsx`](../../src/components/HomeView.tsx)）：居中单栏画布，从上到下是一句话晨报（`buildMorningBriefLine`，[`src/utils/homeBrief.ts`](../../src/utils/homeBrief.ts)）、三张递进主卡（`HomeBriefCards`：待你拍板 / 智能体每日迭代 / 项目长期记忆，语义色取 `--sem-*` 令牌）与阶段健康度细行（`buildStageFlowModel`）。待拍板计数与晨报口径都来自同一份已考虑决策列表（`unresolvedDecisionCount`），不消费服务端全库未决总数。多项目不做同屏平铺：切换统一走顶栏 `TopHeader` 下拉。全局目录侧栏默认收起（`sidebarTree.loadSidebarShellPrefs` 的回退默认；用户显式展开过则尊重既有偏好），按需从侧栏开关呼出。首页不再渲染事件走势、态势驾驶舱、任务包橱窗与近期待阅；`homeInsights.ts` 里的走势/驾驶舱模型保留纯函数与测试，供后续视图复用。
+
 ### 取数
 
 所有请求经 `workspaceClient.ts` 的 `requestJson` 与 `requestJsonPost`。两者**不抛异常**：`toResult` 只在状态码 2xx 且包络 `ok === true` 时算成功，网络层失败映射为 `code: 'ABORTED'` 或一句连接提示。基址默认同源；桌面壳通过 `window.__GUANLAN_API__` 注入内嵌服务的随机端口。

@@ -68,14 +68,3 @@ test('星图主干空档断层标注右置避让司辰立绘，且底部主干�
   assert.ok(!ctrlSrc.includes('const trunkEndY = 710;'), '不得再硬编码 710 穿透底部 Dock');
 });
 
-test('首页焦点卡斜叠微卡具备纵向净距与克制展角，防重叠与暗色边缘融合', () => {
-  const motionCss = readSrc('styles/motion.css');
-  assert.ok(motionCss.includes('rotate(-1.8deg)'), '前景微卡静息倾角克制在 -1.8deg');
-  assert.ok(motionCss.includes('rotate(1.8deg)'), '后景微卡静息倾角克制在 +1.8deg');
-  assert.ok(!motionCss.includes('rotate(8deg)'), '悬停展角不得过大导致容器裁切');
-
-  const cardsSrc = readSrc('components/FeaturedFocusCards.tsx');
-  assert.ok(cardsSrc.includes('h-[132px] w-[212px]'), '决策焦点微卡舞台高度预留防重叠净距');
-  assert.ok(cardsSrc.includes("layer === 0 ? 'h-[70px] px-3 py-2' : 'h-[44px] px-3 py-1.5'"), '上下微卡定高留出纵向呼吸');
-  assert.ok(cardsSrc.includes('bg-popover/95'), '深色模式下悬浮微卡与外卡具备明确表面阶差');
-});

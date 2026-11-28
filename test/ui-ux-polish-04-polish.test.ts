@@ -5,19 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import HomeView, {
-  HOME_TREND_BAR_LIMIT,
-  buildChronosTodaySummary,
-  buildHomeTrendBars,
-  chronosBadgeLine,
-  chronosOrderLabel,
-  isExactDayDate,
-  latestJumpableTrendDate,
-} from '../src/components/HomeView';
-import FeaturedFocusCards from '../src/components/FeaturedFocusCards';
-import type { FeaturedDecisionItem } from '../src/components/FeaturedFocusCards';
-import type { EventDayGroup, EventDaysResult } from '../src/services/workspaceClient';
-import { localDay } from '../src/utils/timeFormat';
+import HomeView from '../src/components/HomeView';
+import HomeBriefCards from '../src/components/HomeBriefCards';
 import { AppBanners } from '../src/components/app/AppBanners';
 import GlassSkeleton, {
   ChronosEmptyState,
@@ -42,55 +31,13 @@ function readSrc(path: string): string {
 
 const noop = (): void => {};
 
-function dayGroup(date: string, count: number, byKind: Record<string, number> = {}): EventDayGroup {
-  return { date, count, by_kind: byKind, formats: {}, decisions: [], samples: [] };
-}
-
-function daysResult(
-  granularity: EventDaysResult['granularity'],
-  groups: EventDayGroup[],
-  order: EventDaysResult['order'] = 'occurred'
-): EventDaysResult {
-  return {
-    ok: true,
-    index_generation: 1,
-    order,
-    granularity,
-    from: null,
-    to: null,
-    groups,
-    total: groups.reduce((acc, g) => acc + g.count, 0),
-    hidden_days: 0,
-    undated_count: 0,
-  };
-}
-
-function localDayStr(offsetFromToday: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetFromToday);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
-
-const TODAY = localDay(new Date().toISOString());
-assert.equal(TODAY, localDayStr(0), '测试时钟与 localDay 口径一致（无 UTC 漂移）');
-
-function renderHome(
-  eventDays: EventDaysResult | null,
-  overrides: Record<string, unknown> = {}
-): string {
+function renderHome(overrides: Record<string, unknown> = {}): string {
   return renderToStaticMarkup(
     createElement(HomeView, {
       files: [],
-      readingStates: {},
       events: [],
-      summary: null,
-      eventDays,
-      recentItems: [],
+      decisions: [],
       onOpenDoc: noop,
-      onResumeReading: noop,
-      onMarkFullyRead: noop,
       onOpenPackageBoard: noop,
       onOpenPanorama: noop,
       ...overrides,
@@ -98,283 +45,42 @@ function renderHome(
   );
 }
 
-
-test('柱模型纯函数：日期待考桶排除、升序取最近 24 桶、day 粒度才可直跳、count 钳 0', () => {
-  const groups: EventDayGroup[] = [];
-  for (let i = 0; i < 25; i += 1) groups.push(dayGroup(localDayStr(i - 25), i + 1));
-  groups.push(dayGroup(TODAY, 30));
-  groups.push(dayGroup('', 99));
-
-  const dayBars = buildHomeTrendBars(daysResult('day', groups));
-  assert.equal(dayBars.length, HOME_TREND_BAR_LIMIT, '近 24 桶截断');
-  assert.equal(dayBars.some((b) => b.date === ''), false, '日期待考桶不进图');
-  assert.equal(dayBars[0].date, localDayStr(-23), '升序且截掉最旧两桶');
-  assert.equal(dayBars[dayBars.length - 1].date, TODAY, '最新桶=今天');
-  assert.ok(dayBars.every((b) => b.jumpable && isExactDayDate(b.date)), 'day 粒度全柱可直跳');
-  assert.equal(dayBars[dayBars.length - 1].count, 30, 'count 真实透传');
-  assert.ok(
-    dayBars.every((b, i) => i === 0 || dayBars[i - 1].date < b.date),
-    '严格升序（上新下旧阅读方向）'
-  );
-
-  for (const granularity of ['week', 'month'] as const) {
-    const bars = buildHomeTrendBars(daysResult(granularity, groups));
-    assert.equal(bars.length, HOME_TREND_BAR_LIMIT, `${granularity} 桶照常进图`);
-    assert.ok(bars.every((b) => !b.jumpable), `${granularity} 聚合桶诚实禁跳`);
-  }
-
-  const clamped = buildHomeTrendBars(
-    daysResult('day', [dayGroup('2026-11-01', -5), dayGroup('2026-11-02', Number.NaN)])
-  );
-  assert.deepEqual(clamped.map((b) => b.count), [0, 0]);
-
-  assert.deepEqual(buildHomeTrendBars(null), []);
-  assert.deepEqual(buildHomeTrendBars(daysResult('day', [])), []);
-});
-
-test('精确日校验纯函数：伪日期/未补零/空串拒绝，闰年真实历法放行', () => {
-  assert.equal(isExactDayDate('2026-11-23'), true);
-  assert.equal(isExactDayDate('2024-02-29'), true, '闰日放行');
-  assert.equal(isExactDayDate('2026-02-29'), false, '平年伪日期拒绝');
-  assert.equal(isExactDayDate('2026-02-30'), false, '2 月 30 日拒绝');
-  assert.equal(isExactDayDate('2026-13-01'), false, '13 月拒绝');
-  assert.equal(isExactDayDate('2026-00-10'), false, '0 月拒绝');
-  assert.equal(isExactDayDate('2026-11-00'), false, '0 日拒绝');
-  assert.equal(isExactDayDate('2026-2-03'), false, '未补零拒绝');
-  assert.equal(isExactDayDate('20261123'), false);
-  assert.equal(isExactDayDate('abcd-ef-gh'), false);
-  assert.equal(isExactDayDate(''), false, '日期待考恒不可直跳');
-  assert.equal(isExactDayDate('2026-11-23 '), false, '尾随空白拒绝');
-});
-
-
-test('徽记摘要纯函数：新增/演进真实拆分（与时光沉淀引擎同分类）、未命中诚实降级、口径透传', () => {
-  const found = buildChronosTodaySummary(
-    daysResult(
-      'day',
-      [dayGroup(TODAY, 7, { appeared: 2, discovered: 1, workspace_baseline: 1, revision_updated: 3 })],
-      'occurred'
-    ),
-    TODAY
-  );
-  assert.equal(found.found, true);
-  assert.equal(found.dayCount, 7);
-  assert.equal(found.addedCount, 4);
-  assert.equal(found.modifiedCount, 3);
-  assert.equal(found.order, 'occurred');
-  assert.equal(chronosBadgeLine(found), '今日新增 4 · 演进 3');
-  assert.equal(chronosOrderLabel('occurred'), '业务发生');
-
-  const observed = buildChronosTodaySummary(
-    daysResult('day', [dayGroup(TODAY, 2, { appeared: 2 })], 'observed'),
-    TODAY
-  );
-  assert.equal(observed.order, 'observed');
-  assert.equal(chronosOrderLabel(observed.order), '系统采集');
-
-  const clamped = buildChronosTodaySummary(daysResult('day', [dayGroup(TODAY, 5, { appeared: 9 })]), TODAY);
-  assert.equal(clamped.addedCount, 5);
-  assert.equal(clamped.modifiedCount, 0);
-
-  const bare = buildChronosTodaySummary(daysResult('day', [dayGroup(TODAY, 6)]), TODAY);
-  assert.equal(bare.addedCount, 0);
-  assert.equal(bare.modifiedCount, 6);
-
-  const zeroDay = buildChronosTodaySummary(daysResult('day', [dayGroup(TODAY, 0)]), TODAY);
-  assert.equal(zeroDay.found, true);
-  assert.equal(chronosBadgeLine(zeroDay), '今日暂无新动态');
-
-  for (const miss of [
-    buildChronosTodaySummary(daysResult('day', [dayGroup('2026-01-01', 3)]), TODAY),
-    buildChronosTodaySummary(daysResult('week', [dayGroup(TODAY, 9, { appeared: 9 })]), TODAY),
-    buildChronosTodaySummary(daysResult('month', []), TODAY),
-    buildChronosTodaySummary(null, TODAY),
-  ]) {
-    assert.equal(miss.found, false);
-    assert.equal(miss.addedCount, 0);
-    assert.equal(miss.modifiedCount, 0);
-    assert.equal(chronosBadgeLine(miss), '今日暂无新动态');
-  }
-  assert.equal(buildChronosTodaySummary(null, TODAY).order, null);
-  assert.equal(chronosOrderLabel(null), '');
-});
-
-test('日历次级落点纯函数：最近一个有事件的直跳日；聚合桶/全零/空集诚实回 null', () => {
-  const bars = [
-    { date: '2026-11-01', count: 3, jumpable: true },
-    { date: '2026-11-02', count: 0, jumpable: true },
-    { date: '2026-11-03', count: 5, jumpable: false },
-    { date: '2026-11-04', count: 2, jumpable: true },
-  ];
-  assert.equal(latestJumpableTrendDate(bars), '2026-11-04', '取最近可跳且有事件的日');
-  assert.equal(
-    latestJumpableTrendDate([
-      { date: '2026-11-01', count: 4, jumpable: false },
-      { date: '2026-11-02', count: 6, jumpable: false },
-    ]),
-    null,
-    '只有聚合桶时不落点'
-  );
-  assert.equal(latestJumpableTrendDate([{ date: '2026-11-01', count: 0, jumpable: true }]), null);
-  assert.equal(latestJumpableTrendDate([]), null);
-});
-
-
-test('SSR 徽记：真实派生摘要 + 口径显式声明 + 直跳目的地；缺今日桶诚实降级；绝不复读 meta 统计', () => {
-  const html = renderHome(
-    daysResult('day', [dayGroup(TODAY, 3, { appeared: 2, revision_updated: 1 })], 'occurred')
-  );
-  assert.ok(html.includes('data-chronos-badge="today"'), '徽记锚点 today 态');
-  assert.ok(html.includes('data-chronos-order="occurred"'), '口径随渲染透出');
-  assert.ok(html.includes('今日新增 2 · 演进 1'), '摘要文案逐字');
-  assert.ok(html.includes('（按业务发生口径统计）'), 'aria 口径声明');
-  assert.ok(html.includes('点击前往全景星图今日切片'), '直飞目的地声明');
-  assert.ok(html.includes('motion-safe:hover:-rotate-2'), '悬停轻摇（motion-safe 门控）');
-  assert.ok(html.includes('tabular-nums'), '摘要数字等宽唯一出口');
-
-  const idle = renderHome(daysResult('day', [dayGroup('2026-01-01', 3)]));
-  assert.ok(idle.includes('data-chronos-badge="idle"'), '降级态锚点');
-  assert.ok(idle.includes('今日暂无新动态'), '诚实降级文案');
-  assert.ok(!idle.includes('今日新增'), '降级态零编造的新增数字');
-  assert.ok(!idle.includes('演进 '), '降级态零编造的演进数字');
-
-  const badgeChunk = html.slice(html.indexOf('data-chronos-badge'));
-  assert.ok(!badgeChunk.includes('份资产'), '徽记不重复资产计数');
-  assert.ok(!badgeChunk.includes('项待拍板'), '徽记不重复待拍板计数');
-  assert.ok(!badgeChunk.includes('个项目'), '徽记不重复项目计数');
-  assert.ok(html.includes('份资产') && html.includes('项待拍板') === false, 'meta 胶囊保留既有口径（零待拍板时不出拍板数）');
-});
-
-
-test('SSR 柱图：day 粒度全柱 button 化（精确 YYYY-MM-DD 载荷）、点击前往该日、近 24 桶、日历次级入口', () => {
-  const groups: EventDayGroup[] = [];
-  for (let i = 0; i < 25; i += 1) groups.push(dayGroup(localDayStr(i - 25), i + 1));
-  groups.push(dayGroup(TODAY, 30, { appeared: 5 }));
-  const html = renderHome(daysResult('day', groups), { onOpenCalendarAt: noop });
-
-  assert.equal(
-    (html.match(/data-home-trend-bar="/g) ?? []).length,
-    24,
-    '恰 24 根柱（近 24 桶截断）'
-  );
-  assert.equal(
-    (html.match(/data-home-trend-jumpable="true"/g) ?? []).length,
-    24,
-    'day 粒度全柱可直跳'
-  );
-  assert.ok(html.includes(`data-home-trend-bar="${TODAY}"`), '今日柱带精确日期载荷');
-  assert.ok(
-    html.includes(`aria-label="${TODAY} · 30 条事件，点击前往该日全景星图"`),
-    '峰值柱 aria 语义（日期 + 当日事件数 + 去向）'
-  );
-  assert.ok(html.includes('点击前往该日'), '悬停浮窗升级为时光入口文案');
-  assert.ok(!html.includes('聚合桶不可直跳'), 'day 粒度无禁跳柱');
-  assert.ok(
-    html.includes(`data-home-trend-calendar-jump="${TODAY}"`),
-    '日历次级入口落点=最近活跃直跳日'
-  );
-  assert.ok(html.includes(`日历看 ${TODAY.slice(5)}`), '日历入口文案带精确日期');
-  assert.ok(html.includes('aria-label="事件走势"'), '走势区 aria 锚点');
-  for (const cell of ['活跃时段', '日均节奏', '单日峰值']) {
-    assert.equal(
-      (html.match(new RegExp(cell, 'g')) ?? []).length,
-      1,
-      `统计格「${cell}」恰好一枚（不得再增格）`
-    );
-  }
-  assert.ok(html.includes('grid-cols-3'), '三格布局不变');
-  assert.ok(html.includes('近 24 天 · 352 条'), '区间胶囊口径（3..25 + 30 = 352）');
-  assert.ok(html.includes('峰值 30 条/日'), '峰值口径不变');
-});
-
-test('SSR 柱图诚实禁跳：week/month 聚合桶零按钮、零「点击前往该日」、零日历直跳入口', () => {
-  const weekHtml = renderHome(
-    daysResult('week', [dayGroup('2026-11-16', 4), dayGroup('2026-11-23', 9)])
-  );
-  assert.equal(
-    (weekHtml.match(/data-home-trend-jumpable="false"/g) ?? []).length,
-    2,
-    '聚合桶全部诚实禁跳'
-  );
-  assert.ok(!weekHtml.includes('data-home-trend-jumpable="true"'), '零可跳柱');
-  assert.ok(!weekHtml.includes('点击前往该日'), '禁跳桶不出直跳文案');
-  assert.ok(weekHtml.includes('聚合桶不可直跳'), '悬停浮窗如实说明不可直跳');
-  assert.ok(!weekHtml.includes('data-home-trend-calendar-jump'), '无直跳日即无日历入口');
-  assert.ok(weekHtml.includes('近 2 桶 · 13 条'), '非 day 粒度区间胶囊按桶计数');
-
-  const monthHtml = renderHome(daysResult('month', [dayGroup('2026-11-01', 2)]));
-  assert.ok(!monthHtml.includes('data-home-trend-jumpable="true"'), 'month 桶同样禁跳');
-});
-
-test('SSR 柱图零数据：诚实空态与「等待数据」胶囊不变，零柱零入口', () => {
-  const empty = renderHome(daysResult('day', [dayGroup('', 99)]));
-  assert.ok(empty.includes('暂无按日聚合的事件数据'), '全待考桶 = 诚实空态');
-  assert.ok(!empty.includes('data-home-trend-bar='), '零柱');
-  const nullData = renderHome(null);
-  assert.ok(nullData.includes('等待数据'), '无数据胶囊');
-  assert.ok(!nullData.includes('data-home-trend-calendar-jump'), '无数据不出日历入口');
-});
-
-
-test('接线（源码级）：柱图/徽记/日历入口精确透传 YYYY-MM-DD；AppMainViews 锁定语义 ≠ toggle', () => {
+test('接线（源码级）：首页晨报与三卡接线，首页不消费服务端全库未决总数；日历→星图直跳仍走锁定语义', () => {
   const homeSrc = readSrc('components/HomeView.tsx');
+  assert.ok(homeSrc.includes('<HomeBriefCards'), '首页三张递进主卡挂载');
+  assert.ok(homeSrc.includes('buildMorningBriefLine'), '晨报句来自纯函数（零内联拼接）');
   assert.ok(
-    homeSrc.includes('onOpenPanoramaAt ? onOpenPanoramaAt(g.date) : onOpenPanorama()'),
-    '柱图点击精确透传 g.date（缺省降级为无日期全景入口）'
-  );
-  assert.ok(
-    homeSrc.includes('onOpenPanoramaAt(chronos.date)'),
-    '徽记点击直飞司辰星图今日切片'
-  );
-  assert.ok(
-    homeSrc.includes('onOpenCalendarAt(calendarJumpDate)'),
-    '日历次级入口透传精确日期'
+    !homeSrc.includes('decisionsUnresolvedTotal'),
+    '首页不消费服务端全库未决总数，计数与卡片同源'
   );
 
   const viewsSrc = readSrc('components/app/AppMainViews.tsx');
   assert.ok(
-    viewsSrc.includes('onOpenPanoramaAt={handleJumpFromHomeToStarMap}') &&
-      viewsSrc.includes('onOpenCalendarAt={handleJumpFromHomeToCalendar}'),
-    'HomeView 直跳回调接线落位'
+    viewsSrc.includes('onOpenDecision={handleOpenDecisionReference}'),
+    '拍板原文依据入口接线'
   );
-  const starHandler = viewsSrc.slice(
-    viewsSrc.indexOf('const handleJumpFromHomeToStarMap'),
-    viewsSrc.indexOf('const handleJumpFromHomeToCalendar')
-  );
-  assert.ok(starHandler.includes('setActiveDate(date);'), '星图直跳 = setActiveDate 锁定');
-  assert.ok(starHandler.includes("setActiveTab('panorama');"), '切全景页签');
-  assert.ok(starHandler.includes("setPanoramaMode('canvas');"), '落星图画布态');
+  assert.ok(viewsSrc.includes('handleJumpFromCalendarToStarMap'), '日历→星图直跳契约保留');
+  const calHandler = viewsSrc.slice(viewsSrc.indexOf('const handleJumpFromCalendarToStarMap'));
   assert.ok(
-    !starHandler.includes('handleSelectCanvasDate'),
-    '直跳绝不走 toggle（再点同值即清空的语义只属于画布内自点）'
-  );
-  const calHandler = viewsSrc.slice(viewsSrc.indexOf('const handleJumpFromHomeToCalendar'));
-  assert.ok(calHandler.includes('setActiveDate(date);'), '日历直跳同样锁定 activeDate');
-  assert.ok(
-    calHandler.includes('setCalendarFocusedDate(date);'),
-    '右侧「当日沉淀聚焦卡」同步锁定'
-  );
-  assert.ok(calHandler.includes("setPanoramaMode('calendar');"), '落日历态');
-  assert.ok(
-    viewsSrc.includes('handleSelectCanvasDate(date);'),
+    calHandler.includes('handleSelectCanvasDate(date);'),
     '日历侧既有直跳契约（calendar→starmap）原样保留'
   );
 });
 
 
-test('交错入场节奏：首页区块 --glx-stagger 唯一递进（0,2,3,4,5，消灭并列重叠拍）', () => {
-  const html = renderHome(null);
+test('交错入场节奏：首页区块 --glx-stagger 递进（0,1,2，晨报/三卡/阶段健康度）', () => {
+  const html = renderHome();
   const staggers = [...html.matchAll(/--glx-stagger:(\d+)/g)].map((m) => Number(m[1]));
   assert.deepEqual(
     staggers,
-    [0, 2, 3, 4, 5],
-    '问候头/专题橱窗/任务包橱窗/近期待阅/走势与近7天 依序递进，无并列 1'
+    [0, 1, 2],
+    '问候头/三卡/阶段健康度 依序递进，无并列拍'
   );
   assert.ok(html.includes('glx-hero-reveal'), '区块入场复用既有 glx-hero-reveal 预设');
 });
 
 
-test('动效契约：两文件引用的 glx-* 类全部「声明 + reduce 降级」双登记；零新增动效类欠账', () => {
+test('动效契约：首页两文件引用的 glx-* 类全部「声明 + reduce 降级」双登记；零内联 animation', () => {
   const motionCss = readFileSync(
     fileURLToPath(new URL('../src/styles/motion.css', import.meta.url)),
     'utf8'
@@ -383,134 +89,34 @@ test('动效契约：两文件引用的 glx-* 类全部「声明 + reduce 降级
     motionCss.indexOf('@media (prefers-reduced-motion: reduce)')
   );
   const used = new Set<string>();
-  for (const src of [readSrc('components/HomeView.tsx'), readSrc('components/FeaturedFocusCards.tsx')]) {
+  for (const src of [readSrc('components/HomeView.tsx'), readSrc('components/HomeBriefCards.tsx')]) {
     for (const m of src.matchAll(/(?<![-\w])glx-[a-z0-9-]+/g)) used.add(m[0]);
   }
-  assert.ok(used.size >= 5, `应覆盖既有共享动效类（实收 ${used.size} 类）`);
-  const parentTriggerOnly = new Set(['glx-fan-stage']);
   for (const cls of used) {
     assert.ok(motionCss.includes(`.${cls}`), `motion.css 应声明 .${cls}`);
-    if (!parentTriggerOnly.has(cls)) {
-      assert.ok(reduceSection.includes(`.${cls}`), `prefers-reduced-motion 应降级 .${cls}`);
-    }
+    assert.ok(reduceSection.includes(`.${cls}`), `prefers-reduced-motion 应降级 .${cls}`);
   }
+  const cardsSrc = readSrc('components/HomeBriefCards.tsx');
+  assert.ok(!cardsSrc.includes('animation:'), '三卡零内联 animation（复用共享层预设）');
+  assert.ok(
+    cardsSrc.includes('motion-safe:transition-transform'),
+    '展开指示用 motion-safe 门控的组件侧变换'
+  );
   assert.ok(!motionCss.includes('chronos'), 'motion.css 零 chronos 私类');
+});
+
+
+test('令牌纪律：三卡语义色只取 --sem-* 与中性令牌，零 will-change 零裸紫', () => {
+  const cardsSrc = readSrc('components/HomeBriefCards.tsx');
+  assert.ok(cardsSrc.includes('var(--sem-decision'), '决策卡锚定琥珀');
+  assert.ok(cardsSrc.includes('var(--sem-iteration'), '迭代卡锚定青蓝');
+  assert.ok(cardsSrc.includes('var(--sem-memory'), '记忆卡锚定松石绿');
+  assert.ok(!cardsSrc.includes('var(--accent-iris)'), '三卡正文禁 iris 裸值（4.17 禁作文字）');
+  assert.ok(!cardsSrc.includes('will-change'), '三卡零 will-change');
   const homeSrc = readSrc('components/HomeView.tsx');
-  assert.ok(
-    homeSrc.includes('motion-safe:transition-transform') &&
-      homeSrc.includes('motion-safe:hover:-rotate-2'),
-    '徽记轻摇 = motion-safe 门控的组件侧变换（不进共享动效层）'
-  );
-  assert.ok(!homeSrc.includes('animation:'), 'HomeView 零内联 animation（复用共享层预设）');
+  assert.ok(!homeSrc.includes('will-change'), 'HomeView 零 will-change');
 });
 
-test('柱生长动效：只有既有 glx-bar-rise 的 scaleY（纯 transform），柱高保持 inline 视觉量非动画量', () => {
-  const motionCss = readFileSync(
-    fileURLToPath(new URL('../src/styles/motion.css', import.meta.url)),
-    'utf8'
-  );
-  const kfStart = motionCss.indexOf('@keyframes glx-bar-rise');
-  assert.ok(kfStart >= 0, 'glx-bar-rise 关键帧存在');
-  const kfBody = motionCss.slice(kfStart, motionCss.indexOf('.glx-bar-rise {', kfStart));
-  assert.ok(kfBody.includes('scaleY'), '柱生长走 scaleY');
-  assert.ok(kfBody.includes('opacity'), '柱生长带淡入');
-  assert.ok(
-    !/\b(width|height|top|left)\s*:/.test(kfBody),
-    '柱生长禁 width/height/top/left 布局动画'
-  );
-  const homeSrc = readSrc('components/HomeView.tsx');
-  assert.ok(homeSrc.includes('height: `${heightPct}%`'), '柱高保持 inline height:%（视觉量）');
-  assert.ok(homeSrc.includes("'--glx-bar-idx'"), '柱间交错仍走 --glx-bar-idx 延迟');
-  assert.ok(!homeSrc.includes('glx-card-in') && !homeSrc.includes('glx-row-in'), '数据区禁飞类零引用');
-});
-
-
-test('令牌纪律：徽记文字 AA 深档、iris 裸值与 --ink-faint 零入徽记；底轨收编 --glass-hairline；零 will-change', () => {
-  const homeSrc = readSrc('components/HomeView.tsx');
-  const badgeChunk = homeSrc.slice(
-    homeSrc.indexOf('data-chronos-badge'),
-    homeSrc.indexOf('</button>', homeSrc.indexOf('data-chronos-badge'))
-  );
-  assert.ok(badgeChunk.includes('var(--ink-soft)'), '徽记正文 --ink-soft（浅玻璃 AA 达标）');
-  assert.ok(badgeChunk.includes('var(--ink-strong)'), 'hover 升 --ink-strong');
-  assert.ok(!badgeChunk.includes('var(--ink-faint)'), '徽记文字禁 --ink-faint（<24px 红线）');
-  assert.ok(
-    !badgeChunk.includes('var(--accent-iris)'),
-    '徽记禁 --accent-iris 裸值（4.17 禁作文字）'
-  );
-  assert.ok(
-    badgeChunk.includes('var(--accent-iris-deep)'),
-    '图标/箭头走 --accent-iris-deep（5.18 合法交互色）'
-  );
-  assert.ok(
-    !badgeChunk.includes('--cv-') && !badgeChunk.includes('#F3F4F6') && !badgeChunk.includes('#C4B5FD'),
-    '暗域亮色零入浅卡徽记'
-  );
-
-  const cardsSrc = readSrc('components/FeaturedFocusCards.tsx');
-  assert.ok(!cardsSrc.includes('rgba(38, 36, 61, 0.08)'), '五段轨底轨硬写 rgba 退役');
-  assert.ok(cardsSrc.includes("'var(--glass-hairline)'"), '底轨收编 --glass-hairline 令牌');
-  assert.ok(
-    !homeSrc.includes('will-change') && !cardsSrc.includes('will-change'),
-    '两文件零 will-change'
-  );
-});
-
-
-test('橱窗微光：MiniDecisionCard 接入既有 glx-sheen-card 扫光与箭头 hover 点亮；既有签名与既有锚点零回退', () => {
-  const decisionItems: FeaturedDecisionItem[] = [
-    { decisionId: 'd1', question: '是否采用新比例带？', status: '待确认' },
-  ];
-  const html = renderToStaticMarkup(
-    createElement(FeaturedFocusCards, {
-      decisionItems,
-      decisionCount: 1,
-      activePackage: null,
-      onOpenDecision: noop,
-      onOpenPackageBoard: noop,
-    })
-  );
-  assert.ok(html.includes('data-feature-card="decision"'), '卡 A 锚点不回退');
-  assert.ok(html.includes('data-feature-card="package"'), '卡 B 锚点不回退');
-  assert.ok(html.includes('data-feature-count="decision"'), '决策计数锚点不回退');
-  assert.ok(html.includes('data-feature-count="package"') === false, '无活跃专项时卡 B 计数锚点不出（诚实空态）');
-  assert.ok(html.includes('glx-sheen-card'), '卡 A/B 扫光（既有）');
-  assert.ok(html.includes('group/mini glx-sheen-card'), '斜叠微卡接入扫光');
-  assert.ok(
-    html.includes('group-hover/mini:text-[color:var(--accent-iris-deep)]'),
-    '箭头 hover 点亮（微光回应）'
-  );
-
-  const pkgHtml = renderToStaticMarkup(
-    createElement(FeaturedFocusCards, {
-      decisionItems,
-      decisionCount: 1,
-      activePackage: {
-        id: 'p1',
-        name: '琉璃收口专项',
-        stage: '交付',
-        docCount: 3,
-        awaitingAcceptance: 1,
-        badgeLine: 'v8 · 待用户验收',
-      },
-      onOpenDecision: noop,
-      onOpenPackageBoard: noop,
-    })
-  );
-  assert.ok(pkgHtml.includes('data-feature-count="package"'), '待验收计数锚点');
-  assert.ok(pkgHtml.includes('v8 · 待用户验收'), '徽标行真实派生透传');
-
-  const src = readSrc('components/FeaturedFocusCards.tsx');
-  for (const token of [
-    'decisionItems',
-    'decisionCount',
-    'activePackage',
-    'onOpenDecision',
-    'onOpenPackageBoard',
-  ]) {
-    assert.ok(src.includes(token), `C1 冻结字段保留：${token}`);
-  }
-});
 
 
 

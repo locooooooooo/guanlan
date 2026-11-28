@@ -52,9 +52,9 @@ test('去「AI 味」：壳层表面零装饰性极光渐变、焦点卡零 blur
   const depth0Block = css.slice(css.indexOf('.depth-0-surface {'), css.indexOf('.depth-1-group {'));
   assert.ok(!depth0Block.includes('radial-gradient'), '.depth-0-surface 不得含装饰性极光径向渐变');
 
-  const focusCardsSrc = readSrc('components/FeaturedFocusCards.tsx');
-  assert.ok(!focusCardsSrc.includes('blur-2xl'), 'FeaturedFocusCards 不得含装饰性 blur-2xl 发光球');
-  assert.ok(!focusCardsSrc.includes('radial-gradient'), 'FeaturedFocusCards 不得含装饰性径向光晕');
+  const focusCardsSrc = readSrc('components/HomeBriefCards.tsx');
+  assert.ok(!focusCardsSrc.includes('blur-2xl'), '首页三卡不得含装饰性 blur-2xl 发光球');
+  assert.ok(!focusCardsSrc.includes('radial-gradient'), '首页三卡不得含装饰性径向光晕');
 
   const noEmojiFiles = [
     'components/canvas/RichDocPreviewCard.tsx',
@@ -116,17 +116,11 @@ test('多状态诚实呈现：HomeView 错误态绝不伪装空态，LeftSidebar
   const errHomeHtml = renderToStaticMarkup(
     React.createElement(HomeView, {
       files: [],
-      readingStates: {},
       events: [],
-      summary: null,
-      eventDays: null,
-      recentItems: [],
       dataSource: 'error',
       dataError: '读服务暂时不可用（503）',
       onRetryConnection: () => {},
       onOpenDoc: () => {},
-      onResumeReading: () => {},
-      onMarkFullyRead: () => {},
       onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })

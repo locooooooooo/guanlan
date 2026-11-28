@@ -122,39 +122,20 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
     setPanoramaMode('canvas');
   };
 
-  const handleJumpFromHomeToStarMap = (date: string) => {
-    setActiveDate(date);
-    setActiveTab('panorama');
-    setPanoramaMode('canvas');
-  };
-  const handleJumpFromHomeToCalendar = (date: string) => {
-    setActiveDate(date);
-    setCalendarFocusedDate(date);
-    setActiveTab('panorama');
-    setPanoramaMode('calendar');
-  };
-
   return (
     <>
       {activeTab === 'home' && !(dataSource === 'loading' && files.length === 0 && !dataError) && (
         <main key="view-home" className="glx-view-enter flex-1 flex min-h-0 flex-col overflow-hidden">
           <HomeView
             files={files}
-            readingStates={readingStates}
             events={events}
-            summary={workspaceSummary}
-            eventDays={eventDays}
-            recentItems={recentItems}
             dataSource={dataSource}
             dataError={dataError}
             retryingConnection={retryingConnection}
             onRetryConnection={() => void handleRetryConnection()}
             decisions={decisions}
-            decisionsUnresolvedTotal={decisionsUnresolvedTotal}
             onOpenDecision={handleOpenDecisionReference}
             onOpenDoc={openDocFromCalendar}
-            onResumeReading={openDocResumeReading}
-            onMarkFullyRead={handleMarkFullyRead}
             onOpenPackageBoard={() => {
               setActiveTab('library');
               setLibraryMode('overview');
@@ -163,46 +144,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               setActiveTab('panorama');
               setPanoramaMode('canvas');
             }}
-            onOpenPanoramaAt={handleJumpFromHomeToStarMap}
-            onOpenCalendarAt={handleJumpFromHomeToCalendar}
             onOpenChronosDigest={() => ctx.setIsChronosDigestOpen(true)}
-            onPrefetchSvgCover={(fileId, revisionId) => {
-              void ctx.ensureRevisionContent(fileId, revisionId);
-            }}
-            stateOverview={stateOverview}
-            systemActions={systemActions}
-            multiProject={{
-              overview: multiProjects.overview,
-              projects: multiProjects.projects,
-              activeProjectId: multiProjects.activeProjectId,
-              onAddProject: () => {
-                multiProjects.setAddProjectError(null);
-                multiProjects.setAddProjectModalOpen(true);
-              },
-              onFocusProject: (projectId, targetTab) => {
-                void multiProjects.handleActivateProject(projectId, {
-                  projectId,
-                  openTab: targetTab ?? 'home',
-                  libraryMode: targetTab === 'library' ? 'overview' : undefined,
-                });
-              },
-              onOpenCrossDecision: (item) => {
-                void multiProjects.handleActivateProject(item.project_id, {
-                  projectId: item.project_id,
-                  decisionId: item.decision_id,
-                  openTab: 'library',
-                  libraryMode: 'read',
-                });
-              },
-              onOpenCrossFile: (item) => {
-                void multiProjects.handleActivateProject(item.project_id, {
-                  projectId: item.project_id,
-                  fileId: item.file_id,
-                  openTab: 'library',
-                  libraryMode: 'read',
-                });
-              },
-            }}
           />
         </main>
       )}

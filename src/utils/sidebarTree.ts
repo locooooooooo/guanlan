@@ -46,18 +46,18 @@ export interface SidebarShellPrefs {
 
 export function loadSidebarShellPrefs(): SidebarShellPrefs {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return { width: SIDEBAR_WIDTH_DEFAULT, collapsed: false };
+    return { width: SIDEBAR_WIDTH_DEFAULT, collapsed: true };
   }
   try {
     const raw = window.localStorage.getItem(SIDEBAR_PREFS_KEY);
-    if (!raw) return { width: SIDEBAR_WIDTH_DEFAULT, collapsed: false };
+    if (!raw) return { width: SIDEBAR_WIDTH_DEFAULT, collapsed: true };
     const parsed = JSON.parse(raw) as Partial<SidebarShellPrefs>;
     return {
       width: clampSidebarWidth(Number(parsed.width ?? SIDEBAR_WIDTH_DEFAULT)),
       collapsed: Boolean(parsed.collapsed),
     };
   } catch {
-    return { width: SIDEBAR_WIDTH_DEFAULT, collapsed: false };
+    return { width: SIDEBAR_WIDTH_DEFAULT, collapsed: true };
   }
 }
 

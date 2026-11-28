@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DecisionAssertion, FileRecord, ReadingState } from '../src/types/guanlan';
-import type { EventDaysResult } from '../src/services/apiTypes';
 import type { PackageDoc, TaskPackage } from '../src/utils/taskPackages';
 import {
   buildDecisionGaugeModel,
@@ -13,8 +12,13 @@ import {
   buildStageFlowModel,
   pickHomeCoverSvgCandidates,
 } from '../src/utils/homeInsights';
+import type { EventDaysResult } from '../src/services/apiTypes';
 import HomeView from '../src/components/HomeView';
-import { MultiProjectOverviewStrip } from '../src/components/MultiProjectOverviewStrip';
+import HomeBriefCards from '../src/components/HomeBriefCards';
+import {
+  buildBriefPendingDecisions,
+  buildBriefResolvedTimeline,
+} from '../src/utils/homeBrief';
 
 function makeFile(
   id: string,
@@ -398,117 +402,100 @@ test('pickHomeCoverSvgCandidates：每包至多一份、总量封顶、跳过已
   assert.deepEqual(pickHomeCoverSvgCandidates(packages, fileById, 0), [], 'limit 为 0 时返回空');
 });
 
-test('SSR：首页默认渲染构成堆叠与态势环，保留既有直跳锚点', () => {
+test('SSR：首页渲染晨报、三张递进主卡与阶段健康度，单栏无走势无驾驶舱', () => {
   const files = [makeFile('a', 'docs/方案/a.md', 'md'), makeFile('b', 'docs/方案/b.md', 'md')];
-  const eventDays = dayResult([
-    {
-      date: '2026-11-20',
-      count: 4,
-      by_kind: { appeared: 2, revision_updated: 2 },
-      headline: '方案初稿纳入',
-    },
-    {
-      date: '2026-11-21',
-      count: 2,
-      by_kind: { revision_updated: 2 },
-    },
-  ]);
   const html = renderToStaticMarkup(
     React.createElement(HomeView, {
       files,
-      readingStates: {},
       events: [],
-      summary: null,
-      eventDays,
-      recentItems: [],
       decisions: [],
-      decisionsUnresolvedTotal: 0,
       onOpenDoc: () => {},
-      onResumeReading: () => {},
-      onMarkFullyRead: () => {},
       onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
-      onOpenCalendarAt: () => {},
     })
   );
 
-  assert.ok(html.includes('data-home-visual-cockpit'), '态势图谱驾驶舱挂载');
-  assert.ok(html.includes('data-home-visual-panel="overview"'), '默认展示态势环');
-  assert.ok(
-    /<button[^>]*aria-selected="true"[^>]*data-home-trend-mode="stacked"/.test(html),
-    '默认构成堆叠模式'
-  );
-  assert.ok(html.includes('data-home-trend-inspector'), '零遮挡交互明细条挂载');
-  assert.ok(html.includes('data-home-trend-stack'), '有 by_kind 明细时渲染堆叠柱');
-  assert.ok(html.includes('新增纳入'), '构成图例展示新增纳入');
-  assert.ok(html.includes('data-home-trend-bar="2026-11-20"'), '直跳载荷锚点保留');
-  assert.ok(html.includes('data-home-trend-avg-line'), '活跃日均参考线挂载');
-  assert.ok(
-    html.indexOf('data-home-visual-cockpit') < html.indexOf('专项橱窗'),
-    '视觉驾驶舱前置在专项橱窗之前，首屏立即可见'
-  );
+  assert.ok(html.includes('data-home-brief-line'), '一句话司辰晨报挂载');
+  assert.ok(html.includes('智能体昨日至今'), '晨报含迭代口径短句');
+  assert.ok(html.includes('当前暂无待拍板'), '零待决时晨报如实降级');
+  assert.ok(html.includes('data-brief-card="decision"'), '待你拍板卡挂载');
+  assert.ok(html.includes('data-brief-card="iteration"'), '智能体每日迭代卡挂载');
+  assert.ok(html.includes('data-brief-card="memory"'), '项目长期记忆卡挂载');
+  assert.ok(html.includes('data-home-stage-flow'), '阶段健康度细行挂载');
+  assert.ok(!html.includes('data-home-visual-cockpit'), '态势驾驶舱撤下');
+  assert.ok(!html.includes('data-home-trend'), '走势图撤下');
+  assert.ok(!html.includes('data-project-card'), '多项目工作台矩阵撤下（切换走顶栏下拉）');
+  assert.ok(!html.includes('近期待阅'), '近期待阅区块撤下');
 });
 
-test('MultiProjectOverviewStrip：单项目收拢为紧凑条，多项目展开资产占比矩阵', () => {
-  const singleProject = {
-    project_id: 'p1',
-    name: 'workspace',
-    root_path: 'F:\\GuanLan\\workspace',
-    status: 'ready' as const,
-    readonly: false,
-    is_scanning: false,
-    file_count: 57,
-    folder_count: 6,
-    pending_decisions_count: 6,
-  };
-  const compactHtml = renderToStaticMarkup(
-    React.createElement(MultiProjectOverviewStrip, {
-      overview: {
-        projects: [singleProject],
-        cross_decisions: [],
-        recent_files: [],
-        totals: { projects: 1, files: 57, pending_decisions: 6 },
-      } as never,
-      projects: [singleProject] as never,
-      activeProjectId: 'p1',
-      onAddProject: () => {},
-      onFocusProject: () => {},
-      onOpenCrossDecision: () => {},
-      onOpenCrossFile: () => {},
+test('SSR：待拍板卡渲染议题/背景/方案胶囊与已拍板时间线，占位符不裸露', () => {
+  const decisions = [
+    {
+      decision_id: 'd1',
+      code: 'Q01',
+      question: '** 决定：____；确认人：____',
+      status: '待确认',
+      isCandidateOnly: false,
+      options: ['Alt+Space', 'Ctrl+Space'],
+      recommendation: '',
+      impactBlocked: ['s1'],
+      impactAllowed: [],
+      evidences: [
+        {
+          source_id: 'e1',
+          file_id: 'f1',
+          revision_id: 'f1_r1',
+          relative_path: 'docs/待确认事项-07.md',
+          lineStart: 12,
+          lineEnd: 12,
+          observed_at: '2026-11-27T08:00:00+08:00',
+          claimedStatus: '待确认',
+          exactQuote: '',
+          note: '',
+        },
+      ],
+      topic: '',
+    },
+    {
+      decision_id: 'd2',
+      code: 'Q02',
+      question: '发布是否随包带许可？',
+      status: '已确认',
+      isCandidateOnly: false,
+      options: [],
+      recommendation: '',
+      impactBlocked: [],
+      impactAllowed: [],
+      confirmationBasis: {
+        recordText: '随包带 LICENSE 与第三方许可索引',
+        confirmer: '维护者',
+        confirmedAt: '2026-11-27T09:00:00+08:00',
+        file_id: 'f1',
+        revision_id: 'f1_r1',
+        lineRange: [1, 2],
+      },
+      evidences: [],
+      topic: '',
+    },
+  ] as unknown as DecisionAssertion[];
+  const html = renderToStaticMarkup(
+    React.createElement(HomeBriefCards, {
+      pending: buildBriefPendingDecisions(decisions, 2),
+      resolved: buildBriefResolvedTimeline(decisions),
+      iterations: [],
+      iterationWindowLabel: '昨日至今',
+      principleCount: 1,
+      memoryEntries: [],
+      onOpenDecision: () => {},
+      onOpenDoc: () => {},
     })
   );
-  assert.ok(
-    compactHtml.includes('data-project-layout="compact"'),
-    '单项目无跨项目动态时收拢为单行紧凑工作区条'
-  );
-  assert.ok(compactHtml.includes('workspace'), '紧凑条保留项目名称');
 
-  const secondProject = {
-    ...singleProject,
-    project_id: 'p2',
-    name: 'archive',
-    file_count: 23,
-    pending_decisions_count: 0,
-  };
-  const matrixHtml = renderToStaticMarkup(
-    React.createElement(MultiProjectOverviewStrip, {
-      overview: {
-        projects: [singleProject, secondProject],
-        cross_decisions: [],
-        recent_files: [],
-        totals: { projects: 2, files: 80, pending_decisions: 6 },
-      } as never,
-      projects: [singleProject, secondProject] as never,
-      activeProjectId: 'p1',
-      onAddProject: () => {},
-      onFocusProject: () => {},
-      onOpenCrossDecision: () => {},
-      onOpenCrossFile: () => {},
-    })
-  );
-  assert.ok(
-    matrixHtml.includes('data-project-layout="grid"'),
-    '多项目展开完整卡片矩阵'
-  );
-  assert.ok(matrixHtml.includes('占全部纳管资产 71%'), '多项目矩阵展示真实资产占比微条');
+  assert.ok(html.includes('决定：……；确认人：……'), '占位符折叠后入卡');
+  assert.ok(!html.includes('____'), '零下划线占位符裸露');
+  assert.ok(html.includes('来自 docs/待确认事项-07.md · 阻塞 1 项推进'), '一句话背景来自真实证据路径');
+  assert.ok(html.includes('Alt+Space'), '方案胶囊真实透传');
+  assert.ok(html.includes('查看原文依据'), '原文依据入口');
+  assert.ok(html.includes('随包带 LICENSE 与第三方许可索引'), '已拍板时间线展示确认记录');
+  assert.ok(html.includes('生效原则 1 条'), '记忆卡生效原则计数');
 });

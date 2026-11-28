@@ -288,15 +288,9 @@ test('ChronosDigestDrawer (Sheet inset) 与 HomeView / 星图回放微轨接线'
   const homeHtml = renderToStaticMarkup(
     React.createElement(HomeView, {
       files: [f1],
-      readingStates: {},
       events: [ev1],
-      summary: null,
-      eventDays: null,
-      recentItems: [],
       decisions: [],
       onOpenDoc: () => {},
-      onResumeReading: () => {},
-      onMarkFullyRead: () => {},
       onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
       onOpenChronosDigest: () => {},
