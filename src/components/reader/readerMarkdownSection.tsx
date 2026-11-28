@@ -16,6 +16,9 @@ import { Button } from '../ui/primitives';
 import { GlassSkeleton } from '../ui/GlassSkeleton';
 import { formatSourceLineFallbackNotice, scrollToSourceLine } from './readerMarkdownModel';
 import type { ReaderCtx } from './useReaderController';
+import ReaderSelectionBar from './readerSelectionBar';
+import { changedBlockLines } from '../../utils/selectionActions';
+import type { SelectionIntent } from '../../utils/selectionActions';
 
 /** Markdown 阅读纸分节 */
 export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
@@ -56,7 +59,32 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
     decisionSave,
     handleSaveDecisionReceipt,
     decisionSaveError,
+    annotateFromBlock,
   } = ctx;
+  const changedLines =
+    activeFile.format === 'md'
+      ? changedBlockLines(markdownBlocks as never, changedSectionsOutline)
+      : new Set<number>();
+
+  const handleSelectionIntent = (intent: SelectionIntent) => {
+    if (intent.action === 'decision') {
+      annotateFromBlock(intent.line ?? 0, intent.decisionText ?? intent.excerpt);
+      return;
+    }
+    if (intent.action === 'correction') {
+      handleAddSectionToContext(
+        intent.line ?? 1,
+        (intent.line ?? 1) + 2,
+        intent.excerpt,
+        intent.correctionText ?? '纠偏'
+      );
+      return;
+    }
+    if (intent.action === 'read_here' && intent.sectionTitle) {
+      onMarkReadHere(activeFile.file_id, currentRev.revision_id, intent.sectionTitle);
+    }
+  };
+
   return (
     <div className="relative flex-1 flex overflow-hidden">
       {outlineOpen && (
@@ -163,6 +191,7 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
       <div
         ref={markdownScrollRef}
         onScroll={handleMarkdownScroll}
+        data-changed-lines={changedLines.size > 0 ? changedLines.size : undefined}
         className={`flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5 xl:px-8 transition-colors ${
           paperLightMode
             ? 'depth-0-surface text-[#1F1E1D]'
@@ -337,17 +366,38 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
             {markdownBlocks.map((block) => {
               const node = renderMarkdownBlock(block);
               const anchorBlock = resolveCardByAnchor.get(block.line);
+              const changed = changedLines.has(block.line);
+              const wrapped = changed ? (
+                <div
+                  key={`blk-${block.line}`}
+                  data-changed-block={block.line}
+                  aria-label="自上次阅读后改动"
+                  className="relative pl-2.5 before:absolute before:inset-y-0.5 before:left-0 before:w-[2px] before:rounded-full before:bg-[color:var(--sem-iteration)] before:content-['']"
+                >
+                  {node}
+                </div>
+              ) : (
+                node
+              );
               return anchorBlock ? (
                 <React.Fragment key={`blk-${block.line}`}>
-                  {node}
+                  {wrapped}
                   {renderDecisionResolveCard(anchorBlock)}
                 </React.Fragment>
               ) : (
-                node
+                wrapped
               );
             })}
           </article>
           )}
+          <ReaderSelectionBar
+            fileId={activeFile.file_id}
+            revisionId={currentRev.revision_id}
+            sectionTitle={activeSectionId || null}
+            canWriteFile={Boolean(decisionSaveBridge)}
+            onIntent={handleSelectionIntent}
+            paperLightMode={paperLightMode}
+          />
         </div>
         </div>
       </div>

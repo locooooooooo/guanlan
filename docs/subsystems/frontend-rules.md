@@ -40,6 +40,13 @@
 
 `isToolNoisePath`（[`documentIdentity.ts`](../../src/utils/documentIdentity.ts)）把运行产物、长十六进制与 UUID 段、`run-<8 位以上数字>` 一类路径排除出任务包与智能视图。它决定列表计数、徽标数与画布过滤是否守恒。
 
+### 划词批阅与增量阅读边线
+
+两条**前端专用**呈现层规则（[`selectionActions.ts`](../../src/utils/selectionActions.ts)）：
+
+- `buildSelectionIntent` 把纸面选区原文翻译成三动作之一：转为待拍板分歧（**唯一写文件的动作**，要求桌面桥在场且有行锚，缺席时诚实禁用）、纠偏并记入铁律（零文件写入：记纠偏批注并入证据篮，入宪在记忆卡片墙一键完成）、标记已读到这里（推进 `last_section_id`，不动已读基线）。前置不满足一律返回 `null`，不替用户编纠偏内容，只引用选段原文（归一空白后 ≤240 字符）。
+- `changedBlockLines` 按 `computeChangedSectionsSinceRead` 的章节口径把「上次读后有改动的章节」映射到正文块行号，阅读纸在这些块左侧画 `--sem-iteration` 青蓝细线。**画线不等于已读**：边线绝不顺手推进 `last_read_revision_id`（LESSONS「读到这里不能顺手清掉未读」），水位线仍走显式按钮。
+
 ### 工作回合聚合与批阅锚点
 
 两条**前端专用**呈现层规则（[`sessionBursts.ts`](../../src/utils/sessionBursts.ts)、[`reviewAnchor.ts`](../../src/utils/reviewAnchor.ts)），不在跨语言镜像表里：
