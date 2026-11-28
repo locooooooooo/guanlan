@@ -158,6 +158,18 @@ describe('buildDailyReviewStream 每日三轨复盘流', () => {
     assert.equal(days[0].key, '2026-11-17');
   });
 
+  it('文件记录缺失或属于噪音文件的事件不计数不出卡，不出现「有计数无卡」', () => {
+    const days = buildDailyReviewStream({
+      events: [
+        eventOf({ event_id: 'ghost1', file_id: 'ghost', observed_at: '2026-11-28T09:00:00+08:00', source_time: '2026-11-28T09:00:00+08:00' }),
+        eventOf({ event_id: 'noise1', file_id: 'f-lock', observed_at: '2026-11-28T09:10:00+08:00', source_time: '2026-11-28T09:10:00+08:00' }),
+      ],
+      decisions: [],
+      files: FILES,
+    });
+    assert.deepEqual(days, []);
+  });
+
   it('空事件流返回空数组，不造「无活动日」', () => {
     assert.deepEqual(buildDailyReviewStream({ events: [], decisions: [], files: FILES }), []);
   });

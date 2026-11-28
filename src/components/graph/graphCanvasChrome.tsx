@@ -23,7 +23,7 @@ import { GraphSpotlightBar } from './GraphSpotlightBar';
 import type { GraphCanvasCtx } from './useGraphCanvasController';
 
 
-/** 全景三态页签（星图/列表/日历）：主题形制自订阅，其余 props 原样透传 Tabs */
+/** 全景双态页签（每日脉络/全局星图）：主题形制自订阅，其余 props 原样透传 Tabs */
 export function CanvasThemeAwareTabs(props: Omit<TabsProps, 'theme'>) {
   const canvasTheme = useSyncExternalStore(subscribeCanvasTheme, getCanvasTheme, getCanvasTheme);
   return <Tabs {...props} theme={canvasTheme === 'xray-light' ? 'light' : 'dark'} />;
@@ -69,7 +69,7 @@ export function CanvasThemeSegmented({ onChange }: { onChange?: (theme: CanvasTh
   );
 }
 
-/** 全景溯源工作区顶栏：星图/列表/日历三态切换 + 画布主题分段钮 + 当前司辰日期。 */
+/** 全景溯源工作区顶栏：每日脉络/全局星图双态切换 + 画布主题分段钮 + 当前司辰日期。 */
 export function GraphTopBar({ ctx }: { ctx: GraphCanvasCtx }) {
   const {
     panoramaMode,
@@ -98,9 +98,8 @@ export function GraphTopBar({ ctx }: { ctx: GraphCanvasCtx }) {
       <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
         <CanvasThemeAwareTabs
           items={[
-            { key: 'canvas', label: '星图' },
-            { key: 'list', label: '列表' },
-            { key: 'calendar', label: '日历' },
+            { key: 'list', label: '每日脉络' },
+            { key: 'canvas', label: '全局星图' },
           ]}
           active={panoramaMode}
           onChange={(key) => onPanoramaModeChange(key as PanoramaMode)}

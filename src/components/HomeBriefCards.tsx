@@ -31,7 +31,7 @@ function CardHeader(props: {
           {props.title}
         </h2>
       </div>
-      {props.meta}
+      <span className="flex shrink-0 items-center whitespace-nowrap">{props.meta}</span>
     </div>
   );
 }

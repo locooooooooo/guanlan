@@ -154,7 +154,7 @@ export function buildDailyReviewStream(input: {
 
   for (const ev of events) {
     const file = fileById.get(ev.file_id);
-    if (file && isNoiseFilePath(file.relative_path)) continue;
+    if (!file || isNoiseFilePath(file.relative_path)) continue;
     const date = eventDayOf(ev, order);
     const w = workingFor(date);
     if (!w) continue;
