@@ -4,6 +4,8 @@ import { Button } from '../ui/primitives';
 import type { ReaderCtx } from './useReaderController';
 
 export function ReaderRelationsSection({ ctx }: { ctx: ReaderCtx }) {
+  const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const [selectedEdgeId, setSelectedEdgeId] = React.useState<string | null>(null);
   const {
     subMode,
     paperLightMode,
@@ -127,23 +129,35 @@ export function ReaderRelationsSection({ ctx }: { ctx: ReaderCtx }) {
                     if (!p1 || !p2) return null;
                     const midX = (p1.x + p2.x) / 2;
                     const midY = (p1.y + p2.y) / 2;
+                    const isSelected = selectedEdgeId === edge.edge_id;
                     return (
-                      <g key={edge.edge_id}>
+                      <g
+                        key={edge.edge_id}
+                        className="cursor-pointer"
+                        onClick={() =>
+                          setSelectedEdgeId((prev) =>
+                            prev === edge.edge_id ? null : edge.edge_id
+                          )
+                        }
+                      >
                         <line
                           x1={p1.x}
                           y1={p1.y}
                           x2={p2.x}
                           y2={p2.y}
                           stroke={
-                            edge.isInferred
-                              ? paperLightMode ? '#B4691E' : '#f59e0b'
-                              : edge.type === 'decision_basis'
-                                ? paperLightMode ? '#0284c7' : '#38bdf8'
-                                : paperLightMode ? '#948F84' : '#64748b'
+                            isSelected
+                              ? paperLightMode ? '#1F7A45' : '#34d399'
+                              : edge.isInferred
+                                ? paperLightMode ? '#B4691E' : '#f59e0b'
+                                : edge.type === 'decision_basis'
+                                  ? paperLightMode ? '#0284c7' : '#38bdf8'
+                                  : paperLightMode ? '#948F84' : '#64748b'
                           }
-                          strokeWidth={edge.isInferred ? 1.5 : 2}
+                          strokeWidth={isSelected ? 3 : edge.isInferred ? 1.5 : 2}
                           strokeDasharray={edge.isInferred ? '6,4' : undefined}
                         />
+                        <title>{`${edge.label} · ${edge.reason}`}</title>
                         <text
                           x={midX}
                           y={midY - 6}
@@ -254,13 +268,54 @@ export function ReaderRelationsSection({ ctx }: { ctx: ReaderCtx }) {
           </svg>
 
           <div className="mt-4 space-y-2">
-            <div
-              className={`text-xs font-semibold ${
-                paperLightMode ? 'text-[#1F1E1D]' : 'text-[#F4F3EE]'
-              }`}
-            >
-              关系证据与方向明细（共 {localGraph.edges.length} 条连线 · 节点上限 80）：
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {(() => {
+                const selected = localGraph.edges.find((e) => e.edge_id === selectedEdgeId);
+                if (!selected) return null;
+                const srcLabel = nodeLabelById.get(selected.source_id) ?? '关联节点';
+                const dstLabel = nodeLabelById.get(selected.target_id) ?? '关联节点';
+                return (
+                  <div
+                    data-relation-selected-evidence=""
+                    className={`w-full p-2.5 rounded border text-xs ${
+                      paperLightMode
+                        ? 'bg-[#F3FAF5] border-[#BFE3CF]'
+                        : 'bg-[#12201A] border-[#1F7A45]'
+                    }`}
+                  >
+                    <span
+                      className={`font-semibold ${
+                        paperLightMode ? 'text-[#1F6E52]' : '#34d399'
+                      }`}
+                    >
+                      {srcLabel} → {dstLabel}
+                    </span>
+                    <span
+                      className={`ml-2 ${
+                        paperLightMode ? 'text-[#6E6A61]' : 'text-[#A5A9BC]'
+                      }`}
+                    >
+                      {selected.reason}
+                      {selected.locator ? `（原文 L${selected.locator.startLine}）` : ''}
+                    </span>
+                  </div>
+                );
+              })()}
+              <button
+                type="button"
+                data-relation-details-toggle=""
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((v) => !v)}
+                className={`cursor-pointer text-xs font-semibold ${
+                  paperLightMode ? 'text-[#1F1E1D]' : 'text-[#F4F3EE]'
+                }`}
+              >
+                {detailsOpen
+                  ? '收起明细 ▲'
+                  : `关系证据与方向明细（共 ${localGraph.edges.length} 条连线 · 节点上限 80）▼`}
+              </button>
             </div>
+            {detailsOpen && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {localGraph.edges.map((edge) => {
                 const srcLabel = nodeLabelById.get(edge.source_id) ?? '关联节点';
@@ -306,6 +361,7 @@ export function ReaderRelationsSection({ ctx }: { ctx: ReaderCtx }) {
                 );
               })}
             </div>
+            )}
           </div>
         </div>
       </div>

@@ -25,6 +25,9 @@ const DiffSummaryCard: React.FC<DiffSummaryCardProps> = ({
   paperLightMode = true,
   title = '变更摘要',
 }) => {
+  const metrics = result ? diffSummaryCardOf(result).metrics : [];
+  const checkpointId = result ? diffSummaryCardOf(result).checkpointId : null;
+  const metricsAllZero = metrics.every((m) => m.count === 0);
   const border = paperLightMode ? 'border-[#E3D9C8]' : 'border-white/[0.10]';
   const bg = paperLightMode ? 'bg-[#FBF7EF]' : 'bg-[#1D1B1A]';
   const strongInk = paperLightMode ? 'text-[#1F1E1D]' : 'text-[#F3F4F8]';
@@ -57,9 +60,9 @@ const DiffSummaryCard: React.FC<DiffSummaryCardProps> = ({
           语义摘要暂不可用：{error}（本地逐行对比不受影响）
         </p>
       )}
-      {result && (
+      {result && !metricsAllZero && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-          {diffSummaryCardOf(result).metrics.map((metric) => (
+          {metrics.map((metric) => (
             <span
               key={metric.label}
               data-diff-metric={metric.label}
@@ -68,9 +71,9 @@ const DiffSummaryCard: React.FC<DiffSummaryCardProps> = ({
               {formatDiffMetric(metric)}
             </span>
           ))}
-          {diffSummaryCardOf(result).checkpointId && (
+          {checkpointId && (
             <span className={`text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-mono ${softInk}`}>
-              Checkpoint：{diffSummaryCardOf(result).checkpointId}
+              Checkpoint：{checkpointId}
             </span>
           )}
         </div>

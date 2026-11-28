@@ -864,37 +864,37 @@ export function ReaderFileHeaderSection({ ctx }: { ctx: ReaderCtx }) {
                 : '正文'}
             </Button>
 
-            {(canCompareSinceRead || subMode === 'diff_since_read') && (
+            {(canCompareSinceRead ||
+              activeFile.revisions.length > 1 ||
+              subMode === 'diff_since_read' ||
+              subMode === 'diff_versions') && (
               <Button
-                variant={subMode === 'diff_since_read' ? 'primary' : 'ghost'}
+                variant={
+                  subMode === 'diff_since_read' || subMode === 'diff_versions'
+                    ? 'primary'
+                    : 'ghost'
+                }
                 size="sm"
                 className="!h-6 !px-2 !text-[11.5px]"
-                onClick={() => onChangeSubMode('diff_since_read')}
-                disabled={!canCompareSinceRead}
-                aria-label={hasReadBaseline ? '对比上次阅读' : '对比最早版本'}
+                onClick={() =>
+                  onChangeSubMode(
+                    hasReadBaseline && canCompareSinceRead && unreadStatus.isUnread
+                      ? 'diff_since_read'
+                      : 'diff_versions'
+                  )
+                }
+                aria-label="版本演进"
                 title={
                   hasReadBaseline
-                    ? '与上次读到的版本比较'
-                    : '尚未建立阅读基线：与最早收录的版本比较'
+                    ? '与上次阅读比较或沿修订链任选两版对比（快捷键 D）；当前有未读更新时默认落到「与上次阅读比较」'
+                    : '沿修订链对比任意两个历史版本（快捷键 D）；尚未建立阅读基线'
                 }
               >
                 <GitCompare className="w-3 h-3" />
-                <span>对比</span>
+                <span>版本演进 ({activeFile.revisions.length})</span>
                 {hasReadBaseline && canCompareSinceRead && unreadStatus.isUnread && (
                   <span className="ml-0.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)]">有更新</span>
                 )}
-              </Button>
-            )}
-
-            {(activeFile.revisions.length > 1 || subMode === 'diff_versions') && (
-              <Button
-                variant={subMode === 'diff_versions' ? 'primary' : 'ghost'}
-                size="sm"
-                className="!h-6 !px-2 !text-[11.5px]"
-                title="按修订链对比任意两个历史版本（快捷键 D）"
-                onClick={() => onChangeSubMode('diff_versions')}
-              >
-                历史快照 ({activeFile.revisions.length})
               </Button>
             )}
 

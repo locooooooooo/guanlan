@@ -178,3 +178,31 @@ test('中心节点不存在：返回空图且不虚报 canExpandTwoHop', () => {
   assert.equal(graph.truncatedCount, 0);
   assert.equal(graph.canExpandTwoHop, false);
 });
+
+
+test('同一物理链接跨历史修订重复入账时按 (source,target,locator) 去重，只呈现一条证据', () => {
+  const center = fileOf('f1', [revision({ revision_id: 'f1_r1' })]);
+  const target = fileOf('f2', [revision({ revision_id: 'f2_r1' })]);
+  const dup = (id: string, startLine: number): RelationEdge => ({
+    edge_id: id,
+    source_id: 'f1',
+    target_id: 'f2',
+    type: 'explicit_reference',
+    isInferred: false,
+    label: '实线显式证据',
+    reason: 'docs/f1.md 第 12 行链接指向 docs/f2.md',
+    locator: { startLine, endLine: startLine },
+  });
+  const graph = buildLocalRelationGraph('f1', 1, [center, target], [], [
+    dup('e_r1_1', 12),
+    dup('e_r2_1', 12),
+    dup('e_r3_1', 12),
+    dup('e_other_line', 30),
+  ]);
+  const f1f2 = graph.edges.filter((e) => e.source_id === 'f1' && e.target_id === 'f2');
+  assert.equal(f1f2.length, 2, '第 12 行的三条重复边收敛为一条，第 30 行独立保留');
+  assert.deepEqual(
+    f1f2.map((e) => e.locator?.startLine ?? 0).sort((a, b) => a - b),
+    [12, 30]
+  );
+});

@@ -812,7 +812,14 @@ export function buildLocalRelationGraph(
   nodeMap.set(centerId, centerNode);
 
   const adjacency = new Map<string, RelationEdge[]>();
+  const seenEdgeKeys = new Set<string>();
   for (const edge of allEdges) {
+    const locatorKey = edge.locator
+      ? `${edge.locator.startLine}-${edge.locator.endLine}`
+      : '';
+    const dedupeKey = `${edge.source_id}|${edge.target_id}|${edge.type}|${edge.isInferred}|${edge.label}|${locatorKey}`;
+    if (seenEdgeKeys.has(dedupeKey)) continue;
+    seenEdgeKeys.add(dedupeKey);
     const src = adjacency.get(edge.source_id);
     if (src) src.push(edge);
     else adjacency.set(edge.source_id, [edge]);

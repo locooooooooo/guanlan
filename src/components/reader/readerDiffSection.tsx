@@ -222,7 +222,11 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                         paperLightMode ? 'text-[#9A6A45]' : 'text-[#D99B52]'
                       }`}
                     >
-                      {idx === 0 ? '旧版本快照' : '目标版本快照'} · {rev.revision_id}
+                      {idx === 0 ? '旧版本快照' : '目标版本快照'} ·{' '}
+                      {revisionVersionLabel(
+                        rev.versionNumber,
+                        rev.revision_id === activeFile.current_revision_id
+                      )}
                     </div>
                     <div>文件大小：{(rev.sizeBytes / (1024 * 1024)).toFixed(2)} MiB</div>
                     <div className="truncate">SHA-256：{rev.content_sha256}</div>

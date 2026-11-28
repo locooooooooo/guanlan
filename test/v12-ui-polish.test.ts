@@ -274,7 +274,10 @@ test('Polish-04 · 内容优先排版：源码/预览收折技术元数据、阅
   );
   assert.ok(readerHtmlSingle.includes('data-reader-return-breadcrumb=""'), '返回来源胶囊应内联于文件头 Row 1');
   assert.ok(!readerHtmlSingle.includes('无可比较的版本'), '单版本文件不得用置灰的「无可比较的版本」占位');
-  assert.ok(!readerHtmlSingle.includes('历史快照 (1)'), '单版本文件不得在 Row 2 重复展示「历史快照 (1)」');
+  assert.ok(
+    !readerHtmlSingle.includes('版本演进 (1)'),
+    '单版本文件不得在 Row 2 展示「版本演进 (1)」占位'
+  );
 
   const tsRev2: Revision = { ...tsRev, revision_id: 'rev_ts_v2', versionNumber: 2 };
   const multiRevFile: FileRecord = {
@@ -305,7 +308,7 @@ test('Polish-04 · 内容优先排版：源码/预览收折技术元数据、阅
       indexGeneration: 12,
     })
   );
-  assert.ok(readerHtmlMulti.includes('历史快照 (2)'), '多版本文件应正常展示历史快照入口');
+  assert.ok(readerHtmlMulti.includes('版本演进 (2)'), '多版本文件应展示合并后的「版本演进」入口');
 
   const bannerHtml = renderToStaticMarkup(
     React.createElement(AppBanners, {
