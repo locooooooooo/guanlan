@@ -40,6 +40,13 @@
 
 `isToolNoisePath`（[`documentIdentity.ts`](../../src/utils/documentIdentity.ts)）把运行产物、长十六进制与 UUID 段、`run-<8 位以上数字>` 一类路径排除出任务包与智能视图。它决定列表计数、徽标数与画布过滤是否守恒。
 
+### 资产语义角色与噪音文件黑名单
+
+两条**前端专用**呈现层规则（[`assetRoles.ts`](../../src/utils/assetRoles.ts)），不在跨语言镜像表里——它们只决定界面默认展示什么，服务端数据与画布节点不受影响：
+
+- `semanticRoleOfPath` 把资产划入五大语义角色之一：智能体记忆 / 人类决策 / 架构与契约 / 业务文档 / 工程源码。判定只吃路径与格式两个输入，顺序即优先级：记忆（basename 词干/关键词、目录段）→ 人类决策（basename 强信号，沿用任务包 `DECISION_BASENAME_KEYWORDS` 口径并追加「拍板」；目录段）→ 工程源码（格式属 code 域，复用 `classifyAssetDomain`）→ 架构与契约（路径关键词，拉丁词按词边界）→ 业务文档（兜底）。它与 ContentRole（正文关键词）、StageRole（项目推进阶段）是三条互不替代的轴；判定不出就用业务文档兜底，绝不猜内容。角色色取 `--sem-*` 三原色语义令牌（见 `src/index.css`），新组件不得自造第四种语义色。
+- `isNoiseFilePath` 回答「要不要默认出现在动态流/计数/预览列表里」：点开头文件、锁文件通配、清单与构建配置的精确 basename、编译产物后缀。黑名单**不改写目录树、搜索与服务端数据**；AGENTS.md 一类记忆载体有意不在名单里。扩展名单一律改 `assetRoles.ts` 与它的测试向量，调用方不得各自加判定。
+
 ### Diff 预算
 
 超限一律**明确拒绝**，不静默截断，不拿空结果冒充「无变化」：
