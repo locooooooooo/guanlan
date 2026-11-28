@@ -14,11 +14,20 @@ import {
   unresolvedDecisionCount,
 } from '../utils/stateProjection';
 import { cleanDisplayText } from '../utils/displayText';
+import QuickResolveForm from './QuickResolveForm';
 
 interface DecisionRadarProps {
   decisions: DecisionAssertion[];
   unresolvedTotal?: number | null;
   onOpenDecision: (decisionId: string, targetEvidence?: DecisionSourceEvidence) => void;
+  onQuickResolved?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+    confirmer: string;
+    effectiveDate?: string;
+    blockingCleared?: boolean;
+  }) => void;
   openSignal?: number;
 }
 
@@ -67,9 +76,11 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
   decisions,
   unresolvedTotal,
   onOpenDecision,
+  onQuickResolved,
   openSignal,
 }) => {
   const [open, setOpen] = useState(false);
+  const [quickResolveLine, setQuickResolveLine] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -155,7 +166,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
     return (
       <div
         key={dec.decision_id}
-        className={`rounded-[10px] border border-l-[3px] ${leftAccent} motion-safe:transition-all ${
+        className={`relative rounded-[10px] border border-l-[3px] ${leftAccent} motion-safe:transition-all ${
           hasEvidence
             ? 'bg-card border-[color:var(--glass-hairline)] shadow-[0_1px_3px_rgba(38,36,61,0.04)] hover:border-[color:var(--btn-secondary-border-hover)] hover:shadow-[0_6px_16px_-4px_rgba(74,62,148,0.12)] hover:[transform:translateY(-1px)]'
             : 'bg-card/60 border-[color:var(--glass-hairline)] opacity-60'
@@ -176,6 +187,33 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
           }}
           className={`w-full text-left px-3 py-2.5 ${hasEvidence ? 'cursor-pointer' : 'cursor-not-allowed'}`}
         >
+          {onQuickResolved &&
+            (dec.status === DECISION_STATUS_PENDING ||
+              dec.status === DECISION_STATUS_CONFLICT) && (
+              <span
+                role="button"
+                tabIndex={0}
+                data-quick-resolve-toggle={dec.decision_id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setQuickResolveLine((prev) =>
+                    prev === dec.decision_id ? null : dec.decision_id
+                  );
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuickResolveLine((prev) =>
+                      prev === dec.decision_id ? null : dec.decision_id
+                    );
+                  }
+                }}
+                className="absolute right-3 top-2.5 z-10 cursor-pointer rounded-full border border-[color:var(--btn-secondary-border)] bg-card px-2 py-0.5 text-[10.5px] leading-none font-medium text-[color:var(--sem-decision-ink)] hover:border-[color:var(--btn-secondary-border-hover)]"
+              >
+                拍板
+              </span>
+            )}
           <div className="flex items-start gap-2">
             <span
               className={`shrink-0 mt-0.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-semibold ${
@@ -232,6 +270,17 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
               <span>直达页：{pdfLabel}</span>
             </button>
           </div>
+        )}
+        {onQuickResolved && quickResolveLine === dec.decision_id && (
+          <QuickResolveForm
+            decision={dec}
+            decisions={decisions}
+            onQuickResolved={(p) => {
+              onQuickResolved(p);
+              setQuickResolveLine(null);
+              setOpen(false);
+            }}
+          />
         )}
       </div>
     );

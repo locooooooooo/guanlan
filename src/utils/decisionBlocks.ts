@@ -219,6 +219,34 @@ export interface DecisionResolveFormValues {
   note: string;
 }
 
+/** 原位拍板的陈述反查：优先 decision_id 直配，其次待确认陈述的行锚命中证据行段。
+ *  找不到返回 null（调用方如实报错，不瞎猜 statement_id）。 */
+export function pickStatementForDecision(
+  items: readonly {
+    statement_id: string;
+    decision_id: string | null;
+    status: string;
+    line_start: number;
+  }[],
+  decisionId: string,
+  evidenceLineStart?: number | null
+): string | null {
+  const direct = items.find(
+    (item) => item.decision_id === decisionId && item.status === 'pending'
+  );
+  if (direct) return direct.statement_id;
+  if (evidenceLineStart != null) {
+    const byLine = items.find(
+      (item) =>
+        item.status === 'pending' &&
+        item.decision_id == null &&
+        item.line_start === evidenceLineStart
+    );
+    if (byLine) return byLine.statement_id;
+  }
+  return null;
+}
+
 /** 表单值 → 拍板请求体：trim；空可选字段省略键（不发送空串）；decision/confirmer 必填 */
 export function buildDecisionResolvePayload(values: DecisionResolveFormValues): DecisionResolveRequest {
   const payload: DecisionResolveRequest = {

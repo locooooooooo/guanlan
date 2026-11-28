@@ -219,6 +219,17 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             onRetryConnection={() => void handleRetryConnection()}
             decisions={decisions}
             onOpenDecision={handleOpenDecisionReference}
+            onQuickResolved={(p) =>
+          ctx.handleDecisionResolved({
+            decisionId: p.decisionId,
+            statementId: '',
+            fileId: p.fileId,
+            decisionText: p.decisionText,
+            confirmer: p.confirmer,
+            effectiveDate: p.effectiveDate,
+            blockingCleared: p.blockingCleared,
+          })
+        }
             onOpenDoc={openDocFromCalendar}
             onOpenPackageBoard={() => {
               setActiveTab('library');

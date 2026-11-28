@@ -30,6 +30,14 @@ interface HomeViewProps {
   onOpenPackageBoard: () => void;
   onOpenPanorama: () => void;
   onOpenDecision?: (decisionId: string) => void;
+  onQuickResolved?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+    confirmer: string;
+    effectiveDate?: string;
+    blockingCleared?: boolean;
+  }) => void;
   onOpenChronosDigest?: () => void;
   dataSource?: 'loading' | 'real' | 'error';
   dataError?: string | null;
@@ -69,6 +77,7 @@ const HomeView: React.FC<HomeViewProps> = ({
   onOpenPackageBoard,
   onOpenPanorama,
   onOpenDecision,
+  onQuickResolved,
   onOpenChronosDigest,
   dataSource = 'real',
   dataError = null,
@@ -286,6 +295,7 @@ const HomeView: React.FC<HomeViewProps> = ({
             iterationWindowLabel="昨日至今"
             principleCount={principleCount}
             memoryEntries={memoryEntries.slice(0, 2)}
+            decisions={decisionList}
             onOpenDecision={onOpenDecision ?? noopDecision}
             onOpenDoc={onOpenDoc}
           />

@@ -70,6 +70,14 @@ interface TopHeaderProps {
   decisions: DecisionAssertion[];
   decisionsUnresolvedTotal?: number | null;
   onOpenDecision: (decisionId: string, targetEvidence?: DecisionSourceEvidence) => void;
+  onQuickResolved?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+    confirmer: string;
+    effectiveDate?: string;
+    blockingCleared?: boolean;
+  }) => void;
   openSignal?: number;
   config: WorkspaceConfig;
   dataSource: 'loading' | WorkspaceSource;
@@ -132,6 +140,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   decisions,
   decisionsUnresolvedTotal,
   onOpenDecision,
+  onQuickResolved,
   openSignal,
   config,
   dataSource,
@@ -1063,6 +1072,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 decisions={decisions}
                 unresolvedTotal={decisionsUnresolvedTotal}
                 onOpenDecision={onOpenDecision}
+                onQuickResolved={onQuickResolved}
                 openSignal={openSignal}
               />
             )}

@@ -6,6 +6,8 @@ import type {
   BriefResolvedEntry,
 } from '../utils/homeBrief';
 import type { WorkBurst } from '../utils/sessionBursts';
+import type { DecisionAssertion } from '../types/guanlan';
+import QuickResolveForm from './QuickResolveForm';
 import { STAGE_ACCENT } from '../utils/taskPackages';
 
 const CARD_BASE =
@@ -39,9 +41,19 @@ function CardHeader(props: {
 function PendingDecisionCard(props: {
   items: BriefPendingDecision[];
   resolved: BriefResolvedEntry[];
+  decisions: readonly DecisionAssertion[];
   onOpenDecision: (decisionId: string) => void;
+  onQuickResolved?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+    confirmer: string;
+    effectiveDate?: string;
+    blockingCleared?: boolean;
+  }) => void;
 }) {
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [quickResolveId, setQuickResolveId] = useState<string | null>(null);
   const visibleResolved = timelineOpen ? props.resolved : props.resolved.slice(0, 1);
   return (
     <section data-brief-card="decision" className={CARD_BASE} aria-label="待你拍板">
@@ -107,6 +119,20 @@ function PendingDecisionCard(props: {
                   {option}
                 </span>
               ))}
+              {props.onQuickResolved && (
+                <button
+                  type="button"
+                  data-brief-quick-resolve={item.decisionId}
+                  onClick={() =>
+                    setQuickResolveId((prev) =>
+                      prev === item.decisionId ? null : item.decisionId
+                    )
+                  }
+                  className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] leading-none font-medium text-[color:var(--sem-decision-ink)] hover:underline"
+                >
+                  原位拍板
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => props.onOpenDecision(item.decisionId)}
@@ -116,6 +142,22 @@ function PendingDecisionCard(props: {
                 <ArrowRight className="size-3" aria-hidden="true" />
               </button>
             </div>
+            {props.onQuickResolved && quickResolveId === item.decisionId && (
+              <QuickResolveForm
+                decision={
+                  props.decisions.find((d) => d.decision_id === item.decisionId) ?? {
+                    decision_id: item.decisionId,
+                    options: item.options,
+                    recommendation: item.recommendation,
+                  } as DecisionAssertion
+                }
+                decisions={props.decisions}
+                onQuickResolved={(p) => {
+                  props.onQuickResolved?.(p);
+                  setQuickResolveId(null);
+                }}
+              />
+            )}
           </article>
         ))}
         {props.resolved.length > 0 && (
@@ -317,12 +359,27 @@ export const HomeBriefCards: React.FC<{
   iterationWindowLabel: string;
   principleCount: number;
   memoryEntries: BriefMemoryEntry[];
+  decisions: readonly DecisionAssertion[];
   onOpenDecision: (decisionId: string) => void;
+  onQuickResolved?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+    confirmer: string;
+    effectiveDate?: string;
+    blockingCleared?: boolean;
+  }) => void;
   onOpenDoc: (fileId: string) => void;
 }> = (props) => {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <PendingDecisionCard items={props.pending} resolved={props.resolved} onOpenDecision={props.onOpenDecision} />
+      <PendingDecisionCard
+        items={props.pending}
+        resolved={props.resolved}
+        decisions={props.decisions}
+        onOpenDecision={props.onOpenDecision}
+        onQuickResolved={props.onQuickResolved}
+      />
       <IterationCard
         bursts={props.bursts}
         windowLabel={props.iterationWindowLabel}

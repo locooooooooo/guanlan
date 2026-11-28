@@ -91,6 +91,17 @@ function AppContent() {
         decisions={decisions}
         decisionsUnresolvedTotal={ctx.decisionsUnresolvedTotal}
         onOpenDecision={handleOpenDecisionReference}
+        onQuickResolved={(p) =>
+          ctx.handleDecisionResolved({
+            decisionId: p.decisionId,
+            statementId: '',
+            fileId: p.fileId,
+            decisionText: p.decisionText,
+            confirmer: p.confirmer,
+            effectiveDate: p.effectiveDate,
+            blockingCleared: p.blockingCleared,
+          })
+        }
         openSignal={decisionRadarSignal}
         config={config}
         dataSource={dataSource}
