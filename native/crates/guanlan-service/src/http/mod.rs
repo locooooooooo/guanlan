@@ -1841,6 +1841,7 @@ async fn decision_resolve(
     Path(statement_id): Path<String>,
     body: Result<Json<ResolveRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<ResolveAccepted>), ApiError> {
+    state.require_active_writable()?;
     let Json(request) = body.map_err(|rejection| {
         ApiError::from(GuanlanError::BadRequest(format!(
             "请求体不是合法 JSON：{rejection}"
@@ -1852,13 +1853,14 @@ async fn decision_resolve(
         )));
     }
     let statement_lookup = statement_id.clone();
-    let (decision_id, archived) = run_query(&state, move |store| {
+    let (decision_id, evidence_file_id, archived) = run_query(&state, move |store| {
         let brief = query::statement_brief(store, &statement_lookup)?
             .ok_or_else(|| GuanlanError::NotFound(format!("未找到陈述 {statement_lookup}")))?;
         let archived = query::file_initiative_archived(store, &brief.file_id)?;
-        Ok((brief.decision_id, archived))
+        Ok((brief.decision_id, brief.file_id, archived))
     })
     .await?;
+    cross_write_preflight(&state, &evidence_file_id).await?;
     if archived {
         return Err(ApiError::from(GuanlanError::Conflict(
             "已归档文档需先人工重开".to_owned(),
@@ -2032,6 +2034,7 @@ async fn revision_proposals_adopt(
     State(state): State<AppState>,
     Path(draft_id): Path<String>,
 ) -> Result<(StatusCode, Json<JobAccepted>), ApiError> {
+    state.require_active_writable()?;
     let (job_id, _, _) = state
         .active_jobs()
         .submit_kind(JobKind::AdoptDraft { draft_id });
@@ -2542,6 +2545,9 @@ async fn mcp_host_config(
         return Err(ApiError::from(GuanlanError::BadRequest(
             "写入工作区宿主配置需显式 confirm=true（或设 dry_run=true 仅预览）".to_owned(),
         )));
+    }
+    if !request.dry_run {
+        state.require_active_writable()?;
     }
     let root_path = run_query(&state, |store| Ok(store.workspace()?.root_path.clone())).await?;
     let target_abs = PathBuf::from(&root_path).join(rel_path);

@@ -1563,4 +1563,132 @@ mod multi_project_tests {
 
         hub.shutdown_all().await;
     }
+
+    #[tokio::test]
+    async fn write_endpoints_honor_active_readonly_protection() {
+        let tmp = TempDir::new("readonly-guard");
+        let proj_a = tmp.0.join("archived-project");
+        std::fs::create_dir_all(&proj_a).expect("proj");
+        std::fs::write(
+            proj_a.join("note.md"),
+            "# 只读归档
+
+ReadonlyGuardToken 内容说明。
+",
+        )
+        .expect("write note");
+
+        let raw_a = proj_a.to_string_lossy().into_owned();
+        let data_a = default_data_dir(&raw_a).expect("data_a");
+        let norm_a = normalize_mount_root(&raw_a).expect("norm_a");
+        let lock_a = acquire_workspace_lock(&data_a).expect("lock_a");
+        let writer_a = guanlan_core::index::Writer::open_at(&data_a, &raw_a).expect("writer_a");
+        let jobs_a = IndexJobManager::start(writer_a);
+        let _ = jobs_a.submit_kind(JobKind::VerifyAll);
+        let store_a = ReadonlyStore::open_at(&data_a, &raw_a).expect("store_a");
+        let exec_a = Arc::new(QueryExecutor::new(vec![store_a]));
+        let mounts_a = MountRegistry::load(&data_a, &norm_a);
+        let notices = NoticeHub::new();
+        let rt_a = ProjectRuntime::from_existing(
+            "ws_readonly".to_owned(),
+            norm_a.clone(),
+            data_a,
+            Arc::clone(&exec_a),
+            jobs_a.clone(),
+            None,
+            Arc::clone(&mounts_a),
+            lock_a,
+            None,
+        );
+        let registry_file = tmp.0.join("projects.json");
+        std::fs::write(
+            &registry_file,
+            serde_json::json!({
+                "version": 1,
+                "active_project_id": "ws_readonly",
+                "projects": [
+                    {
+                        "project_id": "ws_readonly",
+                        "root_path": norm_a.clone(),
+                        "name": "只读归档",
+                        "readonly": true,
+                        "added_at": "2026-11-28T00:00:00Z",
+                        "last_opened_at": "2026-11-28T00:00:00Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("write registry");
+        let hub =
+            ProjectHub::start_with_primary(rt_a, raw_a, false, notices, Some(registry_file)).await;
+
+        let app = crate::http::build_router(crate::http::AppState {
+            exec: exec_a,
+            budget: Arc::new(crate::http::ResponseBudget::from_env()),
+            instance_id: "inst_ro_guard".to_owned(),
+            dist: None,
+            jobs: jobs_a,
+            watcher: None,
+            notices: None,
+            mounts: mounts_a,
+            projects: Some(Arc::clone(&hub)),
+        });
+
+        let (st_resolve, err_resolve) = json_req(
+            &app,
+            "POST",
+            "/api/v1/decisions/stmt_any/resolve",
+            Some(serde_json::json!({
+                "decision": "采用两阶段状态锁",
+                "confirmer": "架构组"
+            })),
+        )
+        .await;
+        assert_eq!(st_resolve, StatusCode::FORBIDDEN, "{err_resolve}");
+        assert_eq!(err_resolve["code"], "CROSS_WORKSPACE_FORBIDDEN");
+
+        let (st_adopt, err_adopt) = json_req(
+            &app,
+            "POST",
+            "/api/v1/revision-proposals/draft_any/adopt",
+            None,
+        )
+        .await;
+        assert_eq!(st_adopt, StatusCode::FORBIDDEN, "{err_adopt}");
+        assert_eq!(err_adopt["code"], "CROSS_WORKSPACE_FORBIDDEN");
+
+        let (st_host_write, err_host_write) = json_req(
+            &app,
+            "POST",
+            "/api/v1/mcp/host-config",
+            Some(serde_json::json!({
+                "host": "zcode",
+                "endpoint": "http://127.0.0.1:8787",
+                "confirm": true
+            })),
+        )
+        .await;
+        assert_eq!(st_host_write, StatusCode::FORBIDDEN, "{err_host_write}");
+        assert_eq!(err_host_write["code"], "CROSS_WORKSPACE_FORBIDDEN");
+
+        let (st_dry, body_dry) = json_req(
+            &app,
+            "POST",
+            "/api/v1/mcp/host-config",
+            Some(serde_json::json!({
+                "host": "zcode",
+                "endpoint": "http://127.0.0.1:8787",
+                "dry_run": true
+            })),
+        )
+        .await;
+        assert_ne!(
+            st_dry,
+            StatusCode::FORBIDDEN,
+            "dry_run 预览不写盘，不应被只读护栏拦截：{body_dry}"
+        );
+
+        hub.shutdown_all().await;
+    }
 }
