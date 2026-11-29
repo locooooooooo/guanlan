@@ -5,6 +5,10 @@ import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from 
 import {
   BURST_GAP_MS,
   buildWorkBursts,
+  fileStemOf,
+  isGenericSectionTitle,
+  isRootConfigOnly,
+  qualifySectionTitle,
   type RecentCommit,
 } from './sessionBursts';
 
@@ -253,6 +257,121 @@ describe('buildWorkBursts 工作回合', () => {
     });
     assert.equal(bursts.length, 2);
     assert.equal(bursts[0].dominantStage, '计划', '方案.md 命中计划族关键词');
+  });
+});
+
+
+describe('泛化章节标题去噪', () => {
+  it('泛化词表与过短标题都判为泛化', () => {
+    for (const word of ['变更说明', '概述', '简介', '背景', '附录', '待确认事项', '小结']) {
+      assert.equal(isGenericSectionTitle(word), true, word);
+    }
+    assert.equal(isGenericSectionTitle('……'), true, '折叠占位符后无有效字符');
+    assert.equal(isGenericSectionTitle('查询层改造'), false);
+    assert.equal(isGenericSectionTitle('存储契约 v2'), false);
+  });
+
+  it('泛化标题补上文档 H1 作主语', () => {
+    assert.equal(
+      qualifySectionTitle('变更说明', { docHeading: '存储契约', fileStem: 'contract storage' }),
+      '存储契约 · 变更说明'
+    );
+  });
+
+  it('无 H1 时退化到文件名词干（连字符转空格）', () => {
+    assert.equal(
+      qualifySectionTitle('变更说明', { docHeading: null, fileStem: fileStemOf('native/docs/contract-storage.md') }),
+      'contract storage · 变更说明'
+    );
+    assert.equal(fileStemOf('native/docs/contract-storage.md'), 'contract storage');
+  });
+
+  it('本身具体或已带主语时原样返回', () => {
+    assert.equal(qualifySectionTitle('查询层改造', { docHeading: '架构' }), '查询层改造');
+    assert.equal(qualifySectionTitle('架构 · 变更说明', { docHeading: '别的' }), '架构 · 变更说明');
+  });
+
+  it('根配置集合判定：全为根配置才算，混入业务文档不算', () => {
+    assert.equal(isRootConfigOnly(['Cargo.toml', 'package.json', 'tsconfig.json']), true);
+    assert.equal(isRootConfigOnly(['native/Cargo.toml']), true, '子路径同名配置也算');
+    assert.equal(isRootConfigOnly(['bun.lock']), false, '锁文件不算清单配置（仍是噪音）');
+    assert.equal(isRootConfigOnly(['Cargo.toml', 'docs/方案.md']), false);
+    assert.equal(isRootConfigOnly([]), false);
+  });
+});
+
+describe('buildWorkBursts 标题取材（去泛化后）', () => {
+  const files = [
+    fileOf({
+      file_id: 'f_contract',
+      relative_path: 'native/docs/contract-storage.md',
+      title: 'contract-storage',
+      revisions: [{ revision_id: 'f_contract_r2', content_sha256: 'b' }],
+    } as never),
+    fileOf({
+      file_id: 'f_query',
+      relative_path: 'docs/查询层.md',
+      title: '查询层',
+      revisions: [{ revision_id: 'f_query_r2', content_sha256: 'b' }],
+    } as never),
+  ];
+  const text: Record<string, string> = {
+    'f_contract_r2': '# 存储契约\n\n## 变更说明\n内容',
+    'f_query_r2': '# 查询层\n\n## 查询层改造\n内容',
+  };
+
+  it('单列泛化章节时拼上 H1 主语', () => {
+    const bursts = buildWorkBursts({
+      events: [
+        eventOf({
+          event_id: 'g1',
+          file_id: 'f_contract',
+          observed_at: '2026-11-28T09:00:00+08:00',
+          changedSections: ['变更说明'],
+        }),
+      ],
+      files,
+      resolveRevisionText: (_f, rev) => text[rev] ?? null,
+    });
+    assert.equal(bursts[0].headline, '存储契约 · 变更说明');
+  });
+
+  it('同回合里具体章节优先，泛化章节被剥离', () => {
+    const bursts = buildWorkBursts({
+      events: [
+        eventOf({
+          event_id: 'h1',
+          file_id: 'f_contract',
+          observed_at: '2026-11-28T09:00:00+08:00',
+          changedSections: ['变更说明'],
+        }),
+        eventOf({
+          event_id: 'h2',
+          file_id: 'f_query',
+          observed_at: '2026-11-28T09:00:30+08:00',
+          changedSections: ['查询层改造'],
+        }),
+      ],
+      files,
+      resolveRevisionText: (_f, rev) => text[rev] ?? null,
+    });
+    assert.equal(bursts[0].headline, '查询层改造', '泛化尾缀不再挤进标题');
+  });
+
+  it('纯根配置回合统一聚合为「工程依赖与配置维护」', () => {
+    const cfgFiles = [
+      fileOf({ file_id: 'c1', relative_path: 'Cargo.toml', format: 'toml' } as never),
+      fileOf({ file_id: 'c2', relative_path: 'package.json', format: 'json' } as never),
+    ];
+    const bursts = buildWorkBursts({
+      events: [
+        eventOf({ event_id: 'k1', file_id: 'c1', observed_at: '2026-11-28T09:00:00+08:00' }),
+        eventOf({ event_id: 'k2', file_id: 'c2', observed_at: '2026-11-28T09:00:20+08:00' }),
+      ],
+      files: cfgFiles,
+    });
+    assert.equal(bursts[0].headlineSource, 'config');
+    assert.equal(bursts[0].headline, '工程依赖与配置维护（2 份文件）');
   });
 });
 

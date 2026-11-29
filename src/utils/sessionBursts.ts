@@ -33,6 +33,110 @@ export const COMMIT_MATCH_WINDOW_MS = 10 * 60_000;
 /** 符号提取的差异行取样上限（防超大快照拖垮纯函数）。 */
 export const SYMBOL_EXTRACT_MAX_LINES = 400;
 
+/** 高频通用结构词：单独出现时无主语，必须拼上父级语义再展示。 */
+export const GENERIC_SECTION_TITLES: readonly string[] = [
+  '变更说明',
+  '变更记录',
+  '修改记录',
+  '更新说明',
+  '更新记录',
+  '修订历史',
+  '概述',
+  '简介',
+  '背景',
+  '结论',
+  '小结',
+  '总结',
+  '目录结构',
+  '快速开始',
+  '快速上手',
+  '待确认事项',
+  '附录',
+  '说明',
+  '前言',
+];
+
+/** 有效字数下限：低于它的标题（含折叠占位符后的「……」）视同泛化。 */
+export const MIN_SPECIFIC_TITLE_CHARS = 4;
+
+/** 工作区根配置：这些文件单独成回合时统一叫「工程依赖与配置维护」。 */
+export const ROOT_CONFIG_BASENAMES: readonly string[] = [
+  'cargo.toml',
+  'package.json',
+  'tsconfig.json',
+  'jsconfig.json',
+  'tauri.conf.json',
+  'vite.config.ts',
+  'vite.config.js',
+  'makefile',
+  'dockerfile',
+  'rust-toolchain.toml',
+];
+
+/** 泛化判定：词表命中，或去掉标点与占位符后有效字符 < 下限。 */
+export function isGenericSectionTitle(title: string): boolean {
+  const trimmed = cleanDisplayText(title).trim();
+  if (!trimmed) return true;
+  if (GENERIC_SECTION_TITLES.includes(trimmed)) return true;
+  const effective = trimmed.replace(/[\s·、，,。.．:：\-—_/|()（）[\]【】"'“”]/g, '');
+  return Array.from(effective).length < MIN_SPECIFIC_TITLE_CHARS;
+}
+
+/**
+ * 泛化标题补主语：泛化或过短时拼上父级语义（优先文档 H1，退化到文件名词干）。
+ * 已经有主语（含「 · 」）或本身具体时原样返回。
+ */
+export function qualifySectionTitle(
+  title: string,
+  ctx: { docHeading?: string | null; fileStem?: string | null }
+): string {
+  const trimmed = cleanDisplayText(title).trim();
+  if (!trimmed) {
+    return cleanDisplayText(ctx.docHeading ?? ctx.fileStem ?? '') || '本轮改动';
+  }
+  if (!isGenericSectionTitle(trimmed) || trimmed.includes(' · ')) return trimmed;
+  const prefix = cleanDisplayText(ctx.docHeading ?? '') || cleanDisplayText(ctx.fileStem ?? '');
+  if (!prefix || prefix === trimmed) return trimmed;
+  return `${prefix} · ${trimmed}`;
+}
+
+/** 文件基名（去扩展名，连字符转空格便于阅读）；无扩展名时返回原名。 */
+export function fileStemOf(path: string): string {
+  const base = path.replace(/\\/g, '/').split('/').pop() ?? '';
+  const stem = base.replace(/\.[a-z0-9]{1,12}$/i, '');
+  return (stem || base).replace(/[_-]+/g, ' ').trim();
+}
+
+export function isRootConfigPath(path: string): boolean {
+  const base = (path.replace(/\\/g, '/').split('/').pop() ?? '').toLowerCase();
+  return ROOT_CONFIG_BASENAMES.includes(base);
+}
+
+/** 是否全部为工作区根配置（无业务文档参与）；清单配置是真实工作，进回合但不计业务文档。 */
+export function isRootConfigOnly(paths: readonly string[]): boolean {
+  if (paths.length === 0) return false;
+  return paths.every((path) => {
+    const base = (path.replace(/\\/g, '/').split('/').pop() ?? '').toLowerCase();
+    return ROOT_CONFIG_BASENAMES.includes(base);
+  });
+}
+
+
+function firstHeadingOf(
+  file: FileRecord | undefined,
+  resolve: (fileId: string, revisionId: string) => string | null
+): string | null {
+  if (!file) return null;
+  const rev =
+    file.revisions.find((r) => r.revision_id === file.current_revision_id) ??
+    file.revisions[file.revisions.length - 1];
+  if (!rev) return null;
+  const text = resolve(file.file_id, rev.revision_id);
+  if (!text) return null;
+  const match = /^#\s+(.+)$/m.exec(text);
+  return match ? cleanDisplayText(match[1]) : null;
+}
+
 const SYMBOL_LINE_RE =
   /(?:^|\s)(?:pub\s+)?(?:fn|struct|enum|trait|impl|class|def|function|interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)/;
 
@@ -46,7 +150,7 @@ const GENERIC_SECTION_LABELS = new Set([
   '本轮快照不可读，未计算差异',
 ]);
 
-export type BurstHeadlineSource = 'sections' | 'decision' | 'commit' | 'symbols' | 'generic';
+export type BurstHeadlineSource = 'sections' | 'decision' | 'commit' | 'symbols' | 'config' | 'generic';
 
 export interface RecentCommit {
   sha: string;
@@ -92,6 +196,7 @@ interface WorkingBurst {
   eventIds: string[];
   fileIds: string[];
   changedSectionTitles: string[];
+  sectionHits: { title: string; fileId: string }[];
   decisionId: string | null;
 }
 
@@ -158,6 +263,7 @@ function mergeBurstPair(a: WorkingBurst, b: WorkingBurst): WorkingBurst {
     eventIds: [...a.eventIds, ...b.eventIds],
     fileIds: [...new Set([...a.fileIds, ...b.fileIds])],
     changedSectionTitles: [...new Set([...a.changedSectionTitles, ...b.changedSectionTitles])],
+    sectionHits: [...a.sectionHits, ...b.sectionHits],
     decisionId: a.decisionId ?? b.decisionId,
   };
 }
@@ -222,7 +328,10 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
     .filter((ev) => {
       if (!ITERATION_EVENT_KINDS.has(ev.kind) && !DECISION_EVENT_KINDS.has(ev.kind)) return false;
       const file = fileById.get(ev.file_id);
-      if (!file || isNoiseFilePath(file.relative_path)) return false;
+      if (!file) return false;
+      if (isNoiseFilePath(file.relative_path) && !isRootConfigPath(file.relative_path)) {
+        return false;
+      }
       if (Number.isFinite(anchorMs) && observedMsOf(ev) < anchorMs) return false;
       return true;
     })
@@ -249,6 +358,7 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
         eventIds: [ev.event_id],
         fileIds: [],
         changedSectionTitles: [],
+        sectionHits: [],
         decisionId: null,
       };
       bursts.push(current);
@@ -269,6 +379,7 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
         const cleaned = cleanDisplayText(title.replace(/（已移除）$/, ''));
         if (cleaned && !GENERIC_SECTION_LABELS.has(cleaned) && !current.changedSectionTitles.includes(cleaned)) {
           current.changedSectionTitles.push(cleaned);
+          current.sectionHits.push({ title: cleaned, fileId: ev.file_id });
         }
       }
     }
@@ -288,9 +399,26 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
       burst.fileIds.length > 0
         ? `${burst.fileIds.length} 份文件演进`
         : '拍板与决策推进';
-    if (burst.changedSectionTitles.length > 0) {
+    if (burst.sectionHits.length > 0) {
       headlineSource = 'sections';
-      headline = burst.changedSectionTitles.slice(0, 3).join('、');
+      const specific = burst.sectionHits.filter((hit) => !isGenericSectionTitle(hit.title));
+      const chosenHits = (specific.length > 0 ? specific : burst.sectionHits).slice(0, 3);
+      headline = chosenHits
+        .map((hit) => {
+          const file = fileById.get(hit.fileId);
+          const headingText = resolveRevisionText
+            ? firstHeadingOf(
+                file,
+                (fileId, revisionId) => resolveRevisionText(fileId, revisionId)
+              )
+            : null;
+          return qualifySectionTitle(hit.title, {
+            docHeading: headingText,
+            fileStem: file ? fileStemOf(file.relative_path) : null,
+          });
+        })
+        .filter((text, index, arr) => arr.indexOf(text) === index)
+        .join('、');
     } else if (burst.decisionId) {
       const d = decisionById.get(burst.decisionId);
       const question = cleanDisplayText(d?.question ?? '');
@@ -298,6 +426,11 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
         headlineSource = 'decision';
         headline = question;
       }
+    }
+
+    if (headlineSource === 'generic' && isRootConfigOnly(paths)) {
+      headline = `工程依赖与配置维护（${burst.fileIds.length} 份文件）`;
+      headlineSource = 'config';
     }
 
     let commitSubject: string | null = null;

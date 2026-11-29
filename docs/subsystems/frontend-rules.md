@@ -44,6 +44,13 @@
 
 首页「今日观澜」的巡检键位由**首页作用域**的 hook 接管（[`useMorningReviewKeys.ts`](../../src/hooks/useMorningReviewKeys.ts) + [`morningReview.ts`](../../src/utils/morningReview.ts)），不进全局快捷键注册表：j / k（或 ↑ / ↓）在「待拍板项 + 工作回合」混排的焦点环上巡检、Space 打开该条证据的轻预览、Enter 打开拍板表单或首个文件、1..9 预选该决策的方案胶囊。让路规则：输入框/可编辑区、有 `data-esc-layer` 或 `role="dialog"` 弹层、带修饰键时一律不接管。焦点环越界钳位，空列表返回 -1。全局注册表不再声明 j/k/h/l（旧条目无消费者，已移除），速查表把它们标注为「首页晨批 · 星图聚光灯」。
 
+### 工作回合标题的分级取材与去泛化
+
+标题四级取材之上再加两道精修（[`sessionBursts.ts`](../../src/utils/sessionBursts.ts)）：
+
+- **去泛化**：`GENERIC_SECTION_TITLES` 收录「变更说明 / 概述 / 简介 / 背景 / 附录 / 待确认事项」等高频结构词；`isGenericSectionTitle` 同时把「去掉标点与折叠占位符后有效字符 < 4」判为泛化。命中时 `qualifySectionTitle` 向上补主语——优先该文档当前版本的 H1（`firstHeadingOf`，快照不可读则退化为 null），否则用文件名词干（`fileStemOf`，连字符转空格），输出「存储契约 · 变更说明」这种有主语形态。同一回合同时命中具体业务章节与泛化章节时，具体者优先，泛化尾缀被剥离。
+- **根配置兜底**：`ROOT_CONFIG_BASENAMES`（Cargo.toml / package.json / tsconfig.json / vite.config.* 等清单类，不含锁文件）是真实工作，会进工作回合但不算业务文档；当回合只涉及这些文件且无提交摘要时，统一命名为「工程依赖与配置维护（N 份文件）」。
+
 ### 划词批阅与增量阅读边线
 
 两条**前端专用**呈现层规则（[`selectionActions.ts`](../../src/utils/selectionActions.ts)）：
