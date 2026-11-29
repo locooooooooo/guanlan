@@ -386,7 +386,7 @@ const HomeView: React.FC<HomeViewProps> = ({
             pending={pendingDecisions}
             resolved={resolvedTimeline}
             bursts={bursts}
-            iterationWindowLabel="昨日至今"
+            iterationWindowLabel={anchorLabel ? '自上次批阅' : '昨日至今'}
             principleCount={principleCount}
             memoryEntries={memoryEntries.slice(0, 2)}
             ruleWall={ruleWall}
@@ -399,6 +399,7 @@ const HomeView: React.FC<HomeViewProps> = ({
             })}
             decisions={decisionList}
             onOpenDecision={onOpenDecision ?? noopDecision}
+            onQuickResolved={onQuickResolved}
             onOpenDoc={onOpenDoc}
           />
         </div>

@@ -102,6 +102,7 @@
 - **判断材料新鲜度的时间要在首屏可见。** 从「待拍板」点进证据原文时，文件头只有标题、版本与状态，文档日期与采集时刻只藏在折叠的「溯源」面板和版本轴弹层里，用户看不到文章时间、无法判断材料是否过期。现在文件头常驻文档时间胶囊：`source_time`（文档日期）优先，无记载时显式写「采集于」回退 `observed_at`；摘要占位行的 `source_time` 是最早版本时间，不得冒充当前版日期。来源：2026-11-25 用户报告；`src/components/reader/readerChromeSections.tsx` 的 `buildReaderDocTimeView`，`test/reader-doc-time-01.test.ts`。
 - **切换聚焦不是往集合里加一项。** 多项目侧栏的 `expandedProjects` 只 `add` 不 `delete`，切一次项目就多留一棵展开的树，而且持久化到 `localStorage`，重启后两份依旧。切换聚焦项目时要收起旧聚焦项、展开新聚焦项；用户手动展开的其他项目保持，多项目同时展开仍是显式能力。来源：2026-11-25 用户报告；`useMultiProjects.handleActivateProject`、`sidebarTree.expandedProjectsAfterActivate`，`test/multiproject-switch-collapse-01.test.ts`。
 - **切换要有「进行中」的可见状态，并把误触挡在切换之外。** 切换项目会让整个界面重建，期间旧项目的按钮还看得见，用户会顺手点，点下去就落在刚被换掉的界面上。切换期间要给出可见的进行中提示（顶部不确定态进度条 + 顶栏项目下拉转圈），并用一层整窗遮罩吞掉这期间的点击。遮罩的层级要高于弹层、低于 toast，否则切换失败的提示看不见。来源：2026-11-27 用户要求「切换项目加一个 loading 的过渡条，防止期间误触」；`src/components/app/ProjectSwitchTransition.tsx`、`src/hooks/useMultiProjects.ts` 的 `activatingProjectId`，`test/project-switch-transition-01.test.ts`。
+- **重写组件 props 传递块时，逐个核对每个入口还在。** 首页三卡先后经过三次提交（原位拍板 / 铁律卡片墙 / 晨批焦点环）改写同一段 props，最后一次把 `onQuickResolved` 漏掉了：类型检查过、SSR 测试过（它们只断言卡片内部锚点是否存在），但真实界面上「原位拍板」按钮整块消失，直到实机截图才发现。做法：会穿过三层组件的回调，加一条源码级「逐层接线」断言（`test/quick-resolve-01.test.ts` 的接线用例），并在改完 props 块后实机看一眼。
 - **快到看不见的等待等于没有反馈。** 切换请求几十毫秒就返回时，过渡条会只闪一帧，用户看到的是「闪了一下」而不是「正在切换」。切换期间的状态要有最短可见时长（观澜取 400 毫秒），请求慢时按实际耗时走。来源：2026-11-27 实现切换过渡条时的取舍；`src/utils/projectSwitchFeedback.ts` 的 `remainingProjectSwitchFeedbackMs`。
 
 ## 做对了的例子

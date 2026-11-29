@@ -21,7 +21,7 @@ function CardHeader(props: {
   meta: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 items-center gap-2">
         <span
           aria-hidden="true"
@@ -30,7 +30,7 @@ function CardHeader(props: {
         >
           {props.icon}
         </span>
-        <h2 className="truncate text-[14.5px] leading-5 font-semibold tracking-tight text-[color:var(--ink-strong)]">
+        <h2 className="text-[14.5px] leading-5 font-semibold tracking-tight whitespace-nowrap text-[color:var(--ink-strong)]">
           {props.title}
         </h2>
       </div>
@@ -265,23 +265,30 @@ function IterationCard(props: {
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => setExpandedId(expanded ? null : burst.id)}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-left shadow-xs hover:border-ring/40 motion-safe:transition-colors"
+                className="flex w-full cursor-pointer flex-col gap-1 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-left shadow-xs hover:border-ring/40 motion-safe:transition-colors"
               >
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: STAGE_ACCENT[burst.dominantStage as keyof typeof STAGE_ACCENT] }}
-                />
-                <span className="min-w-0 flex-1 truncate text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
-                  {burst.headline}
+                <span className="flex w-full items-start gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="mt-1.5 size-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: STAGE_ACCENT[burst.dominantStage as keyof typeof STAGE_ACCENT] }}
+                  />
+                  <span className="line-clamp-2 min-w-0 flex-1 text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
+                    {burst.headline}
+                  </span>
+                  <ChevronDown
+                    className={`mt-1 size-3.5 shrink-0 text-[color:var(--ink-faint)] motion-safe:transition-transform ${expanded ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
                 </span>
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[10.5px] leading-none text-[color:var(--ink-soft)]">
+                <span className="pl-3.5 text-[10.5px] leading-none text-[color:var(--ink-soft)]">
                   涉及 {burst.fileIds.length} 份文件
+                  {burst.changedSectionTitles.length > 0 && (
+                    <span className="ml-1.5 text-[color:var(--ink-faint)]">
+                      · {burst.headlineSource === 'sections' ? '按变更章节' : burst.headlineSource === 'commit' ? '按提交摘要' : burst.headlineSource === 'symbols' ? '按代码符号' : '按文件聚合'}
+                    </span>
+                  )}
                 </span>
-                <ChevronDown
-                  className={`size-3.5 shrink-0 text-[color:var(--ink-faint)] motion-safe:transition-transform ${expanded ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
               </button>
               {expanded && (
                 <div
