@@ -71,6 +71,7 @@ export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
     <LeftSidebar
       width={dirShell.sidebarWidth}
       files={files}
+      skippedDirs={ctx.skippedDirs}
       dataSource={dataSource}
       retryingConnection={retryingConnection}
       onRetryConnection={() => void handleRetryConnection()}

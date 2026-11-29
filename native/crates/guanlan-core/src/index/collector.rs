@@ -133,7 +133,33 @@ pub struct CollectResult {
     pub cancelled: bool,
     /// 被 `.gitignore` 排除的路径数（诊断用：让用户知道「为什么这个文件没进来」）
     pub ignored_count: usize,
+    /// 因大宗非工程目录熔断而**未深潜**的子树（对账必须据此豁免缺失判定）
+    pub skipped_dirs: Vec<SkippedDir>,
 }
+
+/// 熔断原因（明确枚举，便于前端按原因给不同措辞）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkippedDirReason {
+    BulkMedia,
+}
+
+impl SkippedDirReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkippedDirReason::BulkMedia => "bulk_media",
+        }
+    }
+}
+
+/// 被熔断的子树（相对路径已规范化；对账按路径分量匹配豁免）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedDir {
+    pub relative_path: String,
+    pub reason: SkippedDirReason,
+}
+
+pub const BULK_SAMPLE_LIMIT: usize = 100;
+pub const BULK_BINARY_PERCENT: usize = 90;
 
 #[inline]
 fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
@@ -158,6 +184,18 @@ pub fn collect_workspace_cancellable(
     max_depth: usize,
     cancel: Option<&AtomicBool>,
 ) -> CollectResult {
+    collect_workspace_with_policy(root, excluded_dirs, max_files, max_depth, cancel, true)
+}
+
+/// 采集入口（可关掉大宗媒体熔断；测试用 `skip_bulk_media=false` 复现「先正常入库」）。
+pub fn collect_workspace_with_policy(
+    root: &Path,
+    excluded_dirs: &[String],
+    max_files: usize,
+    max_depth: usize,
+    cancel: Option<&AtomicBool>,
+    skip_bulk_media: bool,
+) -> CollectResult {
     let mut excluded: Vec<String> = DEFAULT_EXCLUDED.iter().map(|s| (*s).to_owned()).collect();
     excluded.extend(excluded_dirs.iter().cloned());
 
@@ -175,6 +213,7 @@ pub fn collect_workspace_cancellable(
             truncated: false,
             cancelled: true,
             ignored_count: 0,
+            skipped_dirs: Vec::new(),
         };
     }
 
@@ -189,10 +228,12 @@ pub fn collect_workspace_cancellable(
             truncated: false,
             cancelled: false,
             ignored_count: 0,
+            skipped_dirs: Vec::new(),
         };
     }
 
     let mut ignored_count = 0usize;
+    let mut skipped_dirs: Vec<SkippedDir> = Vec::new();
     let mut stack = IgnoreStack::default();
     if let Some(root_layer) = read_gitignore(root, "") {
         stack.push(root_layer);
@@ -211,6 +252,8 @@ pub fn collect_workspace_cancellable(
         &mut cancelled,
         &mut stack,
         &mut ignored_count,
+        &mut skipped_dirs,
+        skip_bulk_media,
         cancel,
     );
 
@@ -221,6 +264,7 @@ pub fn collect_workspace_cancellable(
         truncated,
         cancelled,
         ignored_count,
+        skipped_dirs,
     }
 }
 
@@ -423,6 +467,7 @@ pub fn collect_specific_paths_cancellable(
         truncated: false,
         cancelled,
         ignored_count,
+        skipped_dirs: Vec::new(),
     }
 }
 
@@ -478,6 +523,57 @@ fn gitignore_cache() -> &'static std::sync::Mutex<GitignoreCache> {
     CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+/// 大宗非工程目录判定：按文件名确定性排序后采样前 [`BULK_SAMPLE_LIMIT`] 个
+/// 直接条目，若达到采样量、非文本二进制占比超过 [`BULK_BINARY_PERCENT`] 且
+/// 没有任何 Markdown / 源码文件，则判定为大宗媒体目录（不再深潜）。
+/// 只读目录项元数据，不打开任何文件；读目录失败时返回 false（读不到不当作熔断）。
+pub fn is_bulk_media_dir(dir: &Path) -> bool {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+    let mut names: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        if names.len() >= BULK_SAMPLE_LIMIT {
+            break;
+        }
+        names.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            entry.path(),
+        ));
+    }
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    names.truncate(BULK_SAMPLE_LIMIT);
+    if names.len() < BULK_SAMPLE_LIMIT {
+        return false;
+    }
+
+    let mut binary = 0usize;
+    let mut counted = 0usize;
+    for (name, path) in &names {
+        let is_dir = fs::symlink_metadata(path)
+            .map(|meta| meta.file_type().is_dir())
+            .unwrap_or(false);
+        if is_dir {
+            counted += 1;
+            binary += 1;
+            continue;
+        }
+        let format = format_of(name, path);
+        if matches!(
+            format.class(),
+            FormatClass::Markdown | FormatClass::Code | FormatClass::Text
+        ) {
+            return false;
+        }
+        counted += 1;
+        if !matches!(format.class(), FormatClass::Archive | FormatClass::Font) {
+            binary += 1;
+        }
+    }
+    counted > 0 && binary * 100 >= BULK_BINARY_PERCENT * counted
+}
+
 fn read_gitignore(dir: &Path, base: &str) -> Option<Gitignore> {
     let path = dir.join(".gitignore");
     let mtime = fs::metadata(&path)
@@ -527,6 +623,8 @@ fn walk(
     cancelled: &mut bool,
     stack: &mut IgnoreStack,
     ignored_count: &mut usize,
+    skipped_dirs: &mut Vec<SkippedDir>,
+    skip_bulk_media: bool,
     cancel: Option<&AtomicBool>,
 ) {
     if is_cancelled(cancel) {
@@ -612,6 +710,13 @@ fn walk(
                 *ignored_count += 1;
                 continue;
             }
+            if skip_bulk_media && is_bulk_media_dir(&full_path) {
+                skipped_dirs.push(SkippedDir {
+                    relative_path: child_rel.clone(),
+                    reason: SkippedDirReason::BulkMedia,
+                });
+                continue;
+            }
             let pushed =
                 read_gitignore(&full_path, &child_rel).is_some_and(|layer| stack.push(layer));
             walk(
@@ -628,6 +733,8 @@ fn walk(
                 cancelled,
                 stack,
                 ignored_count,
+                skipped_dirs,
+                skip_bulk_media,
                 cancel,
             );
             if pushed {

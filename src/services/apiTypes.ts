@@ -417,6 +417,7 @@ export interface IndexJobStatus {
  *  schema_version=2 起下发 watcher 与 l4a_progress；旧库或旧服务缺省时前端按可选字段降级，不造数据。 */
 export interface WorkspaceStatusResponse {
   ok: boolean;
+  skipped_dirs?: string[];
   instance_id: string;
   api_version: string;
   schema_version: number;

@@ -859,6 +859,31 @@ impl IndexJobManager {
     }
 
     /// 进行中的任务（queued / running）
+    /// 最近一轮索引任务（verify_all / changed_paths）报告里的熔断子树。
+    /// 只读已完成的报告，不新开状态；没有报告时返回空（前端据此不显示标记）。
+    pub fn latest_skipped_dirs(&self) -> Vec<String> {
+        let jobs = self.jobs.lock().expect("任务表锁");
+        let mut best: Option<(&String, &Vec<String>)> = None;
+        for job in jobs.values() {
+            let Some(report) = job.report.as_ref() else {
+                continue;
+            };
+            if report.skipped_dirs.is_empty() {
+                continue;
+            }
+            let key = job
+                .last_scan_at
+                .as_ref()
+                .or(job.index_generation.as_ref().map(|_| &job.job_id));
+            if let Some(key) = key {
+                if best.as_ref().map(|(k, _)| key > *k).unwrap_or(true) {
+                    best = Some((key, &report.skipped_dirs));
+                }
+            }
+        }
+        best.map(|(_, dirs)| dirs.clone()).unwrap_or_default()
+    }
+
     pub fn active_jobs(&self) -> Vec<IndexJob> {
         let jobs = self.jobs.lock().expect("任务表锁");
         let mut active: Vec<IndexJob> = jobs
@@ -1944,6 +1969,7 @@ fn to_index_job_report(report: &guanlan_core::index::ReconcileReport) -> IndexJo
         snapshots_written: report.snapshots_written as u64,
         metadata_only_revisions: report.metadata_only_revisions as u64,
         ignored_paths: report.ignored_paths as u64,
+        skipped_dirs: report.skipped_dirs.clone(),
         generation: report.generation,
         duration_ms: report.duration_ms,
     }

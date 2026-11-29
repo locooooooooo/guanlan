@@ -940,3 +940,87 @@ fn missing_detection_lookup_is_indexed_at_workspace_scale() {
         "8 万次缺失判定耗时 {elapsed:?}：判定必须是集合查找，退回线性扫描会把这轮写事务拖死"
     );
 }
+
+#[test]
+fn bulk_media_circuit_breaker_never_marks_skipped_subtree_missing() {
+    let ws = TempWorkspace::new("bulk-media");
+
+    ws.write("docs/note.md", "# 说明\n\n治理文档正文。\n");
+    ws.write(
+        "media_plan/plan.md",
+        "# 媒体方案\n\n同名前缀兄弟目录，必须照常采集。\n",
+    );
+    let mut writer = ws.writer();
+
+    for i in 0..20 {
+        ws.write(&format!("media/clip-{i:03}.mp4"), &format!("binary-{i}"));
+    }
+    let first = run(&mut writer, "2026-11-20T00:00:00.000Z");
+    assert_eq!(first.scanned, 22, "首轮未达采样阈值，媒体文件照常入库");
+    assert!(first.skipped_dirs.is_empty(), "未达阈值不得熔断");
+
+    let media_ids: Vec<String> = writer
+        .list_files(&first.workspace_id, false)
+        .expect("列文件")
+        .into_iter()
+        .filter(|row| row.current_path.starts_with("media/"))
+        .map(|row| row.file_id)
+        .collect();
+    assert_eq!(media_ids.len(), 20, "首轮媒体文件已入索引");
+
+    for i in 20..140 {
+        ws.write(&format!("media/clip-{i:03}.mp4"), &format!("binary-{i}"));
+    }
+    let second = run(&mut writer, "2026-11-21T00:00:00.000Z");
+
+    assert_eq!(
+        second.skipped_dirs,
+        vec!["media".to_owned()],
+        "达到采样阈值且零 md/源码 → 熔断该子树"
+    );
+    assert_eq!(second.missing, 0, "被熔断子树内的既有记录不得判缺失");
+    assert_eq!(second.scanned, 2, "熔断后只采集 docs/ 与 media_plan/");
+
+    let active: Vec<String> = writer
+        .list_files(&second.workspace_id, false)
+        .expect("列文件")
+        .into_iter()
+        .map(|row| row.current_path)
+        .collect();
+    assert!(active.contains(&"docs/note.md".to_owned()), "治理文档仍在");
+    assert!(
+        active.contains(&"media_plan/plan.md".to_owned()),
+        "同名前缀兄弟目录不得被连带豁免（路径分量匹配）"
+    );
+    assert!(
+        active.iter().any(|path| path.starts_with("media/clip-")),
+        "熔断子树内的既有记录原位保留（active），本轮只是不再深潜新条目"
+    );
+    for file_id in &media_ids {
+        let row = writer.get_file(file_id).expect("查文件").expect("记录仍在");
+        assert_eq!(row.status, "active", "既有身份原位保留，不标缺失");
+    }
+}
+
+#[test]
+fn skipped_subtree_match_is_component_wise_not_raw_prefix() {
+    let prefixes = vec!["assets/video".to_owned()];
+    assert!(super::is_under_skipped_subtree(
+        "assets/video/a.mp4",
+        &prefixes
+    ));
+    assert!(super::is_under_skipped_subtree(
+        r"assets\video\a.mp4",
+        &prefixes
+    ));
+    assert!(super::is_under_skipped_subtree("assets/video", &prefixes));
+    assert!(
+        !super::is_under_skipped_subtree("assets/video_spec/spec.md", &prefixes),
+        "同名前缀兄弟目录不得被豁免"
+    );
+    assert!(!super::is_under_skipped_subtree(
+        "assets/other/a.md",
+        &prefixes
+    ));
+    assert!(!super::is_under_skipped_subtree("assets/video/a.md", &[]));
+}

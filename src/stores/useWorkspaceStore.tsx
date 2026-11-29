@@ -929,6 +929,7 @@ export function useWorkspaceStore() {
       const status = await fetchWorkspaceStatus();
       if (cancelled || !status.ok) return;
       setServiceStatus(status.data);
+      setSkippedDirs(status.data.skipped_dirs ?? []);
       const activeJob = status.data.active_jobs[0];
       if (activeJob) {
         setActiveJobId(activeJob.job_id);
@@ -943,6 +944,7 @@ export function useWorkspaceStore() {
     };
   }, [applyFileSummaries, bootstrapNonce, hasActiveBackend, mergeEventsPage, publishFiles, workspaceEpoch]);
 
+  const [skippedDirs, setSkippedDirs] = useState<string[]>([]);
   const l4aWasActiveRef = useRef(false);
   const pollL4aRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -4661,7 +4663,7 @@ export function useWorkspaceStore() {
     selectedEventId, setSelectedEventId, selectedDecisionId, setSelectedDecisionId,
     returnBreadcrumb, setReturnBreadcrumb, navSourceStack, handleNavigateLinkedFile,
     searchQuery, setSearchQuery, sidebarFilters, setSidebarFilters,
-    handleClearSidebarFilters, sidebarFilterActive, sidebarFilterLabel, activeFileInFilter,
+    handleClearSidebarFilters, sidebarFilterActive, sidebarFilterLabel, activeFileInFilter, skippedDirs,
     smartViewFiles, activeSmartView, filteredFiles,
     spotlightEnabled, spotlightItems, spotlightDimmedFileIds,
     handleSpotlightToggle, handleSpotlightCursor, spotlightCursor,

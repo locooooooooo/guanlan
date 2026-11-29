@@ -159,6 +159,7 @@ pub struct ReconcileReport {
     pub content_changed: usize,
     pub appeared: usize,
     pub missing: usize,
+    pub skipped_dirs: Vec<String>,
     pub recovered: usize,
     pub unstable_reads: usize,
     pub events_inserted: usize,
@@ -368,6 +369,31 @@ pub fn reconcile_paths(
 }
 
 #[allow(clippy::too_many_lines)]
+fn is_under_skipped_subtree(path: &str, skipped_prefixes: &[String]) -> bool {
+    if skipped_prefixes.is_empty() {
+        return false;
+    }
+    let normalized = normalize_rel_path(path);
+    let path_parts: Vec<&str> = normalized
+        .trim_matches('/')
+        .split('/')
+        .filter(|seg| !seg.is_empty())
+        .collect();
+    skipped_prefixes.iter().any(|prefix| {
+        let prefix_parts: Vec<&str> = prefix
+            .trim_matches('/')
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .collect();
+        !prefix_parts.is_empty()
+            && prefix_parts.len() <= path_parts.len()
+            && prefix_parts
+                .iter()
+                .zip(path_parts.iter())
+                .all(|(a, b)| a == b)
+    })
+}
+
 fn reconcile_collected(
     writer: &mut Writer,
     options: &ReconcileOptions,
@@ -388,6 +414,11 @@ fn reconcile_collected(
         initial_baseline,
         scanned: collected.files.len(),
         ignored_paths: collected.ignored_count,
+        skipped_dirs: collected
+            .skipped_dirs
+            .iter()
+            .map(|dir| normalize_rel_path(&dir.relative_path))
+            .collect(),
         ..Default::default()
     };
     for file in &collected.files {
@@ -599,8 +630,20 @@ fn reconcile_collected(
     }
 
     let collected_complete = collected.complete;
+    let skipped_prefixes: Vec<String> = collected
+        .skipped_dirs
+        .iter()
+        .map(|dir| normalize_rel_path(&dir.relative_path))
+        .filter(|dir| !dir.is_empty())
+        .collect();
     let missing_files = if collected_complete {
-        Some(writer.list_files(&workspace_id, false)?)
+        Some(
+            writer
+                .list_files(&workspace_id, false)?
+                .into_iter()
+                .filter(|row| !is_under_skipped_subtree(&row.current_path, &skipped_prefixes))
+                .collect::<Vec<_>>(),
+        )
     } else {
         None
     };

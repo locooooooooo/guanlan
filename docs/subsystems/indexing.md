@@ -9,6 +9,7 @@
 | 文件监听 | `watcher::start` 启动 OS 原生监听（Windows `ReadDirectoryChangesW`、Linux `inotify`、其余平台轮询），把事件合并防抖后提交为索引任务。 | [`watcher.rs`](../../native/crates/guanlan-service/src/watcher.rs) |
 | 任务队列 | `IndexJobManager` 与 `writer_loop`：单执行槽、串行执行、同类合并、协作式取消、重启恢复。 | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs) |
 | 采集 | `collect_workspace` / `collect_workspace_cancellable` 与 `collect_specific_paths` / `collect_specific_paths_cancellable` 枚举文件、流式计算 SHA-256、判定读取是否稳定，并在目录、文件及 64 KiB 哈希块间隙响应协作式取消标志。**不做任何版本或事件判定。** | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs) |
+| 大宗媒体熔断 | `is_bulk_media_dir`：按文件名确定性排序采样前 `BULK_SAMPLE_LIMIT` 个直接条目，非文本二进制占比 ≥ `BULK_BINARY_PERCENT` 且零 Markdown/源码时不再深潜该子树，记入 `skipped_dirs`。 | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs) |
 | 忽略规则 | `DEFAULT_EXCLUDED` 排除依赖与构建目录；`Gitignore` 与 `IgnoreStack` 实现逐目录生效的 `.gitignore`。 | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs)、[`ignore.rs`](../../native/crates/guanlan-core/src/index/ignore.rs) |
 | 对账 | `reconcile`（整库）与 `reconcile_paths`（定向）共用 `reconcile_collected`：识别身份、规划版本、写快照、一个事务提交。 | [`index/mod.rs`](../../native/crates/guanlan-core/src/index/mod.rs) |
 | 写库语句 | `Writer` 持有唯一可写连接、`SCHEMA` 常量与全部写语句。 | [`writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) |
@@ -57,6 +58,10 @@
 `index_generation` 是「事实层发生了变化」的计数。只读服务每次都现读它，不持有快照值。派生检索索引的变化**不**推进代际。
 
 ## 约束与失败行为
+
+- **被熔断的子树不参与缺失判定。** `skipped_dirs` 一路从 `CollectResult` 传到 `reconcile_collected` 的缺失候选过滤器：库内既有记录只要落在某个熔断子树下（**按路径分量**匹配，`assets/video` 不豁免 `assets/video_spec`），本轮一律原位保留身份与最新快照，不标缺失、不产伪删除事件、不断版本链。`/api/v1/status` 的 `skipped_dirs` 把它透传给前端，左侧目录树对命中目录标注「已略过深层二进制扫描（读不全不计缺失）」。去掉这道豁免就等于把「读不全不等于没有」当成「没有」。
+- **熔断只读目录项元数据。** 判定只采样直接条目名与格式分类，不打开任何文件；读目录失败时返回 false（读不到不当作熔断）。达到采样量才判定，小目录永不触发，因此标准夹具与冒烟不受影响（六表对拍 100% 一致）。
+
 
 - **不生成第二套历史。** `rootKey`、`file_id`、`revision_id`、`event_id` 的公式是与旧 Node 管线逐字兼容的契约。`rootKey` 恒按 win32 `path.resolve` 规则求值，在所有平台上都一样；不能用 `std::fs::canonicalize` 替代，Windows 上它会引入 `\\?\` 前缀让哈希不同。路径与标题按 UTF-16 码元迭代，用 `chars()` 会让含 emoji 的路径算出不同的 ID。唯一的硬保证是 `scripts/parity-reconcile.ts`。
 - **不完整的范围不得判定缺失。** 触顶、定向对账、目录读不到、协作式取消中止，都不得判定缺失。读不到的目录保留原有记录并报告问题；`ReconcileOptions.cancel` 置位后，在事务提交点前（采集、身份规划、快照落盘与解析阶段）返回 `GuanlanError::Cancelled`，不留半成品行、不推进代际；进入 SQLite 事务后不再中断。

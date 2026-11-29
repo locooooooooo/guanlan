@@ -415,6 +415,7 @@ function exportExpected(
       l4a_queue_depth: 0,
     },
     l4a_progress: { done: 0, total: 0, percent: 100, queue_depth: 0 },
+    skipped_dirs: [],
   });
 
   const filesPage = {

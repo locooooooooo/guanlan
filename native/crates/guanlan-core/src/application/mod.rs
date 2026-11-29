@@ -324,6 +324,7 @@ pub fn status(store: &ReadonlyStore) -> Result<StatusResponse, GuanlanError> {
             percent: 100,
             queue_depth: 0,
         },
+        skipped_dirs: Vec::new(),
     })
 }
 

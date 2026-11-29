@@ -147,6 +147,7 @@ export type SidebarFiltersSnapshot = Readonly<SidebarFilters>;
 
 interface LeftSidebarProps {
   files: FileRecord[];
+  skippedDirs?: readonly string[];
   dataSource?: 'loading' | 'real' | 'error';
   retryingConnection?: boolean;
   onRetryConnection?: () => void;
@@ -790,6 +791,7 @@ const SidebarFileLeaf = React.memo(SidebarFileLeafImpl);
 export const FolderTreeRows: React.FC<{
   nodes: FolderNode[];
   depth: number;
+  skippedDirs?: readonly string[];
   selected: string | 'all';
   activeFileId: string;
   expanded: Set<string>;
@@ -838,6 +840,7 @@ export const FolderTreeRows: React.FC<{
 }> = ({
   nodes,
   depth,
+  skippedDirs,
   selected,
   activeFileId,
   expanded,
@@ -908,11 +911,16 @@ export const FolderTreeRows: React.FC<{
               activity.active7dCount > 0 ? ` · 近 7 天活跃 ${activity.active7dCount} 份` : ''
             }`
           : '';
+      const isBulkSkipped = Boolean(
+        skippedDirs && skippedDirs.some((dir) => dir === node.path)
+      );
       const rowTitle = drag?.dropBlocked
         ? `${node.path || '（根目录）'}/ —— 已拦截：不可移入自身、当前父目录或子目录（防成环）`
         : node.isEmpty
           ? `${node.path}/ —— 空文件夹（双击可重命名，悬停可新建文档或子目录）`
-          : `${node.path}/ —— 本级 ${node.direct} 份，含子级共 ${node.total} 份${activityDetail}`;
+          : `${node.path}/ —— 本级 ${node.direct} 份，含子级共 ${node.total} 份${activityDetail}${
+              isBulkSkipped ? ' · 已略过深层二进制扫描（读不全不计缺失）' : ''
+            }`;
 
       let folderBatchState: 'off' | 'partial' | 'on' = 'off';
       if (batchMode && batchSelectedIds) {
@@ -1029,6 +1037,17 @@ export const FolderTreeRows: React.FC<{
                 className="flex-1 min-w-0 bg-background rounded px-1 py-0.5 text-[12px] text-[color:var(--ink-strong)] border border-[color:var(--accent-iris-deep)] focus:outline-none"
               />
             ) : (
+              <>
+              {isBulkSkipped && (
+                <span
+                  data-folder-bulk-skipped={node.path}
+                  aria-label="已略过深层二进制扫描（读不全不计缺失）"
+                  title="已略过深层二进制扫描（读不全不计缺失）"
+                  className="shrink-0 rounded-sm px-1 text-[9.5px] leading-4 text-[color:var(--ink-faint)] ring-1 ring-[color:var(--glass-hairline)]"
+                >
+                  略
+                </span>
+              )}
               <button
                 type="button"
                 className="flex-1 min-w-0 text-left truncate cursor-pointer"
@@ -1048,6 +1067,7 @@ export const FolderTreeRows: React.FC<{
               >
                 <HighlightedLabel text={node.name} query={quickFilter} />
               </button>
+              </>
             )}
             {!isRenaming && !batchMode && (
               <button
@@ -1179,6 +1199,7 @@ export const FolderTreeRows: React.FC<{
               {hasExpandable && isOpen && (
                 <>
                   <FolderTreeRows
+                    skippedDirs={skippedDirs}
                     nodes={node.children}
                     depth={depth + 1}
                     selected={selected}
@@ -1456,6 +1477,7 @@ export const FilterDropdown: React.FC<FilterDropdownProps> = ({
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   files,
+  skippedDirs,
   dataSource = 'real',
   retryingConnection = false,
   onRetryConnection,
@@ -3049,6 +3071,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           )}
 
                           <FolderTreeRows
+                    skippedDirs={skippedDirs}
                             nodes={displayBusinessNodes}
                             depth={0}
                             selected={filters.folder}
@@ -3187,6 +3210,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               </div>
                               {(systemGroupOpen || quickFilterActive) && (
                                 <FolderTreeRows
+                    skippedDirs={skippedDirs}
                                   nodes={displaySystemNodes}
                                   depth={0}
                                   selected={filters.folder}
@@ -3258,6 +3282,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               )}
 
               <FolderTreeRows
+                    skippedDirs={skippedDirs}
                 nodes={displayBusinessNodes}
                 depth={0}
                 selected={filters.folder}
@@ -3421,6 +3446,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                   {(systemGroupOpen || quickFilterActive) && (
                     <FolderTreeRows
+                    skippedDirs={skippedDirs}
                       nodes={displaySystemNodes}
                       depth={0}
                       selected={filters.folder}

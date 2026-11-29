@@ -693,6 +693,9 @@ pub struct StatusResponse {
     pub watcher: WatcherStatus,
     /// L4A 后台沉淀进度
     pub l4a_progress: L4aProgress,
+    /// 最近一轮扫描中因大宗媒体熔断未深潜的子树（相对路径）
+    #[serde(default)]
+    pub skipped_dirs: Vec<String>,
 }
 
 /// watcher 状态段（enabled/last_poll_at/changed_paths_pending/l4a_queue_depth）
@@ -785,6 +788,9 @@ pub struct IndexJobReport {
     /// 被 .gitignore 排除的路径数
     #[serde(default)]
     pub ignored_paths: u64,
+    /// 本轮因大宗媒体熔断未深潜的子树（相对路径）
+    #[serde(default)]
+    pub skipped_dirs: Vec<String>,
     pub generation: u64,
     pub duration_ms: u64,
 }

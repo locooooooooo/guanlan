@@ -511,6 +511,7 @@ async fn status(State(state): State<AppState>) -> Result<Json<StatusResponse>, A
         .iter()
         .filter_map(|job| serde_json::to_value(job.to_response()).ok())
         .collect();
+    resp.skipped_dirs = state.active_jobs().latest_skipped_dirs();
     let l4a = run_query(&state, query::l4a_progress).await?;
     resp.l4a_progress = guanlan_core::dto::L4aProgress {
         done: l4a.done,
