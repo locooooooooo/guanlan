@@ -241,6 +241,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             }}
             onOpenChronosDigest={() => ctx.setIsChronosDigestOpen(true)}
             onCopyHandoff={ctx.handleCopyHandoff}
+            onPreviewFile={openQuickPreview}
           />
         </main>
       )}

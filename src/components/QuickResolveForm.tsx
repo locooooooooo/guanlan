@@ -10,6 +10,7 @@ import { runQuickResolve, type QuickResolveOutcome } from '../utils/quickResolve
 
 interface QuickResolveFormProps {
   decision: DecisionAssertion;
+  initialDecision?: string;
   decisions: readonly DecisionAssertion[];
   onQuickResolved: (p: {
     decisionId: string;
@@ -35,13 +36,14 @@ const NOTICE_TEXT: Record<QuickResolveOutcome, string> = {
  */
 export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
   decision,
+  initialDecision = '',
   decisions,
   onQuickResolved,
   paperLightMode = true,
 }) => {
   const identity = useMemo(() => loadDecisionIdentityMemory(), []);
   const lastConfirmer = identity.confirmers[0] ?? '';
-  const [decisionText, setDecisionText] = useState('');
+  const [decisionText, setDecisionText] = useState(initialDecision);
   const [confirmer, setConfirmer] = useState(lastConfirmer);
   const [note, setNote] = useState('');
   const [inscribeMemory, setInscribeMemory] = useState(false);

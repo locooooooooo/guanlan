@@ -40,6 +40,10 @@
 
 `isToolNoisePath`（[`documentIdentity.ts`](../../src/utils/documentIdentity.ts)）把运行产物、长十六进制与 UUID 段、`run-<8 位以上数字>` 一类路径排除出任务包与智能视图。它决定列表计数、徽标数与画布过滤是否守恒。
 
+### 晨批键盘流
+
+首页「今日观澜」的巡检键位由**首页作用域**的 hook 接管（[`useMorningReviewKeys.ts`](../../src/hooks/useMorningReviewKeys.ts) + [`morningReview.ts`](../../src/utils/morningReview.ts)），不进全局快捷键注册表：j / k（或 ↑ / ↓）在「待拍板项 + 工作回合」混排的焦点环上巡检、Space 打开该条证据的轻预览、Enter 打开拍板表单或首个文件、1..9 预选该决策的方案胶囊。让路规则：输入框/可编辑区、有 `data-esc-layer` 或 `role="dialog"` 弹层、带修饰键时一律不接管。焦点环越界钳位，空列表返回 -1。全局注册表不再声明 j/k/h/l（旧条目无消费者，已移除），速查表把它们标注为「首页晨批 · 星图聚光灯」。
+
 ### 划词批阅与增量阅读边线
 
 两条**前端专用**呈现层规则（[`selectionActions.ts`](../../src/utils/selectionActions.ts)）：

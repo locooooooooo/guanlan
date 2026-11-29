@@ -1,10 +1,6 @@
 
 /** 全局/视图快捷键动作（与 Space 轻预览 / Ctrl+K 面板 / Esc 阶梯正交，绝不重复解析）。 */
 export type ShortcutAction =
-  | 'event-next'
-  | 'event-prev'
-  | 'collapse-focus'
-  | 'expand-focus'
   | 'deep-read-focus'
   | 'open-version-diff'
   | 'add-focus-to-basket'
@@ -58,10 +54,6 @@ export interface ShortcutGuardContext {
 }
 
 const LETTER_ACTIONS: Record<string, ShortcutAction> = {
-  j: 'event-next',
-  k: 'event-prev',
-  h: 'collapse-focus',
-  l: 'expand-focus',
   enter: 'deep-read-focus',
   d: 'open-version-diff',
   c: 'add-focus-to-basket',
@@ -254,7 +246,6 @@ export const SHORTCUT_CHEATSHEET_GROUPS: readonly ShortcutCheatsheetGroup[] = [
     id: 'nav',
     title: '浏览与空间漫游',
     items: [
-      { keys: 'J / K', desc: '上一 / 下一事件（时间轴 · 星图聚光灯批阅）' },
       { keys: 'H / L', desc: '收起 / 展开当前事件组（批次 / 拷贝簇 / 版本组）' },
       { keys: 'Alt + ↑↓←→', desc: '星图画布沿引用 / 因果连线空间漫游' },
       { keys: 'Ctrl + K', desc: '打开全局时空命令面板' },
@@ -264,6 +255,7 @@ export const SHORTCUT_CHEATSHEET_GROUPS: readonly ShortcutCheatsheetGroup[] = [
     id: 'read',
     title: '轻预览、对比与上下文',
     items: [
+      { keys: 'J / K', desc: '晨批巡检待拍板项与工作回合（首页）· 星图聚光灯逐条批阅' },
       { keys: 'Space', desc: '原位轻预览（↑ / ↓ 切上下文件）' },
       { keys: 'Enter', desc: '深度阅读当前焦点文件' },
       { keys: 'D', desc: '打开版本对比（MD 差异 / 图表时光机 / 版本链）' },

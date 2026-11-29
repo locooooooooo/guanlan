@@ -17,6 +17,10 @@ import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
 import { buildMemoryRuleWall, memoryCarriersOf } from '../utils/memoryRules';
 import { buildColdStartPulse, memoryEmptyHint } from '../utils/coldStart';
+import { cleanDisplayText } from '../utils/displayText';
+import { stepReviewIndex } from '../utils/morningReview';
+import { useMorningReviewKeys } from '../hooks/useMorningReviewKeys';
+import type { MorningReviewItem } from '../utils/morningReview';
 import { getRevisionContent } from '../utils/revisionContentStore';
 import { fetchRecentCommits } from '../services/workspaceClient';
 import { Button } from './ui/primitives';
@@ -42,6 +46,7 @@ interface HomeViewProps {
   }) => void;
   onOpenChronosDigest?: () => void;
   onCopyHandoff?: () => void | Promise<boolean>;
+  onPreviewFile?: (fileId: string) => void;
   dataSource?: 'loading' | 'real' | 'error';
   dataError?: string | null;
   retryingConnection?: boolean;
@@ -83,6 +88,7 @@ const HomeView: React.FC<HomeViewProps> = ({
   onQuickResolved,
   onOpenChronosDigest,
   onCopyHandoff,
+  onPreviewFile,
   dataSource = 'real',
   dataError = null,
   retryingConnection = false,
@@ -169,6 +175,72 @@ const HomeView: React.FC<HomeViewProps> = ({
     const d = new Date(anchorIso);
     return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }, [anchorIso]);
+  const reviewItems = useMemo<MorningReviewItem[]>(
+    () => [
+      ...pendingDecisions.map((item) => ({
+        id: item.decisionId,
+        kind: 'decision' as const,
+        refId: item.decisionId,
+        previewFileId: null,
+      })),
+      ...bursts.map((burst) => ({
+        id: burst.id,
+        kind: 'burst' as const,
+        refId: burst.id,
+        previewFileId: burst.files[0]?.fileId ?? null,
+      })),
+    ],
+    [pendingDecisions, bursts]
+  );
+  const [focusIndex, setFocusIndex] = useState(-1);
+  const focusId = focusIndex >= 0 ? reviewItems[focusIndex]?.id ?? null : null;
+  const focusItem = (id: string) => {
+    const idx = reviewItems.findIndex((item) => item.id === id);
+    if (idx >= 0) setFocusIndex(idx);
+  };
+  useMorningReviewKeys({
+    enabled: dataSource === 'real' && reviewItems.length > 0,
+    itemCount: reviewItems.length,
+    focusIndex,
+    onFocusIndex: (next) => setFocusIndex(stepReviewIndex(focusIndex, reviewItems.length, next > focusIndex ? 1 : -1)),
+    onPreview: (index) => {
+      const item = reviewItems[index];
+      if (item?.previewFileId) onPreviewFile?.(item.previewFileId);
+    },
+    onOpen: (index) => {
+      const item = reviewItems[index];
+      if (!item) return;
+      if (item.kind === 'decision') onOpenDecision?.(item.refId);
+      else {
+        const burst = bursts.find((b) => b.id === item.refId);
+        const first = burst?.files[0]?.fileId;
+        if (first) onOpenDoc(first);
+      }
+    },
+    onOption: (index, optionIndex) => {
+      const item = reviewItems[index];
+      if (item?.kind === 'decision') {
+        const decision = decisionList.find((d) => d.decision_id === item.refId);
+        const option = decision?.options[optionIndex];
+        if (option) {
+          setPendingOption({ decisionId: item.refId, option: cleanDisplayText(option) });
+        }
+      }
+    },
+    hasOptionsAt: (index) => {
+      const item = reviewItems[index];
+      return item?.kind === 'decision'
+        ? Boolean(decisionList.find((d) => d.decision_id === item.refId)?.options.length)
+        : false;
+    },
+    optionCountAt: (index) => {
+      const item = reviewItems[index];
+      return item?.kind === 'decision'
+        ? decisionList.find((d) => d.decision_id === item.refId)?.options.length ?? 0
+        : 0;
+    },
+  });
+  const [pendingOption, setPendingOption] = useState<{ decisionId: string; option: string } | null>(null);
   const coldPulse = useMemo(
     () => buildColdStartPulse({ files, events, anchorIso, burstCount: bursts.length }),
     [files, events, anchorIso, bursts.length]
@@ -318,6 +390,9 @@ const HomeView: React.FC<HomeViewProps> = ({
             principleCount={principleCount}
             memoryEntries={memoryEntries.slice(0, 2)}
             ruleWall={ruleWall}
+            focusId={focusId}
+            onFocusItem={focusItem}
+            pendingOption={pendingOption}
             memoryHint={memoryEmptyHint({
               carrierCount: ruleWall.carriers.length,
               activeRuleCount: ruleWall.activeCount,

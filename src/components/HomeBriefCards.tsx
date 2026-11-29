@@ -43,6 +43,9 @@ function PendingDecisionCard(props: {
   items: BriefPendingDecision[];
   resolved: BriefResolvedEntry[];
   decisions: readonly DecisionAssertion[];
+  focusId?: string | null;
+  onFocusItem?: (id: string) => void;
+  pendingOption?: { decisionId: string; option: string } | null;
   onOpenDecision: (decisionId: string) => void;
   onQuickResolved?: (p: {
     decisionId: string;
@@ -85,7 +88,13 @@ function PendingDecisionCard(props: {
           <article
             key={item.decisionId}
             data-brief-pending-item={item.decisionId}
-            className="rounded-xl border border-border/70 bg-card px-3 py-2.5 shadow-xs"
+            data-brief-focused={props.focusId === item.decisionId ? 'true' : undefined}
+            onClick={() => props.onFocusItem?.(item.decisionId)}
+            className={`rounded-xl border bg-card px-3 py-2.5 shadow-xs motion-safe:transition-shadow ${
+              props.focusId === item.decisionId
+                ? 'border-[color:color-mix(in_srgb,var(--sem-decision)_60%,transparent)] ring-2 ring-[color:color-mix(in_srgb,var(--sem-decision)_28%,transparent)]'
+                : 'border-border/70'
+            }`}
           >
             <div className="flex items-start justify-between gap-2">
               <h3 className="line-clamp-2 text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
@@ -145,6 +154,12 @@ function PendingDecisionCard(props: {
             </div>
             {props.onQuickResolved && quickResolveId === item.decisionId && (
               <QuickResolveForm
+                key={`${item.decisionId}:${props.pendingOption?.decisionId === item.decisionId ? props.pendingOption.option : ''}`}
+                initialDecision={
+                  props.pendingOption?.decisionId === item.decisionId
+                    ? props.pendingOption.option
+                    : ''
+                }
                 decision={
                   props.decisions.find((d) => d.decision_id === item.decisionId) ?? {
                     decision_id: item.decisionId,
@@ -209,6 +224,8 @@ function Badge(props: { children: React.ReactNode }) {
 function IterationCard(props: {
   bursts: WorkBurst[];
   windowLabel: string;
+  focusId?: string | null;
+  onFocusItem?: (id: string) => void;
   onOpenDoc: (fileId: string) => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -233,7 +250,17 @@ function IterationCard(props: {
         {props.bursts.map((burst) => {
           const expanded = expandedId === burst.id;
           return (
-            <div key={burst.id} data-brief-iteration-row={burst.id}>
+            <div
+              key={burst.id}
+              data-brief-iteration-row={burst.id}
+              data-brief-focused={props.focusId === burst.id ? 'true' : undefined}
+              onClick={() => props.onFocusItem?.(burst.id)}
+              className={
+                props.focusId === burst.id
+                  ? 'rounded-xl ring-2 ring-[color:color-mix(in_srgb,var(--sem-iteration)_28%,transparent)]'
+                  : undefined
+              }
+            >
               <button
                 type="button"
                 aria-expanded={expanded}
@@ -405,6 +432,9 @@ export const HomeBriefCards: React.FC<{
   ruleWall: MemoryRuleWall;
   memoryHint?: string | null;
   decisions: readonly DecisionAssertion[];
+  focusId?: string | null;
+  onFocusItem?: (id: string) => void;
+  pendingOption?: { decisionId: string; option: string } | null;
   onOpenDecision: (decisionId: string) => void;
   onQuickResolved?: (p: {
     decisionId: string;
@@ -422,12 +452,17 @@ export const HomeBriefCards: React.FC<{
         items={props.pending}
         resolved={props.resolved}
         decisions={props.decisions}
+        focusId={props.focusId}
+        onFocusItem={props.onFocusItem}
+        pendingOption={props.pendingOption}
         onOpenDecision={props.onOpenDecision}
         onQuickResolved={props.onQuickResolved}
       />
       <IterationCard
         bursts={props.bursts}
         windowLabel={props.iterationWindowLabel}
+        focusId={props.focusId}
+        onFocusItem={props.onFocusItem}
         onOpenDoc={props.onOpenDoc}
       />
       <MemoryCard

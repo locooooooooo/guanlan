@@ -54,12 +54,7 @@ function key(
 const OPEN_CTX = { editableTarget: false, overlayOpen: false };
 
 
-test('keyboardShortcuts：全量 9 个动作键解析与 Escape/?/Space/Alt 方向键正交让位', () => {
-  assert.equal(resolveShortcutAction(key('j'), OPEN_CTX), 'event-next');
-  assert.equal(resolveShortcutAction(key('J'), OPEN_CTX), 'event-next');
-  assert.equal(resolveShortcutAction(key('k'), OPEN_CTX), 'event-prev');
-  assert.equal(resolveShortcutAction(key('h'), OPEN_CTX), 'collapse-focus');
-  assert.equal(resolveShortcutAction(key('l'), OPEN_CTX), 'expand-focus');
+test('keyboardShortcuts：全局动作键解析与 Escape/?/Space/Alt 方向键正交让位', () => {
   assert.equal(resolveShortcutAction(key('Enter'), OPEN_CTX), 'deep-read-focus');
   assert.equal(resolveShortcutAction(key('d'), OPEN_CTX), 'open-version-diff');
   assert.equal(resolveShortcutAction(key('c'), OPEN_CTX), 'add-focus-to-basket');
@@ -81,7 +76,6 @@ test('keyboardShortcuts：全量 9 个动作键解析与 Escape/?/Space/Alt 方�
   assert.equal(resolveShortcutAction(key('k', { ctrlKey: true }), OPEN_CTX), null);
   assert.equal(resolveShortcutAction(key('z', { ctrlKey: true, altKey: true }), OPEN_CTX), null);
 
-  assert.equal(STORE_SHORTCUT_ACTIONS.has('event-next'), false);
   assert.equal(STORE_SHORTCUT_ACTIONS.has('undo-op'), true);
   assert.equal(STORE_SHORTCUT_ACTIONS.has('open-version-diff'), true);
 });
@@ -136,12 +130,8 @@ test('keyboardShortcuts：原生可激活元素聚焦时只让位 Enter，不阻
     null
   );
   assert.equal(
-    resolveShortcutActionFromEvent({ ...key('j'), target: roleButtonCard }, OPEN_CTX),
-    'event-next'
-  );
-  assert.equal(
-    resolveShortcutActionFromEvent({ ...key('h'), target: buttonTarget }, OPEN_CTX),
-    'collapse-focus'
+    resolveShortcutActionFromEvent({ ...key('c'), target: roleButtonCard }, OPEN_CTX),
+    'add-focus-to-basket'
   );
   assert.equal(
     resolveShortcutActionFromEvent({ ...key('d'), target: roleButtonCard }, OPEN_CTX),
@@ -162,7 +152,7 @@ test('reduced-motion 动效降级纯函数与速查表完整性', () => {
   assert.equal(preferredScrollBehavior(false), 'smooth');
 
   const allKeys = SHORTCUT_CHEATSHEET_GROUPS.flatMap((g) => g.items.map((i) => i.keys));
-  for (const required of ['J / K', 'H / L', 'Alt + ↑↓←→', 'Space', 'Enter', 'D', 'C', 'Ctrl + Z', 'Ctrl + Shift + Z', 'Esc', '?']) {
+  for (const required of ['Alt + ↑↓←→', 'Space', 'Enter', 'D', 'C', '⌘ / Ctrl + Shift + C', 'Ctrl + Z', 'Ctrl + Shift + Z', 'Esc', '?']) {
     assert.ok(allKeys.includes(required), `速查表缺少键位：${required}`);
   }
 });
