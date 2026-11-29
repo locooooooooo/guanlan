@@ -16,6 +16,7 @@ import {
 import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
 import { buildMemoryRuleWall, memoryCarriersOf } from '../utils/memoryRules';
+import { buildColdStartPulse, memoryEmptyHint } from '../utils/coldStart';
 import { getRevisionContent } from '../utils/revisionContentStore';
 import { fetchRecentCommits } from '../services/workspaceClient';
 import { Button } from './ui/primitives';
@@ -168,16 +169,11 @@ const HomeView: React.FC<HomeViewProps> = ({
     const d = new Date(anchorIso);
     return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }, [anchorIso]);
-  const latestActivePulse = useMemo(() => {
-    const dayCounts = new Map<string, number>();
-    for (const ev of events) {
-      const day = localDay(ev.observed_at);
-      dayCounts.set(day, (dayCounts.get(day) ?? 0) + 1);
-    }
-    const days = [...dayCounts.keys()].sort();
-    const latest = days[days.length - 1];
-    return latest ? `${latest.slice(5).replace('-', '/')} ${dayCounts.get(latest)} 条事件` : null;
-  }, [events]);
+  const coldPulse = useMemo(
+    () => buildColdStartPulse({ files, events, anchorIso, burstCount: bursts.length }),
+    [files, events, anchorIso, bursts.length]
+  );
+  const latestActivePulse = coldPulse.line || null;
   const briefLine = useMemo(
     () =>
       buildMorningBriefLine({
@@ -322,6 +318,10 @@ const HomeView: React.FC<HomeViewProps> = ({
             principleCount={principleCount}
             memoryEntries={memoryEntries.slice(0, 2)}
             ruleWall={ruleWall}
+            memoryHint={memoryEmptyHint({
+              carrierCount: ruleWall.carriers.length,
+              activeRuleCount: ruleWall.activeCount,
+            })}
             decisions={decisionList}
             onOpenDecision={onOpenDecision ?? noopDecision}
             onOpenDoc={onOpenDoc}

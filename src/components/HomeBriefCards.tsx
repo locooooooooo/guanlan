@@ -294,6 +294,7 @@ function MemoryCard(props: {
   principleCount: number;
   entries: BriefMemoryEntry[];
   ruleWall: MemoryRuleWall;
+  memoryHint?: string | null;
   onOpenDecision: (decisionId: string) => void;
   onOpenDoc: (fileId: string) => void;
 }) {
@@ -354,6 +355,14 @@ function MemoryCard(props: {
             近两日无新增记忆。拍板确认后会自动沉淀为长期记忆。
           </p>
         )}
+        {props.memoryHint && (
+          <p
+            data-memory-empty-hint=""
+            className="rounded-lg border border-dashed border-border/80 px-2.5 py-2 text-[11px] leading-4 text-[color:var(--ink-faint)]"
+          >
+            {props.memoryHint}
+          </p>
+        )}
         {props.entries.map((entry) => (
           <button
             key={entry.decisionId ?? entry.fileId ?? entry.headline}
@@ -394,6 +403,7 @@ export const HomeBriefCards: React.FC<{
   principleCount: number;
   memoryEntries: BriefMemoryEntry[];
   ruleWall: MemoryRuleWall;
+  memoryHint?: string | null;
   decisions: readonly DecisionAssertion[];
   onOpenDecision: (decisionId: string) => void;
   onQuickResolved?: (p: {
@@ -424,6 +434,7 @@ export const HomeBriefCards: React.FC<{
         principleCount={props.principleCount}
         entries={props.memoryEntries}
         ruleWall={props.ruleWall}
+        memoryHint={props.memoryHint}
         onOpenDecision={props.onOpenDecision}
         onOpenDoc={props.onOpenDoc}
       />
