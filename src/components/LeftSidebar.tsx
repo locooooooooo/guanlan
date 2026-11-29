@@ -2126,7 +2126,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   id: 'all' as const,
                   label: '全部',
                   count: undefined,
-                  title: `全部文档 ${totalCount ?? files.length} 份（点击同时清除目录与状态残留筛选）`,
+                  title: `全部文件 ${totalCount ?? files.length} 份（目录树是物理全量口径；点击同时清除目录与状态残留筛选）`,
                   dot: false,
                 },
                 {

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { cleanDisplayText } from './displayText';
+import {
+  cleanDisplayText,
+  displayLabelWithFallback,
+  isDegenerateLabel,
+} from './displayText';
 
 describe('cleanDisplayText 卡片展示层清洗', () => {
   it('填空占位符整段折叠为「……」，不裸露下划线串', () => {
@@ -33,5 +37,32 @@ describe('cleanDisplayText 卡片展示层清洗', () => {
     assert.equal(cleanDisplayText('A | B'), 'A · B');
     assert.equal(cleanDisplayText(null), '');
     assert.equal(cleanDisplayText(''), '');
+  });
+});
+
+describe('退化标签与上下文回退', () => {
+  it('只剩省略号或有效字符过短都算退化', () => {
+    assert.equal(isDegenerateLabel('……'), true);
+    assert.equal(isDegenerateLabel('____'), true);
+    assert.equal(isDegenerateLabel('决定：____'), true);
+    assert.equal(isDegenerateLabel('待确认'), true, '三字仍短于下限');
+    assert.equal(isDegenerateLabel('热键统一采用'), false);
+  });
+
+  it('退化时补「小节 · 文件名」，两者都缺时原样返回', () => {
+    assert.equal(
+      displayLabelWithFallback('……', { section: '存储契约', fileName: 'contract.md' }),
+      '存储契约 · contract.md'
+    );
+    assert.equal(displayLabelWithFallback('……', { fileName: 'contract.md' }), 'contract.md');
+    assert.equal(displayLabelWithFallback('……', { section: '存储契约' }), '存储契约');
+    assert.equal(displayLabelWithFallback('……', {}), '……', '无上下文不编主语');
+  });
+
+  it('不退化时只做清洗，不加主语', () => {
+    assert.equal(
+      displayLabelWithFallback('**查询层改造**', { section: '不该出现', fileName: 'x.md' }),
+      '查询层改造'
+    );
   });
 });

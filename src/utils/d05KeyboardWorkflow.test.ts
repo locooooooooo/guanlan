@@ -70,7 +70,7 @@ test('keyboardShortcuts：全局动作键解析与 Escape/?/Space/Alt 方向键�
   );
 
   assert.equal(resolveShortcutAction(key('Escape'), OPEN_CTX), null);
-  assert.equal(resolveShortcutAction(key('?'), OPEN_CTX), null);
+  assert.equal(resolveShortcutAction(key('?'), OPEN_CTX), 'open-cheatsheet');
   assert.equal(resolveShortcutAction(key(' '), OPEN_CTX), null);
   assert.equal(resolveShortcutAction(key('ArrowRight', { altKey: true }), OPEN_CTX), null);
   assert.equal(resolveShortcutAction(key('k', { ctrlKey: true }), OPEN_CTX), null);

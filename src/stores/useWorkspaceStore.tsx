@@ -4378,6 +4378,11 @@ export function useWorkspaceStore() {
         return true;
       }
 
+      if (action === 'open-cheatsheet') {
+        setIsHelpOpen((prev) => !prev);
+        return true;
+      }
+
       if (action === 'copy-handoff') {
         void handleCopyHandoff();
         return true;

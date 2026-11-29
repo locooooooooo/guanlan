@@ -5,6 +5,7 @@ export type ShortcutAction =
   | 'open-version-diff'
   | 'add-focus-to-basket'
   | 'copy-handoff'
+  | 'open-cheatsheet'
   | 'undo-op'
   | 'redo-op'
   | 'nav-tab-home'
@@ -22,6 +23,7 @@ export const STORE_SHORTCUT_ACTIONS: ReadonlySet<ShortcutAction> = new Set<Short
   'open-version-diff',
   'add-focus-to-basket',
   'copy-handoff',
+  'open-cheatsheet',
   'undo-op',
   'redo-op',
   'nav-tab-home',
@@ -125,7 +127,7 @@ export function hasBlockingDomOverlay(): boolean {
 /**
  * 键 → 动作解析（纯函数，不含 target 维度）：
  *  - 输入法组字（isComposing）恒 null；
- *  - Escape / '?' 恒 null（既有 Esc 阶梯与帮助开关独占，绝不双解析）；
+ *  - Escape 恒 null（Esc 阶梯独占）；'?' 解析为 open-cheatsheet（用途是开关速查浮层）；
  *  - 编辑面（editableTarget）恒 null——停机线：Ctrl+Z 恒留给原生文本撤销；
  *  - 浮层打开（overlayOpen）恒 null——浮层内键归浮层自己（面板/预览/抽屉/弹窗各持键）；
  *  - Ctrl/Cmd+Z 与 Ctrl/Cmd+Shift+Z：非编辑态恒解析；
@@ -141,7 +143,8 @@ export function resolveShortcutAction(
   if (ctx.overlayOpen) return null;
 
   const key = input.key;
-  if (key === 'Escape' || key === '?') return null;
+  if (key === 'Escape') return null;
+  if (key === '?') return 'open-cheatsheet';
 
   if (
     (input.ctrlKey || input.metaKey) &&

@@ -1,5 +1,5 @@
 import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
-import { cleanDisplayText } from './displayText';
+import { cleanDisplayText, displayLabelWithFallback } from './displayText';
 import { semanticRoleOfPath } from './assetRoles';
 import { localDay } from './timeFormat';
 import {
@@ -42,9 +42,10 @@ export function buildBriefPendingDecisions(
     .sort(byBlocked);
   return [...conflicts, ...pending].slice(0, limit).map((d) => {
     const primary = d.evidences[0];
+    const evidenceName = primary?.relative_path?.split('/').pop() ?? null;
     return {
       decisionId: d.decision_id,
-      question: cleanDisplayText(d.question) || d.question,
+      question: displayLabelWithFallback(d.question, { fileName: evidenceName }),
       status: d.status,
       options: d.options.map((o) => cleanDisplayText(o)).filter(Boolean).slice(0, 3),
       recommendation: cleanDisplayText(d.recommendation),

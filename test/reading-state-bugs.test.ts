@@ -577,7 +577,7 @@ test('视觉升级 · LeftSidebar：阅读进度条、全已读态、继续阅�
   assert.ok(!htmlAll.includes('data-continue-mark-read="f_upd"'), '「继续阅读」默认折叠不挤占目录树');
   assert.ok(!htmlAll.includes('data-sidebar-scope-count="all"'), '「全部」不把总量再印在页签上');
   assert.ok(htmlAll.includes('data-sidebar-scope-count="unread"'), '未读只是子集时仍显示差额');
-  assert.ok(htmlAll.includes('全部文档 3 份'), '总量留在悬停说明里');
+  assert.ok(htmlAll.includes('全部文件 3 份'), '物理全量口径留在悬停说明里');
 
   const piled = [makeFile('pile_a', '甲', 'shots', 'ra'), makeFile('pile_b', '乙', 'shots', 'rb')];
   const htmlPiled = renderToStaticMarkup(

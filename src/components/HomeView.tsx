@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, BookMarked, Hourglass, Layers, Orbit, RotateCw } from 'lucide-react';
 import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
@@ -17,9 +17,11 @@ import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
 import { buildMemoryRuleWall, memoryCarriersOf } from '../utils/memoryRules';
 import { buildColdStartPulse, memoryEmptyHint } from '../utils/coldStart';
+import { isNoiseFilePath } from '../utils/assetRoles';
 import { cleanDisplayText } from '../utils/displayText';
 import { stepReviewIndex } from '../utils/morningReview';
 import { useMorningReviewKeys } from '../hooks/useMorningReviewKeys';
+import { rememberReviewFocus, takeReviewFocus } from '../utils/reviewFocusMemory';
 import type { MorningReviewItem } from '../utils/morningReview';
 import { getRevisionContent } from '../utils/revisionContentStore';
 import { fetchRecentCommits } from '../services/workspaceClient';
@@ -193,6 +195,21 @@ const HomeView: React.FC<HomeViewProps> = ({
     [pendingDecisions, bursts]
   );
   const [focusIndex, setFocusIndex] = useState(-1);
+  const homeScrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const restored = takeReviewFocus();
+    if (!restored) return;
+    setFocusIndex(
+      restored.focusId ? reviewItems.findIndex((item) => item.id === restored.focusId) : -1
+    );
+    const el = homeScrollRef.current;
+    if (el && restored.scrollTop > 0) el.scrollTop = restored.scrollTop;
+  }, [reviewItems]);
+  const leaveHome = () => {
+    if (homeScrollRef.current) {
+      rememberReviewFocus(focusId, homeScrollRef.current.scrollTop);
+    }
+  };
   const focusId = focusIndex >= 0 ? reviewItems[focusIndex]?.id ?? null : null;
   const focusItem = (id: string) => {
     const idx = reviewItems.findIndex((item) => item.id === id);
@@ -210,11 +227,18 @@ const HomeView: React.FC<HomeViewProps> = ({
     onOpen: (index) => {
       const item = reviewItems[index];
       if (!item) return;
-      if (item.kind === 'decision') onOpenDecision?.(item.refId);
+      if (item.kind === 'decision') {
+        leaveHome();
+        onOpenDecision?.(item.refId);
+        return;
+      }
       else {
         const burst = bursts.find((b) => b.id === item.refId);
         const first = burst?.files[0]?.fileId;
-        if (first) onOpenDoc(first);
+        if (first) {
+          leaveHome();
+          onOpenDoc(first);
+        }
       }
     },
     onOption: (index, optionIndex) => {
@@ -241,6 +265,10 @@ const HomeView: React.FC<HomeViewProps> = ({
     },
   });
   const [pendingOption, setPendingOption] = useState<{ decisionId: string; option: string } | null>(null);
+  const coreAssetCount = useMemo(
+    () => files.filter((f) => !isNoiseFilePath(f.relative_path)).length,
+    [files]
+  );
   const coldPulse = useMemo(
     () => buildColdStartPulse({ files, events, anchorIso, burstCount: bursts.length }),
     [files, events, anchorIso, bursts.length]
@@ -307,7 +335,11 @@ const HomeView: React.FC<HomeViewProps> = ({
   }
 
   return (
-    <div className="depth-0-surface relative flex-1 min-h-0 overflow-y-auto">
+    <div
+      ref={homeScrollRef}
+      data-home-scroll=""
+      className="depth-0-surface relative flex-1 min-h-0 overflow-y-auto"
+    >
       <div className="mx-auto w-full max-w-3xl space-y-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-7">
         <header className="glx-hero-reveal" style={{ '--glx-stagger': 0 } as React.CSSProperties}>
           <div>
@@ -320,6 +352,15 @@ const HomeView: React.FC<HomeViewProps> = ({
                 aria-hidden="true"
               />
               <span data-home-brief-line="">{briefLine}</span>
+            </p>
+            <p
+              data-home-asset-scope=""
+              className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-[color:var(--ink-faint)]"
+            >
+              <span className="tabular-nums">核心资产 {coreAssetCount}</span>
+              <span aria-hidden="true" className="opacity-40">·</span>
+              <span className="tabular-nums">全部文件 {files.length}</span>
+              <span className="text-[color:var(--ink-faint)]">（核心资产不计清单/锁文件等噪音项）</span>
             </p>
             <h1 className="mt-3 font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-[-0.025em] text-[color:var(--ink-strong)]">
               {greeting}。
