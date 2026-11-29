@@ -70,6 +70,7 @@ interface TopHeaderProps {
   decisions: DecisionAssertion[];
   decisionsUnresolvedTotal?: number | null;
   onOpenDecision: (decisionId: string, targetEvidence?: DecisionSourceEvidence) => void;
+  onCopyHandoff?: () => void | Promise<boolean>;
   onQuickResolved?: (p: {
     decisionId: string;
     fileId: string;
@@ -141,6 +142,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   decisionsUnresolvedTotal,
   onOpenDecision,
   onQuickResolved,
+  onCopyHandoff,
   openSignal,
   config,
   dataSource,
@@ -1057,6 +1059,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </div>
               )}
             </div>
+
+            {onCopyHandoff && (
+              <Button
+                variant="secondary"
+                size="sm"
+                data-topheader-handoff=""
+                onClick={() => void onCopyHandoff()}
+                title="把本轮已拍板决定、纠偏批注、现行记忆与剩余卡点打包成增量任务单（⌘/Ctrl+Shift+C）"
+                className="whitespace-nowrap"
+              >
+                <span>交棒</span>
+              </Button>
+            )}
 
             {activeTab === 'library' && (
               <FilterDropdown

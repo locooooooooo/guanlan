@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookMarked, Hourglass, Layers, Orbit, RotateCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, BookMarked, Hourglass, Layers, Orbit, RotateCw } from 'lucide-react';
 import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
@@ -40,6 +40,7 @@ interface HomeViewProps {
     blockingCleared?: boolean;
   }) => void;
   onOpenChronosDigest?: () => void;
+  onCopyHandoff?: () => void | Promise<boolean>;
   dataSource?: 'loading' | 'real' | 'error';
   dataError?: string | null;
   retryingConnection?: boolean;
@@ -80,6 +81,7 @@ const HomeView: React.FC<HomeViewProps> = ({
   onOpenDecision,
   onQuickResolved,
   onOpenChronosDigest,
+  onCopyHandoff,
   dataSource = 'real',
   dataError = null,
   retryingConnection = false,
@@ -289,6 +291,17 @@ const HomeView: React.FC<HomeViewProps> = ({
               <Orbit className="h-3.5 w-3.5 text-[color:var(--accent-iris-deep)]" />
               <span>全景溯源</span>
             </Button>
+            {onCopyHandoff && (
+              <Button
+                variant="secondary"
+                data-home-handoff=""
+                onClick={() => void onCopyHandoff()}
+                title="按需组装增量任务单：已拍板决定 + 纠偏批注 + 现行记忆/契约路径 + 剩余卡点（⌘/Ctrl+Shift+C）"
+              >
+                <ArrowUpRight className="h-3.5 w-3.5 text-[color:var(--sem-memory)]" />
+                <span>生成下一轮交棒包</span>
+              </Button>
+            )}
             <Button
               variant="primary"
               onClick={onOpenPackageBoard}

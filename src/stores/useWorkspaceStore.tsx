@@ -166,6 +166,14 @@ import {
   isUnresolvedDecision,
 } from '../utils/stateProjection';
 import { rememberReviewActivity } from '../utils/reviewAnchor';
+import { loadReviewAnchor } from '../utils/reviewAnchor';
+import {
+  buildHandoffMarkdown,
+  handoffBlockersFrom,
+  handoffConfirmedSince,
+} from '../utils/handoffPackage';
+import { loadAnnotationStore, annotationsOfVersion } from '../utils/readerAnnotations';
+import { memoryCarriersOf, buildMemoryRuleWall } from '../utils/memoryRules';
 import {
   ASSET_ROLE_LABELS,
   isNoiseFilePath,
@@ -2536,6 +2544,64 @@ export function useWorkspaceStore() {
     });
   };
 
+  const handleCopyHandoff = async (): Promise<boolean> => {
+    const workspaceKey = config.rootKey || config.rootPath;
+    const anchorIso = workspaceKey ? loadReviewAnchor(workspaceKey) : null;
+    const anchorLabel = anchorIso
+      ? (() => {
+          const d = new Date(anchorIso);
+          return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        })()
+      : null;
+
+    const annotationStore = loadAnnotationStore();
+    const corrections = files.flatMap((file) => {
+      const rev = file.revisions.find((r) => r.revision_id === file.current_revision_id);
+      if (!rev?.content_sha256) return [];
+      return annotationsOfVersion(annotationStore, file.file_id, rev.content_sha256).filter(
+        (a) => !a.converted && a.note.trim().length > 0
+      );
+    });
+
+    const carriers = memoryCarriersOf(files);
+    const contents = new Map<string, string | null>();
+    for (const carrier of carriers) {
+      const file = files.find((f) => f.file_id === carrier.fileId);
+      const rev =
+        file?.revisions.find((r) => r.revision_id === file.current_revision_id) ??
+        file?.revisions[file.revisions.length - 1];
+      const entry = rev ? getRevisionContent(rev.revision_id) : undefined;
+      contents.set(carrier.fileId, entry?.state === 'ready' ? entry.text ?? null : null);
+    }
+    const wall = buildMemoryRuleWall({ carriers, contents, now: new Date() });
+    const memoryRefs = [
+      ...carriers.map((c) => ({ path: c.path, line: null, text: null })),
+      ...wall.rules
+        .filter((rule) => !rule.deprecated)
+        .slice(0, 4)
+        .map((rule) => ({ path: rule.path, line: rule.line, text: rule.text })),
+    ];
+
+    const markdown = buildHandoffMarkdown({
+      workspaceRoot: config.rootPath,
+      anchorLabel,
+      confirmedDecisions: handoffConfirmedSince(decisions, anchorIso),
+      corrections,
+      memoryRefs,
+      blockers: handoffBlockersFrom(decisions),
+      iterationHeadlines: events.slice(0, 8).map((ev) => ev.headline),
+      generatedAt: nowLocalIso(),
+    });
+    const copied = await copyTextWithDesktopFallback(markdown);
+    if (copied.ok) {
+      toastManager.add({
+        title: '交棒包已复制',
+        description: '增量任务单已进剪贴板，可直接粘贴给任意编程智能体。',
+      });
+    }
+    return copied.ok;
+  };
+
   const handleMarkFullyRead = (fileId: string, revisionId: string) => {
     if (readingWorkspaceIdRef.current) {
       rememberReviewActivity(readingWorkspaceIdRef.current, nowLocalIso());
@@ -4312,6 +4378,11 @@ export function useWorkspaceStore() {
         return true;
       }
 
+      if (action === 'copy-handoff') {
+        void handleCopyHandoff();
+        return true;
+      }
+
       if (action === 'add-focus-to-basket') {
         const rev =
           target.file.revisions.find((r) => r.revision_id === target.revisionId) ??
@@ -4615,7 +4686,7 @@ export function useWorkspaceStore() {
     handleOpenProposalInReader, handleDismissProposalToast,
     decisionChangeNote, setDecisionChangeNote, decisionChangeToast, setDecisionChangeToast,
     pushDecisionChangeNote,
-    handleDecisionResolved, handleBlockingCleared,
+    handleDecisionResolved, handleBlockingCleared, handleCopyHandoff,
     handleAddEvidencePointer, handleAddDecisionReceiptToBasket,
     publishFiles, mergeEventsPage, ensureFileDetail, ensureRevisionContent,
     loadMoreEvents, refreshEvents, silentMergeNewEvents, silentMergingEvents, toggleUndatedEvents, toggleEventOrder,

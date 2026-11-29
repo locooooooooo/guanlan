@@ -240,6 +240,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               setPanoramaMode('canvas');
             }}
             onOpenChronosDigest={() => ctx.setIsChronosDigestOpen(true)}
+            onCopyHandoff={ctx.handleCopyHandoff}
           />
         </main>
       )}

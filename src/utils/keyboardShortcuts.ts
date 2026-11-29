@@ -8,6 +8,7 @@ export type ShortcutAction =
   | 'deep-read-focus'
   | 'open-version-diff'
   | 'add-focus-to-basket'
+  | 'copy-handoff'
   | 'undo-op'
   | 'redo-op'
   | 'nav-tab-home'
@@ -24,6 +25,7 @@ export const STORE_SHORTCUT_ACTIONS: ReadonlySet<ShortcutAction> = new Set<Short
   'deep-read-focus',
   'open-version-diff',
   'add-focus-to-basket',
+  'copy-handoff',
   'undo-op',
   'redo-op',
   'nav-tab-home',
@@ -149,6 +151,15 @@ export function resolveShortcutAction(
   const key = input.key;
   if (key === 'Escape' || key === '?') return null;
 
+  if (
+    (input.ctrlKey || input.metaKey) &&
+    input.shiftKey &&
+    !input.altKey &&
+    (key === 'c' || key === 'C')
+  ) {
+    return 'copy-handoff';
+  }
+
   if ((input.ctrlKey || input.metaKey) && !input.altKey && (key === 'z' || key === 'Z')) {
     return input.shiftKey ? 'redo-op' : 'undo-op';
   }
@@ -232,6 +243,7 @@ export const SHORTCUT_CHEATSHEET_GROUPS: readonly ShortcutCheatsheetGroup[] = [
     items: [
       { keys: '1 / 2 / 3', desc: '切换「今日观澜 / 全景溯源 / 知识资产库」' },
       { keys: 'G S', desc: '直达全景 · 司辰星图' },
+      { keys: '⌘ / Ctrl + Shift + C', desc: '复制今日交棒包（增量任务单）' },
       { keys: 'G C', desc: '直达全景 · 日历看板' },
       { keys: 'G L', desc: '直达全景 · 时光列表' },
       { keys: '[ / ]', desc: '折展左侧目录栏 / 右侧检查器' },

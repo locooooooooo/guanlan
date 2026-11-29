@@ -261,7 +261,7 @@ describe('模式 B：guanlan-mcp/v1 载荷与 mcp.json', () => {
     assert.equal(payload.session_checkpoint_id, null);
   });
 
-  test('4 工具白名单 + guardrails', () => {
+  test('6 工具白名单（与 mcp 代理 TOOL_NAMES 同源）+ guardrails', () => {
     assert.deepEqual(payload.allowed_mcp_tools, [...GUANLAN_MCP_ALLOWED_TOOLS]);
     assert.deepEqual(payload.guardrails, {
       block_write_on_unresolved_p0: true,
@@ -272,6 +272,8 @@ describe('模式 B：guanlan-mcp/v1 载荷与 mcp.json', () => {
       'guanlan.propose_revision',
       'guanlan.resolve_decision',
       'guanlan.commit_checkpoint',
+      'guanlan.get_context_bundle',
+      'guanlan.search_workspace',
     ]);
   });
 

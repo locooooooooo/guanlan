@@ -111,12 +111,14 @@ export function buildGuanlanContextMarkdown(input: GuanlanContextMarkdownInput):
 }
 
 
-/** 允许的 MCP 工具面（四工具，顺序固定） */
+/** 允许的 MCP 工具面：与 guanlan mcp 代理的 TOOL_NAMES 逐字同源（六工具，顺序固定） */
 export const GUANLAN_MCP_ALLOWED_TOOLS: readonly string[] = [
   'guanlan.read_artifact',
   'guanlan.propose_revision',
   'guanlan.resolve_decision',
   'guanlan.commit_checkpoint',
+  'guanlan.get_context_bundle',
+  'guanlan.search_workspace',
 ];
 
 export interface McpBundleEntry {
