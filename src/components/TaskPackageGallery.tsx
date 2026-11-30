@@ -116,115 +116,8 @@ const PackageFingerprintVisual: React.FC<{
   stage: StageRole;
   fingerprint: PackageVisualFingerprint;
   compact?: boolean;
-}> = ({ pkgId, stage, fingerprint, compact = false }) => {
-  const accent = STAGE_ACCENT[stage];
-  const { sparkline14d, formatSegments } = fingerprint;
-  const gradId = `glx-pkg-spark-${pkgId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-
-  return (
-    <span className="flex flex-col gap-1.5">
-      {!compact && (
-        <span
-          data-fingerprint-sparkline=""
-          data-sparkline-changes={sparkline14d.totalChanges}
-          data-sparkline-active-days={sparkline14d.activeDays}
-          title={
-            sparkline14d.totalChanges > 0
-              ? `近 14 天文档改动趋势（左→右按日分布）：共 ${sparkline14d.totalChanges} 次更新，活跃 ${sparkline14d.activeDays} 天`
-              : '近 14 天文档改动趋势（左→右按日分布）：近 14 天暂无改动'
-          }
-          className="relative flex items-center gap-2 rounded-lg border border-border/60 bg-card/85 px-2 py-1"
-        >
-          <svg
-            viewBox={`0 0 ${SPARKLINE_VIEWBOX_W} ${SPARKLINE_VIEWBOX_H}`}
-            className="h-[26px] w-full min-w-0 overflow-visible"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={accent} stopOpacity="0.28" />
-                <stop offset="100%" stopColor={accent} stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            {sparkline14d.totalChanges > 0 ? (
-              <>
-                <polygon points={sparkline14d.areaPoints} fill={`url(#${gradId})`} />
-                <polyline
-                  points={sparkline14d.polylinePoints}
-                  fill="none"
-                  stroke={accent}
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </>
-            ) : (
-              <line
-                x1="0"
-                y1={SPARKLINE_VIEWBOX_H - 3}
-                x2={SPARKLINE_VIEWBOX_W}
-                y2={SPARKLINE_VIEWBOX_H - 3}
-                stroke="var(--glass-hairline-strong)"
-                strokeWidth="1.2"
-                strokeDasharray="2 3"
-              />
-            )}
-          </svg>
-          <span className="shrink-0 whitespace-nowrap font-mono text-[9.5px] leading-none tabular-nums text-muted-foreground">
-            {sparkline14d.totalChanges > 0 ? `14日 +${sparkline14d.totalChanges}` : '14日安静'}
-          </span>
-        </span>
-      )}
-
-      <span
-        data-fingerprint-ribbon=""
-        title={
-          formatSegments.length > 0
-            ? `文件格式占比：${formatSegments.map((s) => `${s.label} ${s.count} 份（${Math.round(s.ratio * 100)}%）`).join(' · ')}`
-            : undefined
-        }
-        className="flex flex-col gap-1"
-      >
-        <span
-          className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted/80"
-          aria-hidden="true"
-        >
-          {formatSegments.map((seg) => (
-            <span
-              key={seg.formatClass}
-              data-fingerprint-segment={seg.formatClass}
-              style={{
-                width: `${(seg.ratio * 100).toFixed(2)}%`,
-                backgroundColor: seg.color,
-              }}
-              className="h-full first:rounded-s-full last:rounded-e-full"
-              title={`${seg.label} ${seg.count} 份（${Math.round(seg.ratio * 100)}%）`}
-            />
-          ))}
-        </span>
-        {formatSegments.length > 0 && (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[9.5px] leading-none tabular-nums text-muted-foreground">
-            {formatSegments.slice(0, 3).map((seg) => (
-              <span key={seg.formatClass} className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: seg.color }}
-                />
-                <span>
-                  {seg.shortTag} {seg.count}
-                </span>
-              </span>
-            ))}
-            {formatSegments.length > 3 && (
-              <span className="whitespace-nowrap opacity-75">+{formatSegments.length - 3} 类</span>
-            )}
-          </span>
-        )}
-      </span>
-    </span>
-  );
+}> = () => {
+  return null;
 };
 
 const TaskPackageGallery: React.FC<TaskPackageGalleryProps> = ({
@@ -545,23 +438,6 @@ const TaskPackageGallery: React.FC<TaskPackageGalleryProps> = ({
                         {fingerprint.updatedRelativeLabel}
                       </span>
                     </span>
-                    <button
-                      type="button"
-                      data-capsule-export={pkg.id}
-                      onClick={() =>
-                        setCapsulePreset({
-                          mode: 'export',
-                          title: pkg.name,
-                          initiativeId: initiative?.initiative_id ?? null,
-                          fileIds: pkg.docs.map((d) => d.fileId),
-                        })
-                      }
-                      title={`打包「${pkg.name}」为开放事项资料胶囊（先预览体积与脱敏项）`}
-                      className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-border/75 bg-card px-2 py-0.5 font-sans text-[10.5px] font-medium text-foreground hover:border-ring/50 hover:bg-accent hover:text-[color:var(--accent-iris-deep)] motion-safe:transition-colors"
-                    >
-                      <Package className="h-3 w-3 shrink-0" />
-                      <span>打包胶囊</span>
-                    </button>
                   </div>
 
                   <span

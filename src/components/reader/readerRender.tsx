@@ -142,7 +142,11 @@ function CodeBlockView({
   paperLightMode: boolean;
 }): React.ReactElement {
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const tokenized = useMemo(() => (lang ? tokenizeCodeLines(text, lang) : null), [text, lang]);
+  const lineCount = text.split('\n').length;
+  const isLong = lineCount > 45;
+  const isCollapsed = isLong && !expanded;
   return (
     <div className="group/code relative" data-code-block-lang={lang}>
       <button
@@ -166,12 +170,13 @@ function CodeBlockView({
         {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
         <span>{copied ? '已复制' : lang || '复制'}</span>
       </button>
+      <div className="relative">
       <pre
         className={`p-4 rounded-lg font-mono text-[13px] leading-[1.6] overflow-x-auto border ${
           paperLightMode
             ? 'bg-[#F0EEE6] text-[#1F1E1D] border-[#DDD9CF]'
             : 'bg-[#262524] text-[#C9C5BD] border-[#383633]'
-        }`}
+        } ${isCollapsed ? 'max-h-[28lh] overflow-y-hidden' : ''}`}
       >
         <code>
           {tokenized
@@ -192,6 +197,38 @@ function CodeBlockView({
             : text}
         </code>
       </pre>
+      {isCollapsed && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-lg bg-gradient-to-t from-[#F0EEE6] to-transparent dark:from-[#262524]" />
+      )}
+      {isCollapsed && (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className={`flex w-full cursor-pointer items-center justify-center gap-1 border-x border-b rounded-b-lg py-1.5 text-[11px] transition-colors ${
+            paperLightMode
+              ? 'border-[#DDD9CF] bg-[#F0EEE6] text-[#8A857C] hover:bg-[#E8E4DB]'
+              : 'border-[#383633] bg-[#262524] text-[#A5A9BC] hover:bg-[#2E2B28]'
+          }`}
+        >
+          <span aria-hidden="true">▾</span>
+          <span>展开全部 {lineCount} 行代码</span>
+        </button>
+      )}
+      {!isCollapsed && isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded(false)}
+          className={`flex w-full cursor-pointer items-center justify-center gap-1 border-x border-b rounded-b-lg py-1 text-[11px] transition-colors ${
+            paperLightMode
+              ? 'border-[#DDD9CF] bg-[#F0EEE6] text-[#8A857C] hover:bg-[#E8E4DB]'
+              : 'border-[#383633] bg-[#262524] text-[#A5A9BC] hover:bg-[#2E2B28]'
+          }`}
+        >
+          <span aria-hidden="true">▴</span>
+          <span>收起代码</span>
+        </button>
+      )}
+      </div>
     </div>
   );
 }

@@ -69,13 +69,22 @@ export type NonLegacyPreviewMode = 'image' | 'html' | 'text' | 'office' | 'metad
 /** 按格式与快照可用性确定 L0/L1/L2 预览模式（与后端三档快照策略对齐） */
 export function resolveNonLegacyPreviewMode(
   format: string,
-  snapshotAvailable: boolean
+  snapshotAvailable: boolean,
+  relativePath?: string
 ): NonLegacyPreviewMode {
-  if (!snapshotAvailable) return 'metadata_only';
+  if (!snapshotAvailable) {
+    if (relativePath && /\.(env\.example|env\.template|editorconfig|gitignore|gitattributes|npmrc|babelrc|eslintrc)$/i.test(relativePath.replace(/\\/g, '/').split('/').pop() ?? '')) {
+      return 'text';
+    }
+    return 'metadata_only';
+  }
   if (isPreviewableImageFormat(format)) return 'image';
   if (isPreviewableHtmlFormat(format)) return 'html';
   if (isStructuredOfficeFormat(format)) return 'office';
   if (isUtf8TextFormat(format)) return 'text';
+  if (relativePath && /\.(env\.example|env\.template|editorconfig|gitignore|gitattributes)$/i.test(relativePath.replace(/\\/g, '/').split('/').pop() ?? '')) {
+    return 'text';
+  }
   return 'metadata_only';
 }
 
@@ -202,7 +211,7 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
 }) => {
   const uiMeta = formatUiMeta(activeFile.format);
   const tierInfo = snapshotTierDescription(activeFile.format);
-  const mode = resolveNonLegacyPreviewMode(activeFile.format, currentRev.snapshotAvailable);
+  const mode = resolveNonLegacyPreviewMode(activeFile.format, currentRev.snapshotAvailable, activeFile.relative_path);
 
   const [textBody, setTextBody] = useState<string | null>(
     mode === 'text' && currentRev.markdownContent !== undefined

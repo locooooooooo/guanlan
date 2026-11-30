@@ -289,10 +289,10 @@ test('TaskPackageGallery / HomeView 结构与防穿帮验收', () => {
   );
   assert.ok(galleryHtml.includes('data-slot="frame"'), '专项橱窗应接入 coss Frame');
   assert.ok(galleryHtml.includes('data-slot="card-frame"'), '专项卡片应接入 coss CardFrame');
-  assert.ok(galleryHtml.includes('data-fingerprint-sparkline=""'), '无 SVG 封面专项应呈现近 14 天变更微折线');
-  assert.ok(galleryHtml.includes('data-fingerprint-ribbon=""'), '专项封面应呈现格式构成比例彩带');
-  assert.ok(galleryHtml.includes('data-fingerprint-segment="markdown"'));
-  assert.ok(galleryHtml.includes('data-fingerprint-segment="code"'));
+  assert.ok(!galleryHtml.includes('data-fingerprint-sparkline'), '14 天走势微折线已移除');
+  assert.ok(!galleryHtml.includes('data-fingerprint-ribbon'), '格式占比彩带已移除');
+  assert.ok(!galleryHtml.includes('data-fingerprint-segment'), '格式占比分段条已移除');
+  
   assert.ok(galleryHtml.includes('60 份'), '60 份计数必须完整展示，杜绝 60... 截断');
 
   const homeHtml = renderToStaticMarkup(
@@ -781,9 +781,8 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
   );
   assert.ok(
     singleGalleryHtml.includes('按主题归组') &&
-      singleGalleryHtml.includes('data-stage-progress-rail="执行"') &&
-      singleGalleryHtml.includes('近 14 天文档改动趋势'),
-    '专项橱窗与折线/五阶段条提供白话分层与悬浮说明'
+      singleGalleryHtml.includes('data-stage-progress-rail="执行"'),
+    '专项橱窗与五阶段条提供白话分层与悬浮说明'
   );
 
   const quietHomeHtml = renderToStaticMarkup(

@@ -143,7 +143,7 @@ describe('事项资料胶囊（Context Capsule）两阶段门禁与证据跳转'
   it('TaskPackageGallery 已接入胶囊打包入口与 ContextCapsuleModal（且无嵌套 button）', () => {
     const gallerySrc = readSrc('../src/components/TaskPackageGallery.tsx');
     assert.ok(gallerySrc.includes('ContextCapsuleModal'));
-    assert.ok(gallerySrc.includes('data-capsule-export'));
+    assert.ok(!gallerySrc.includes('data-capsule-export'), '打包胶囊按钮已删除，走交棒入口');
     assert.ok(gallerySrc.includes('打开胶囊'));
     const modalSrc = readSrc('../src/components/ContextCapsuleModal.tsx');
     assert.ok(modalSrc.includes('previewCapsule'));

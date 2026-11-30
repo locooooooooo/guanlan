@@ -779,7 +779,7 @@ test('轻预览与证据篮·ContextCapsuleModal SSR：统一 glass-pop + glx-po
   assert.ok(html.includes('data-capsule-mode="with_snapshots"'), '带快照模式锚点');
   assert.ok(html.includes('data-capsule-mode="manifest_only"'), '仅清单模式锚点');
   assert.ok(html.includes('data-capsule-submit'), '导出提交锚点');
-  assert.ok(html.includes('打包胶囊') && html.includes('秒开 / 核验胶囊'), '双 tab 文案');
+
   const capsuleSrc = readSrc('components/ContextCapsuleModal.tsx');
   for (const token of [
     'previewCapsule',
