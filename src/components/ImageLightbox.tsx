@@ -32,6 +32,7 @@ export function ImageLightbox({
   return createPortal(
     <div
       data-image-lightbox="open"
+      data-esc-layer="open"
       role="dialog"
       aria-modal="true"
       aria-label={`查看图片：${alt}`}

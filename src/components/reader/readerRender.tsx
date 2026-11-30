@@ -1,9 +1,11 @@
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { ImageOff } from 'lucide-react';
 import { formatOfficeAnchorLabel } from '../../utils/officeAnchor';
 import { formatPdfAnchorLabel } from '../../utils/pdfAnchor';
 import {
   buildLinkParts,
+  tokenizeInline,
   type InlineToken,
   type LinkPart,
   type MarkdownBlock,
@@ -16,6 +18,109 @@ import {
 import type { ReaderAnnotation } from '../../utils/readerAnnotations';
 import type { FileRecord } from '../../types/guanlan';
 import { tokenizeCodeLines } from '../../utils/codeSyntax';
+import { revisionRawUrl } from '../../services/workspaceClient';
+import { ImageLightbox } from '../ImageLightbox';
+
+function resolveMarkdownImage(
+  src: string,
+  activeFile: FileRecord,
+  files: FileRecord[]
+): { url: string; missing: boolean } {
+  if (/^(https?:|data:|blob:)/i.test(src)) return { url: src, missing: false };
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(src);
+    } catch {
+      return src;
+    }
+  })();
+  const base = activeFile.relative_path.replace(/\\/g, '/').split('/').slice(0, -1);
+  const segments = [...base];
+  for (const raw of decoded.split('#')[0].split('?')[0].split('/')) {
+    if (!raw || raw === '.') continue;
+    if (raw === '..') {
+      if (segments.length === 0) return { url: '', missing: true };
+      segments.pop();
+      continue;
+    }
+    segments.push(raw);
+  }
+  const target = segments.join('/');
+  const file = files.find((item) => item.relative_path.replace(/\\/g, '/') === target);
+  if (!file) return { url: '', missing: true };
+  const rev =
+    file.revisions.find((r) => r.revision_id === file.current_revision_id) ??
+    file.revisions[file.revisions.length - 1];
+  if (!rev?.snapshotAvailable) return { url: '', missing: true };
+  return { url: revisionRawUrl(rev.revision_id), missing: false };
+}
+
+function MarkdownImage({
+  alt,
+  src,
+  activeFile,
+  files,
+  block = false,
+}: {
+  alt: string;
+  src: string;
+  activeFile: FileRecord;
+  files: FileRecord[];
+  block?: boolean;
+}): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const resolved = useMemo(
+    () => resolveMarkdownImage(src, activeFile, files),
+    [src, activeFile, files]
+  );
+  if (resolved.missing || failed) {
+    return (
+      <span
+        data-markdown-image-missing={src}
+        className="my-2 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-dashed border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] px-3 py-2 text-[11.5px] leading-4 text-[color:var(--ink-soft)]"
+      >
+        <ImageOff className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">图片未找到：{src}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={block ? 'my-5 flex flex-col items-center' : 'inline-flex align-middle'}>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={`查看图片 ${alt || src}`}
+        title="点击放大查看"
+        className={
+          block
+            ? 'block max-w-full cursor-zoom-in rounded-lg focus-visible:outline-2'
+            : 'inline-flex cursor-zoom-in items-baseline rounded align-baseline focus-visible:outline-2'
+        }
+      >
+        <img
+          src={resolved.url}
+          alt={alt}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className={
+            block
+              ? 'max-h-[520px] w-auto max-w-full rounded-lg object-contain shadow-[0_10px_30px_-20px_rgba(30,28,58,0.35)] ring-1 ring-[color:var(--glass-hairline)]'
+              : 'inline-block max-h-[1.6em] max-w-[12em] rounded align-baseline'
+          }
+        />
+      </button>
+      {block && alt && (
+        <span className="mt-1.5 text-center text-[11.5px] leading-4 text-[color:var(--ink-faint)]">
+          {alt}
+        </span>
+      )}
+      {open && (
+        <ImageLightbox src={resolved.url} alt={alt || src} onClose={() => setOpen(false)} />
+      )}
+    </span>
+  );
+}
 
 const CODE_TOKEN_CLASS: Record<string, string> = {
   keyword: 'text-[color:var(--accent-iris-deep)] font-medium',
@@ -36,6 +141,7 @@ interface ReaderRenderInputs {
   showLineNumbers: boolean;
   activeSectionId: string;
   activeFile: FileRecord;
+  workspaceFiles: FileRecord[];
   currentRev: FileRecord['revisions'][number];
   receiptState: { key: string; checks: Record<string, boolean>; fills: Record<string, string> } | null;
   receiptStorageKey: string;
@@ -70,6 +176,7 @@ export function useReaderRender({
   showLineNumbers,
   activeSectionId,
   activeFile,
+  workspaceFiles,
   currentRev,
   receiptState,
   receiptStorageKey,
@@ -121,6 +228,16 @@ export function useReaderRender({
     for (const part of parts) {
       if (part.kind === 'inline') {
         nodes.push(renderInlineTokens(part.tokens, part.key));
+      } else if (part.kind === 'image') {
+        nodes.push(
+          <MarkdownImage
+            key={part.key}
+            alt={part.alt}
+            src={part.src}
+            activeFile={activeFile}
+            files={workspaceFiles}
+          />
+        );
       } else if (part.target) {
         const targetFile = part.target;
         const anchorTag = part.officeAnchor
@@ -354,18 +471,25 @@ export function useReaderRender({
       case 'table':
         return wrapLine(
           block.line,
-          <div
-            className={`my-3 overflow-x-auto border-y ${
-              paperLightMode ? 'border-[#DDD9CF]' : 'border-[#383633]'
-            }`}
-          >
+          <div className="relative my-3" data-markdown-table="">
+            <div
+              className={`overflow-x-auto rounded-lg border ${
+                paperLightMode ? 'border-[#DDD9CF]' : 'border-[#383633]'
+              }`}
+            >
             <table className="w-full text-left border-collapse text-[length:var(--text-ui-body)] leading-[1.6] tabular-nums">
-              <thead>
+              <thead
+                className={
+                  paperLightMode
+                    ? 'bg-[#F4F2EC] text-[#6E6A61]'
+                    : 'bg-[#211F1D] text-[#A1A09A]'
+                }
+              >
                 <tr
-                  className={`bg-transparent font-medium text-[length:var(--text-ui)] border-b ${
+                  className={`font-medium text-[length:var(--text-ui)] border-b ${
                     paperLightMode
-                      ? 'border-[#DDD9CF] text-[#6E6A61]'
-                      : 'border-[#383633] text-[#A1A09A]'
+                      ? 'border-[#DDD9CF]'
+                      : 'border-[#383633]'
                   }`}
                 >
                   {block.headerCells.map((cell, cIdx) => (
@@ -405,6 +529,19 @@ export function useReaderRender({
                 ))}
               </tbody>
             </table>
+            </div>
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-y-0 left-0 w-6 rounded-l-lg bg-gradient-to-r to-transparent ${
+                paperLightMode ? 'from-[#FFFEFA]' : 'from-[#171921]'
+              }`}
+            />
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-y-0 right-0 w-6 rounded-r-lg bg-gradient-to-l to-transparent ${
+                paperLightMode ? 'from-[#FFFEFA]' : 'from-[#171921]'
+              }`}
+            />
           </div>,
           block.excerpt
         );
@@ -493,20 +630,54 @@ export function useReaderRender({
         );
       }
 
-      case 'quote':
+      case 'quote': {
+        const firstPart = block.parts[0];
+        const marker =
+          firstPart?.kind === 'inline'
+            ? /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i.exec(firstPart.text)
+            : null;
+        const calloutKind = marker?.[1]?.toUpperCase() ?? null;
+        const parts =
+          marker && firstPart?.kind === 'inline'
+            ? [
+                {
+                  ...firstPart,
+                  text: firstPart.text.slice(marker[0].length),
+                  tokens: tokenizeInline(firstPart.text.slice(marker[0].length)),
+                },
+                ...block.parts.slice(1),
+              ]
+            : block.parts;
+        const tone =
+          calloutKind === 'WARNING' || calloutKind === 'CAUTION'
+            ? { border: 'border-[color:var(--stage-ink-decision)]', bg: 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_7%,transparent)]' }
+            : calloutKind
+              ? { border: 'border-[color:var(--accent-iris-deep)]', bg: 'bg-[color:color-mix(in_srgb,var(--accent-iris)_6%,transparent)]' }
+              : { border: 'border-[#D97757]', bg: paperLightMode ? 'bg-[#F5F0E8]' : 'bg-[#262320]' };
         return wrapLine(
           block.line,
           <blockquote
-            className={`border-l-[3px] border-[#D97757] pl-4 pr-2 py-1 my-[0.9em] ${
-              paperLightMode
-                ? 'bg-[#F5F0E8] text-[#4A463F]'
-                : 'bg-[#262320] text-[#B8B3A8]'
+            data-markdown-callout={calloutKind ?? undefined}
+            className={`border-l-[3px] pl-4 pr-2 py-1 my-[0.9em] rounded-r-md ${tone.border} ${tone.bg} ${
+              paperLightMode ? 'text-[#4A463F]' : 'text-[#B8B3A8]'
             }`}
           >
-            {renderLinkParts(block.parts, activeSectionId)}
+            {calloutKind && (
+              <span className="mb-1 block text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[color:var(--ink-soft)]">
+                {calloutKind === 'TIP'
+                  ? '提示'
+                  : calloutKind === 'NOTE'
+                    ? '说明'
+                    : calloutKind === 'IMPORTANT'
+                      ? '重要'
+                      : '注意'}
+              </span>
+            )}
+            {renderLinkParts(parts, activeSectionId)}
           </blockquote>,
           block.excerpt
         );
+      }
 
       case 'hr':
         return wrapLine(
@@ -565,6 +736,23 @@ export function useReaderRender({
         const decisionItemP = decisionFormItems.get(block.line);
         if (decisionItemP) {
           return wrapLine(block.line, renderDecisionItemRow(decisionItemP), block.excerpt);
+        }
+        const onlyImage =
+          block.parts.length === 1 && block.parts[0].kind === 'image' ? block.parts[0] : null;
+        if (onlyImage) {
+          return wrapLine(
+            block.line,
+            <figure className="my-5 text-center" data-markdown-figure="">
+              <MarkdownImage
+                block
+                alt={onlyImage.alt}
+                src={onlyImage.src}
+                activeFile={activeFile}
+                files={workspaceFiles}
+              />
+            </figure>,
+            block.excerpt
+          );
         }
         return wrapLine(
           block.line,

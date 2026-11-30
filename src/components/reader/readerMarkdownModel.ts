@@ -186,6 +186,7 @@ export function tokenizeInline(textSegment: string): InlineToken[] {
  */
 export type LinkPart =
   | { kind: 'inline'; key: string; text: string; tokens: InlineToken[] }
+  | { kind: 'image'; key: string; alt: string; src: string }
   | {
       kind: 'link';
       key: string;
@@ -196,9 +197,9 @@ export type LinkPart =
       pdfAnchor?: PdfEvidenceAnchor;
     };
 
-/** 链接行渲染的模型期：正则切分链接并解析目标文件。 */
+/** 链接行渲染的模型期：正则切分图片/链接并解析目标文件。 */
 export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): LinkPart[] {
-  const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
+  const linkRegex = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)/g;
   const parts: LinkPart[] = [];
   let lastIdx = 0;
   let match: RegExpExecArray | null;
@@ -213,18 +214,27 @@ export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): Link
         tokens: tokenizeInline(segText),
       });
     }
-    const label = match[1];
-    const href = match[2];
-    const resolved = resolveMarkdownHref(href, index);
-    parts.push({
-      kind: 'link',
-      key: `${href}-${match.index}`,
-      label,
-      href,
-      target: resolved?.file ?? null,
-      officeAnchor: resolved?.officeAnchor,
-      pdfAnchor: resolved?.pdfAnchor,
-    });
+    if (match[1] !== undefined) {
+      parts.push({
+        kind: 'image',
+        key: `img-${match.index}`,
+        alt: match[1],
+        src: match[2].trim(),
+      });
+    } else {
+      const label = match[3];
+      const href = match[4];
+      const resolved = resolveMarkdownHref(href, index);
+      parts.push({
+        kind: 'link',
+        key: `${href}-${match.index}`,
+        label,
+        href,
+        target: resolved?.file ?? null,
+        officeAnchor: resolved?.officeAnchor,
+        pdfAnchor: resolved?.pdfAnchor,
+      });
+    }
     lastIdx = match.index + match[0].length;
   }
 
