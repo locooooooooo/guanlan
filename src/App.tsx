@@ -152,6 +152,10 @@ function AppContent() {
         sidebarCollapsed={
           activeTab === 'panorama' ? !ctx.dirShell.panoramaSidebarOpen : ctx.dirShell.sidebarCollapsed
         }
+        canNavBack={ctx.canNavBack}
+        canNavForward={ctx.canNavForward}
+        onNavBack={ctx.handleNavBack}
+        onNavForward={ctx.handleNavForward}
         onToggleSidebar={() => {
           if (typeof window !== 'undefined' && window.innerWidth < 1024) {
             ctx.setIsMobileLeftOpen((v) => !v);

@@ -115,6 +115,7 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
         pendingBlockers={pendingBlockerLines}
         decisionChangeNote={decisionChangeNote}
         onCopyHandoff={ctx.handleCopyHandoff}
+        onApplyPreset={ctx.handleApplyContextPreset}
       />
 
       <ReviewBoardDrawer

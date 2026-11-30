@@ -142,6 +142,7 @@ export type SidebarFiltersSnapshot = Readonly<SidebarFilters>;
 
 interface LeftSidebarProps {
   files: FileRecord[];
+  pendingFileIds?: ReadonlySet<string>;
   skippedDirs?: readonly string[];
   dataSource?: 'loading' | 'real' | 'error';
   retryingConnection?: boolean;
@@ -584,6 +585,7 @@ const SidebarFileLeafImpl: React.FC<{
   sharedPrefixLen?: number;
   quickFilter?: string;
   showFormat?: boolean;
+  pendingFileIds?: ReadonlySet<string>;
 }> = ({
   file,
   depth,
@@ -605,6 +607,7 @@ const SidebarFileLeafImpl: React.FC<{
   sharedPrefixLen = 0,
   quickFilter = '',
   showFormat = true,
+  pendingFileIds,
 }) => {
   const uiMeta = formatUiMeta(file.format);
   const displayTitle = formatMiddleEllipsisName(file.title, sharedPrefixLen, 22);
@@ -702,12 +705,20 @@ const SidebarFileLeafImpl: React.FC<{
       >
         <HighlightedLabel text={displayTitle} query={quickFilter} />
       </span>
-      {!batchMode && unread && isUpdatedAfterRead && (
+      {!batchMode && unread && isUpdatedAfterRead && !pendingFileIds?.has(file.file_id) && (
         <span
           aria-hidden="true"
           data-sidebar-unread-dot={file.file_id}
           title="读后有更新"
           className="glx-tree-unread-dot size-1.5 rounded-full shrink-0 bg-[color:var(--accent-wave)] glx-unread-updated-dot"
+        />
+      )}
+      {!batchMode && pendingFileIds?.has(file.file_id) && (
+        <span
+          aria-hidden="true"
+          data-sidebar-pending-dot={file.file_id}
+          title="含待拍板卡点"
+          className="size-1.5 shrink-0 rounded-full bg-[color:var(--stage-ink-decision)]"
         />
       )}
       {canQuickToggleRead && (
@@ -760,6 +771,14 @@ const SidebarFileLeafImpl: React.FC<{
 };
 const SidebarFileLeaf = React.memo(SidebarFileLeafImpl);
 
+function folderContainsPending(
+  node: FolderNode,
+  pending: ReadonlySet<string>
+): boolean {
+  if (node.directFiles.some((file) => pending.has(file.file_id))) return true;
+  return node.children.some((child) => folderContainsPending(child, pending));
+}
+
 /** 目录树层级行渲染件（供单测直接渲染断言行尾未读/活跃微标）。 */
 export const FolderTreeRows: React.FC<{
   nodes: FolderNode[];
@@ -809,6 +828,7 @@ export const FolderTreeRows: React.FC<{
   mutedFolders?: readonly string[];
   quickFilter?: string;
   emphasizeUnread?: boolean;
+  pendingFileIds?: ReadonlySet<string>;
 }> = ({
   nodes,
   depth,
@@ -851,6 +871,7 @@ export const FolderTreeRows: React.FC<{
   mutedFolders = [],
   quickFilter = '',
   emphasizeUnread = false,
+  pendingFileIds,
 }) => (
   <>
     {nodes.map((node, nodeIdx) => {
@@ -1130,6 +1151,13 @@ export const FolderTreeRows: React.FC<{
               <span
                 className={`${ROW_COUNT} ${!batchMode ? 'group-hover/row:hidden' : ''} flex items-center gap-1`}
               >
+                {!isOpen && pendingFileIds && folderContainsPending(node, pendingFileIds) && (
+                  <span
+                    data-folder-pending-dot=""
+                    title="子孙目录含待拍板卡点"
+                    className="size-1.5 shrink-0 rounded-full bg-[color:var(--stage-ink-decision)]"
+                  />
+                )}
                 {folderMuted && (
                   <Badge
                     variant="secondary"
@@ -1191,7 +1219,7 @@ export const FolderTreeRows: React.FC<{
                     folderDragHandlers={folderDragHandlers}
                     fileDragHandlers={fileDragHandlers}
                     folderActivity={folderActivity}
-                    unreadFileIds={unreadFileIds}
+                    unreadFileIds={unreadFileIds} pendingFileIds={pendingFileIds}
                     unreadReasonByFileId={unreadReasonByFileId}
                     onMarkFileRead={onMarkFileRead}
                     onMarkFileUnread={onMarkFileUnread}
@@ -1238,6 +1266,7 @@ export const FolderTreeRows: React.FC<{
                         rowIdx={fileIdx}
                         sharedPrefixLen={siblingPrefixMap?.get(file.title) ?? 0}
                         quickFilter={quickFilter}
+                        pendingFileIds={pendingFileIds}
                       />
                     )}
                   />
@@ -1475,6 +1504,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   agentDraftFileIds = null,
   onMoveFile,
   width,
+  pendingFileIds,
   realFolders = [],
   pinnedFileIds = [],
   onTogglePinFile,
@@ -3060,7 +3090,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             folderDragHandlers={project.readonly ? null : folderDragHandlers}
                             fileDragHandlers={project.readonly ? null : fileDragHandlers}
                             folderActivity={displayFolderActivity}
-                            unreadFileIds={unreadFileIds}
+                            unreadFileIds={unreadFileIds} pendingFileIds={pendingFileIds}
                             unreadReasonByFileId={unreadReasonByFileId}
                             onMarkFileRead={onMarkFileRead}
                             onMarkFileUnread={onMarkFileUnread}
@@ -3197,7 +3227,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                   folderDragHandlers={project.readonly ? null : folderDragHandlers}
                                   fileDragHandlers={project.readonly ? null : fileDragHandlers}
                                   folderActivity={displayFolderActivity}
-                                  unreadFileIds={unreadFileIds}
+                                  unreadFileIds={unreadFileIds} pendingFileIds={pendingFileIds}
                                   unreadReasonByFileId={unreadReasonByFileId}
                                   onMarkFileRead={onMarkFileRead}
                                   onMarkFileUnread={onMarkFileUnread}
@@ -3268,7 +3298,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 folderDragHandlers={folderDragHandlers}
                 fileDragHandlers={fileDragHandlers}
                 folderActivity={displayFolderActivity}
-                unreadFileIds={unreadFileIds}
+                unreadFileIds={unreadFileIds} pendingFileIds={pendingFileIds}
                 unreadReasonByFileId={unreadReasonByFileId}
                 onMarkFileRead={onMarkFileRead}
                 onMarkFileUnread={onMarkFileUnread}
@@ -3430,7 +3460,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       folderDragHandlers={folderDragHandlers}
                       fileDragHandlers={fileDragHandlers}
                       folderActivity={displayFolderActivity}
-                      unreadFileIds={unreadFileIds}
+                      unreadFileIds={unreadFileIds} pendingFileIds={pendingFileIds}
                       unreadReasonByFileId={unreadReasonByFileId}
                       onMarkFileRead={onMarkFileRead}
                       onMarkFileUnread={onMarkFileUnread}

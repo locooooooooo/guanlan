@@ -28,6 +28,7 @@ import { fetchRevisionContent, revisionRawUrl } from '../services/workspaceClien
 import { copyTextWithDesktopFallback } from '../services/desktopBridge';
 import type { DesktopFileActionCallbacks } from './FileContextMenu';
 import { HtmlReaderView } from './HtmlReaderView';
+import { ImageLightbox } from './ImageLightbox';
 import { OfficeReaderView } from './OfficeReaderView';
 import {
   formatByteSize,
@@ -212,6 +213,7 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
   const [textError, setTextError] = useState<string | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageRetrySeq, setImageRetrySeq] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copiedEvidence, setCopiedEvidence] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
   const [copiedSha, setCopiedSha] = useState(false);
@@ -1011,21 +1013,29 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
 
   if (mode === 'image') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-4 py-2">
+      <div className="glx-fade-in flex-1 min-h-0 flex flex-col overflow-hidden px-4 py-2">
         <div
-          className={`max-w-[1280px] mx-auto w-full flex-1 min-h-0 flex flex-col rounded-xl border overflow-hidden ${cardCls}`}
+          className={`max-w-[1280px] mx-auto w-full flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden ${cardCls}`}
         >
           <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
             {renderFloatingQuickActions()}
             {rawUrl && !imageFailed ? (
               <div className={`flex-1 min-h-0 flex items-center justify-center p-4 overflow-auto ${paperLightMode ? 'bg-[#F8F7F3]' : 'bg-[#151518]'}`}>
-                <img
-                  key={`${rawUrl}#${imageRetrySeq}`}
-                  src={rawUrl}
-                  alt={activeFile.title}
-                  onError={() => setImageFailed(true)}
-                  className="max-w-full max-h-full object-contain rounded"
-                />
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  aria-label={`放大查看图片 ${activeFile.title}`}
+                  title="点击放大查看（滚轮缩放、拖拽平移）"
+                  className="flex max-h-full max-w-full cursor-zoom-in items-center justify-center rounded focus-visible:outline-2"
+                >
+                  <img
+                    key={`${rawUrl}#${imageRetrySeq}`}
+                    src={rawUrl}
+                    alt={activeFile.title}
+                    onError={() => setImageFailed(true)}
+                    className="max-w-full max-h-full rounded object-contain"
+                  />
+                </button>
               </div>
             ) : (
               <div className="flex-1 p-6 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -1050,6 +1060,13 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
           </div>
           {metaExpanded && renderMetadataGrid(true, 'top')}
           {renderCompactHeaderBar('top')}
+          {lightboxOpen && rawUrl && (
+            <ImageLightbox
+              src={rawUrl}
+              alt={activeFile.title}
+              onClose={() => setLightboxOpen(false)}
+            />
+          )}
         </div>
       </div>
     );

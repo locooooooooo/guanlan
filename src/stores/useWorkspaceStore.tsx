@@ -495,6 +495,101 @@ export function useWorkspaceStore() {
     sectionId: string;
   } | null>(null);
   const readerScrollPercentRef = useRef<{ fileId: string; scrollPercent: number } | undefined>(undefined);
+  const navHistoryRef = useRef<Array<{ fileId: string; scrollPercent: number }>>([]);
+  const navHistoryIndexRef = useRef(-1);
+  const navHistorySkipRef = useRef(false);
+  const [navHistoryState, setNavHistoryState] = useState({ index: -1, length: 0 });
+  const syncNavHistoryState = useCallback(() => {
+    setNavHistoryState({
+      index: navHistoryIndexRef.current,
+      length: navHistoryRef.current.length,
+    });
+  }, []);
+  useEffect(() => {
+    if (!activeFileId) return;
+    if (navHistorySkipRef.current) {
+      navHistorySkipRef.current = false;
+      return;
+    }
+    const current = navHistoryRef.current[navHistoryIndexRef.current];
+    if (current?.fileId === activeFileId) return;
+    if (current) {
+      const scroll = readerScrollPercentRef.current;
+      if (scroll?.fileId === current.fileId) current.scrollPercent = scroll.scrollPercent;
+    }
+    navHistoryRef.current = navHistoryRef.current.slice(0, navHistoryIndexRef.current + 1);
+    navHistoryRef.current.push({ fileId: activeFileId, scrollPercent: 0 });
+    if (navHistoryRef.current.length > 30) navHistoryRef.current.shift();
+    navHistoryIndexRef.current = navHistoryRef.current.length - 1;
+    syncNavHistoryState();
+  }, [activeFileId, syncNavHistoryState]);
+  const handleNavBack = useCallback(() => {
+    if (navHistoryIndexRef.current <= 0) return;
+    const current = navHistoryRef.current[navHistoryIndexRef.current];
+    const scroll = readerScrollPercentRef.current;
+    if (current && scroll?.fileId === current.fileId) current.scrollPercent = scroll.scrollPercent;
+    navHistoryIndexRef.current -= 1;
+    const target = navHistoryRef.current[navHistoryIndexRef.current];
+    if (!target) return;
+    readerScrollPercentRef.current = {
+      fileId: target.fileId,
+      scrollPercent: target.scrollPercent,
+    };
+    navHistorySkipRef.current = true;
+    setActiveFileId(target.fileId);
+    syncNavHistoryState();
+  }, [syncNavHistoryState]);
+  const handleNavForward = useCallback(() => {
+    if (navHistoryIndexRef.current >= navHistoryRef.current.length - 1) return;
+    const current = navHistoryRef.current[navHistoryIndexRef.current];
+    const scroll = readerScrollPercentRef.current;
+    if (current && scroll?.fileId === current.fileId) current.scrollPercent = scroll.scrollPercent;
+    navHistoryIndexRef.current += 1;
+    const target = navHistoryRef.current[navHistoryIndexRef.current];
+    if (!target) return;
+    readerScrollPercentRef.current = {
+      fileId: target.fileId,
+      scrollPercent: target.scrollPercent,
+    };
+    navHistorySkipRef.current = true;
+    setActiveFileId(target.fileId);
+    syncNavHistoryState();
+  }, [syncNavHistoryState]);
+  const canNavBack = navHistoryState.index > 0;
+  const canNavForward = navHistoryState.index < navHistoryState.length - 1;
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(
+        el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+      );
+    };
+    const modalOpen = () =>
+      Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isEditable(e.target) || modalOpen()) return;
+      const back =
+        (e.altKey && e.key === 'ArrowLeft') || ((e.metaKey || e.ctrlKey) && e.key === '[');
+      const forward =
+        (e.altKey && e.key === 'ArrowRight') || ((e.metaKey || e.ctrlKey) && e.key === ']');
+      if (!back && !forward) return;
+      e.preventDefault();
+      if (back) handleNavBack();
+      else handleNavForward();
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (e.button === 3) handleNavBack();
+      else handleNavForward();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [handleNavBack, handleNavForward]);
   const [selectedEventId, setSelectedEventId] = useState<string>('');
   const [selectedDecisionId, setSelectedDecisionId] = useState<string>('');
   const [returnBreadcrumb, setReturnBreadcrumb] =
@@ -3309,6 +3404,9 @@ export function useWorkspaceStore() {
     setReaderAnchor(null);
     setReaderFocusSection(null);
     readerScrollPercentRef.current = undefined;
+    navHistoryRef.current = [];
+    navHistoryIndexRef.current = -1;
+    syncNavHistoryState();
     readerScrollRef.current = null;
     setSelectedEventId('');
     setSelectedDecisionId('');
@@ -3438,6 +3536,75 @@ export function useWorkspaceStore() {
 
   const handleAddEvidencePointer = (pointer: EvidencePointer) => {
     setContextPointers((prev) => [pointer, ...prev]);
+  };
+
+  const buildPointerFromFile = (
+    file: FileRecord | null | undefined,
+    granularity: ContextGranularity = 'full'
+  ): EvidencePointer | null => {
+    if (!file) return null;
+    const rev =
+      file.revisions.find((r) => r.revision_id === file.current_revision_id) ??
+      file.revisions[file.revisions.length - 1];
+    if (!rev) return null;
+    return {
+      file_id: file.file_id,
+      revision_id: rev.revision_id,
+      relative_path: file.relative_path,
+      content_sha256: rev.content_sha256,
+      locator: { kind: 'file' },
+      evidence_kind: rev.snapshotAvailable ? 'explicit_source' : 'metadata_only',
+      index_generation: config.runtimeStatus.indexGeneration,
+      observed_at: rev.observed_at,
+      coverage: file.coverage,
+      stale: false,
+      excerpt: '',
+      granularity,
+    };
+  };
+
+  const handleApplyContextPreset = (kind: 'todo' | 'doc' | 'memory'): number => {
+    const byId = new Map(files.map((file) => [file.file_id, file]));
+    const chosen: EvidencePointer[] = [];
+    const push = (file: FileRecord | null | undefined, granularity: ContextGranularity = 'full') => {
+      const pointer = buildPointerFromFile(file, granularity);
+      if (pointer) chosen.push(pointer);
+    };
+    if (kind === 'memory') {
+      for (const file of files) {
+        if (semanticRoleOfPath(file.relative_path, file.format) === 'memory') push(file);
+      }
+    } else if (kind === 'doc') {
+      push(activeFile, 'full');
+      if (activeFile) {
+        const peers = new Set<string>();
+        for (const edge of relations) {
+          if (edge.source_id === activeFile.file_id) peers.add(edge.target_id);
+          if (edge.target_id === activeFile.file_id) peers.add(edge.source_id);
+        }
+        for (const peerId of peers) push(byId.get(peerId), 'summary');
+      }
+    } else {
+      const pendingPaths = new Set<string>();
+      for (const decision of decisions) {
+        if (!isUnresolvedDecision(decision)) continue;
+        for (const evidence of decision.evidences) pendingPaths.add(evidence.relative_path);
+      }
+      for (const file of files) {
+        if (pendingPaths.has(file.relative_path)) push(file);
+      }
+      for (const decision of decisions.filter((d) => d.status === '已确认').slice(0, 3)) {
+        for (const evidence of decision.evidences) push(byId.get(evidence.file_id), 'summary');
+      }
+    }
+    const unique = Array.from(
+      new Map(
+        chosen.map((p) => [`${p.file_id}::${p.revision_id}::${p.locator.kind}`, p] as const)
+      ).values()
+    );
+    openContextDrawer();
+    setContextPointers(unique);
+    return unique.length;
   };
 
   const handleAddDecisionReceiptToBasket = (payload: DecisionReceiptBasketPayload) => {
@@ -4658,6 +4825,7 @@ export function useWorkspaceStore() {
     activeTab, setActiveTab, handleSelectPrimaryTab, panoramaMode, setPanoramaMode, portholeRef, handleCanvasThemeChange,
     libraryMode, setLibraryMode, eventTrail, setEventTrail,
     activeFileId, setActiveFileId, pinnedRevisionId, setPinnedRevisionId,
+    canNavBack, canNavForward, handleNavBack, handleNavForward,
     readerSubMode, setReaderSubMode, readerAnchor, setReaderAnchor,
     readerFocusSection, setReaderFocusSection, readerScrollPercentRef,
     selectedEventId, setSelectedEventId, selectedDecisionId, setSelectedDecisionId,
@@ -4694,7 +4862,7 @@ export function useWorkspaceStore() {
     decisionChangeNote, setDecisionChangeNote, decisionChangeToast, setDecisionChangeToast,
     pushDecisionChangeNote,
     handleDecisionResolved, handleBlockingCleared, handleCopyHandoff,
-    handleAddEvidencePointer, handleAddDecisionReceiptToBasket,
+    handleAddEvidencePointer, handleAddDecisionReceiptToBasket, handleApplyContextPreset,
     publishFiles, mergeEventsPage, ensureFileDetail, ensureRevisionContent,
     loadMoreEvents, refreshEvents, silentMergeNewEvents, silentMergingEvents, toggleUndatedEvents, toggleEventOrder,
     applyDayFilter, applyKindFilter, resetEventFilters, handleJumpToDayInTimeline,

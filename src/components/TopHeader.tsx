@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   ChevronDown,
   ClipboardCopy,
   FileText,
@@ -108,6 +110,10 @@ interface TopHeaderProps {
   helpOpen?: boolean;
   onHelpOpenChange?: (open: boolean) => void;
   sidebarCollapsed?: boolean;
+  canNavBack?: boolean;
+  canNavForward?: boolean;
+  onNavBack?: () => void;
+  onNavForward?: () => void;
   onToggleSidebar?: () => void;
   managedProjects?: ProjectEntryDto[];
   activeProjectId?: string;
@@ -171,6 +177,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   helpOpen,
   onHelpOpenChange,
   sidebarCollapsed = false,
+  canNavBack = false,
+  canNavForward = false,
+  onNavBack,
+  onNavForward,
   onToggleSidebar,
   managedProjects = [],
   activeProjectId = '',
@@ -504,6 +514,36 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               {sidebarCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
             </IconButton>
+          )}
+          {onNavBack && onNavForward && (
+            <div
+              role="group"
+              aria-label="浏览历史"
+              className="flex h-7 shrink-0 items-center gap-0.5"
+            >
+              <button
+                type="button"
+                data-nav-back=""
+                onClick={onNavBack}
+                disabled={!canNavBack}
+                aria-label="后退到上一份文档"
+                title="后退（Alt+← / 鼠标侧键）"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[color:var(--ink-soft)] hover:bg-accent hover:text-[color:var(--ink-strong)] disabled:cursor-not-allowed disabled:opacity-30 motion-safe:transition-colors"
+              >
+                <ArrowLeft className="size-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-nav-forward=""
+                onClick={onNavForward}
+                disabled={!canNavForward}
+                aria-label="前进到下一份文档"
+                title="前进（Alt+→ / 鼠标侧键）"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[color:var(--ink-soft)] hover:bg-accent hover:text-[color:var(--ink-strong)] disabled:cursor-not-allowed disabled:opacity-30 motion-safe:transition-colors"
+              >
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
           )}
           <a
             href="#top"

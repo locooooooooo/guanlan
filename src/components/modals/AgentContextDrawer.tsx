@@ -101,6 +101,7 @@ export interface AgentContextDrawerProps {
   decisionChangeNote?: DecisionChangeNote | null;
   initialServerContext?: ContextResponse | null;
   onCopyHandoff?: () => void;
+  onApplyPreset?: (kind: 'todo' | 'doc' | 'memory') => number;
 }
 
 const GRANULARITY_CHIPS: ReadonlyArray<{
@@ -144,11 +145,13 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   decisionChangeNote,
   initialServerContext = null,
   onCopyHandoff,
+  onApplyPreset,
 }) => {
   const [copied, setCopied] = useState(false);
   const [mcpJsonCopied, setMcpJsonCopied] = useState(false);
   const [viewFormat, setViewFormat] = useState<'markdown' | 'json'>('markdown');
   const [selectedHost, setSelectedHost] = useState<McpHostTarget>('zcode');
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
   const [hostConfigBusy, setHostConfigBusy] = useState(false);
   const [hostConfigNotice, setHostConfigNotice] = useState<{
     ok: boolean;
@@ -348,6 +351,16 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     MCP_HOST_TARGETS.find((h) => h.id === selectedHost) ?? MCP_HOST_TARGETS[0];
 
   const handleCopy = () => void copyWithFeedback(unifiedExportText, setCopied);
+
+  const applyScenePreset = (kind: 'todo' | 'doc' | 'memory') => {
+    if (!onApplyPreset) {
+      setPresetNotice('预设暂不可用');
+      return;
+    }
+    const count = onApplyPreset(kind);
+    setPresetNotice(count > 0 ? `已载入 ${count} 项` : '当前工作区没有匹配该预设的条目');
+  };
+
   const handleCopyMcpJson = () => {
     const configText =
       selectedHost === 'zcode' && activeLoopbackEndpoint === 'http://127.0.0.1:39120'
@@ -553,6 +566,37 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                   </span>
                 </Button>
               ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-faint)]">
+              场景
+            </span>
+            {(
+              [
+                { key: 'todo' as const, icon: '⚡', label: '本轮待办与新拍板' },
+                { key: 'doc' as const, icon: '📄', label: '当前文档 + 引用' },
+                { key: 'memory' as const, icon: '🧠', label: '仅长期记忆' },
+              ]
+            ).map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                data-context-preset={preset.key}
+                onClick={() => applyScenePreset(preset.key)}
+                className="cursor-pointer rounded-full border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] px-2 py-0.5 text-[11px] leading-none text-[color:var(--ink-soft)] transition-colors hover:border-[color:color-mix(in_srgb,var(--sem-memory)_45%,transparent)] hover:text-[color:var(--ink-strong)]"
+              >
+                <span aria-hidden="true">{preset.icon}</span> {preset.label}
+              </button>
+            ))}
+            {presetNotice && (
+              <span
+                data-context-preset-notice=""
+                className="text-[10.5px] leading-none text-[color:var(--ink-faint)]"
+              >
+                {presetNotice}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-2 text-xs">
@@ -883,11 +927,22 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
         </ScrollArea>
 
         <div className="p-4 border-t border-border/80 bg-card/85 backdrop-blur-xl flex flex-col items-stretch gap-1.5">
-          <Button variant="primary" fullWidth onClick={handleCopy} className="cursor-pointer">
+          <Button
+            variant="primary"
+            fullWidth
+            onClick={handleCopy}
+            data-context-copy-state={copied ? 'copied' : 'idle'}
+            aria-live="polite"
+            className={`cursor-pointer transition-all duration-200 active:scale-[0.99] ${
+              copied
+                ? '!border-[color:color-mix(in_srgb,var(--sem-memory)_55%,transparent)] !bg-[color:var(--sem-memory)] !text-[color:var(--sem-memory-ink)] shadow-[0_6px_18px_-8px_color-mix(in_srgb,var(--sem-memory)_65%,transparent)]'
+                : ''
+            }`}
+          >
             {copied ? (
               <>
                 <Check className="w-4 h-4" />
-                <span>已复制到剪贴板！可直接粘贴回智能体对话</span>
+                <span>已复制 · 约 {budgetView.estTokens} Tokens</span>
               </>
             ) : (
               <>

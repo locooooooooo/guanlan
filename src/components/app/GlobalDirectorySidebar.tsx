@@ -1,8 +1,9 @@
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { LeftSidebar } from '../LeftSidebar';
 import type { WorkspaceStoreCtx } from '../../stores/useWorkspaceStore';
 import { clampSidebarWidth } from '../../utils/sidebarTree';
+import { isUnresolvedDecision } from '../../utils/stateProjection';
 
 export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
   const {
@@ -43,6 +44,18 @@ export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
     handleRetryConnection,
   } = ctx;
 
+  const pendingFileIds = useMemo(() => {
+    const pendingPaths = new Set<string>();
+    for (const decision of ctx.decisions) {
+      if (!isUnresolvedDecision(decision)) continue;
+      for (const evidence of decision.evidences) pendingPaths.add(evidence.relative_path);
+    }
+    if (pendingPaths.size === 0) return new Set<string>();
+    return new Set(
+      files.filter((file) => pendingPaths.has(file.relative_path)).map((file) => file.file_id)
+    );
+  }, [ctx.decisions, files]);
+
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ x: number; width: number } | null>(null);
 
@@ -70,6 +83,7 @@ export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
   const sidebarElement = (
     <LeftSidebar
       width={dirShell.sidebarWidth}
+      pendingFileIds={pendingFileIds}
       files={files}
       skippedDirs={ctx.skippedDirs}
       dataSource={dataSource}
