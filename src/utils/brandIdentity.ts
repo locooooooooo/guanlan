@@ -3,8 +3,8 @@
  *
  * 纯常量模块，禁止导入 React 或 .css，以便 node:test 直接导入核验。
  * 全站（顶栏、首页问候头、桌面首启引导、设置关于页、文档标题、安装包描述、README）共享此处口径，
- * 与桌面壳图标（native/crates/guanlan-desktop/gen-icon.mjs）及官方矢量标（public/guanlan-logo.svg）
- * 同承司辰「曜石银匣文件夹 + 弧形银翼 + 折耳朱砂眼与流沙漏」母题。
+ * 与桌面壳图标（native/crates/guanlan-desktop/gen-icon.mjs）及官方位图标（public/guanlan-logo.png）
+ * 同承司辰「蜜桃折耳银匣文件夹 + 弧形粉翼 + 金环朱砂眼与铂金流沙漏」母题。
  */
 
 export const BRAND_NAME = '观澜';
@@ -31,4 +31,4 @@ export const BRAND_LONG_DESCRIPTION = `${BRAND_SLOGAN}。${BRAND_SLOGAN_NOTE}：
 
 /** 司辰图标的完整视觉元描述（供 aria/文档核对，不随装饰漂移） */
 export const BRAND_ICON_MOTIF =
-  '司辰翼漏银匣徽（透明底曜石缎面文件夹、折耳权杖朱砂眼、温润象牙夹页、对称拉丝银翼与铂银朱砂流沙漏）';
+  '司辰翼漏银匣徽（粉调 3D 渲染：蜜桃折耳文件夹、金环朱砂眼、暖白夹页、半透明粉翼与铂金流沙漏）';

@@ -45,7 +45,8 @@
 - **身份公式连怪癖都要照抄。** 用 `chars()` 代替 `encode_utf16()` 会让含 emoji 的路径算出不同的 ID。用 `canonicalize` 求 `rootKey` 会引入 `\\?\` 前缀。`detail_json` 的键序是手工拼串保住的。`mtime` 列声明是 INTEGER，真实库里绝大多数行却是 REAL。来源：`index/ident.rs`、`domain/path_win32.rs`、`index/derive.rs`、`storage/mod.rs`。
 - **同一毫秒里的两次操作要有不同的事件身份。** 连续重命名、移动、删除曾在事件身份上碰撞，事件被静默丢弃。现在用严格单调的时间戳。来源：`index/file_ops.rs` 的 `monotonic_now_iso`。
 - **被跳过的对拍不算跑过。** 身份向量夹具不在 git 里，缺文件时那个测试打印 `[skip]` 就返回。来源：`domain/vectors_fixture_test.rs`。
-- **品牌徽是四份独立拷贝，换图标要一次换完。** 同一枚「司辰翼漏银匣徽」分别活在 `gen-icon.mjs`（→ `app-icon.png` → `icons/**`）、`BrandMark.tsx`、`public/guanlan-logo.svg` 与 `index.html` 的内联 favicon 里，互相没有引用；只改桌面源图会留下一新一旧两套母题。测试只锁配色 hex 与少量像素探针，锁不住几何漂移，改完要在 16–64px 明暗底对照图上逐格目检。来源：`test/brand-chronos-identity.test.ts`。
+- **品牌徽曾有四份独立拷贝，换图标要一次换完。** 同一枚「司辰翼漏银匣徽」过去分别活在 `gen-icon.mjs`（→ `app-icon.png` → `icons/**`）、`BrandMark.tsx`、`public/guanlan-logo.svg` 与 `index.html` 的内联 favicon 里，互相没有引用；只改桌面源图会留下一新一旧两套母题。现在徽标已收敛为**位图单一来源**：设计原稿 `public/assets/guanlan-logo-source.png` → `gen-icon.mjs` 裁剪/圆角/缩放出 `public/guanlan-logo.png`（界面与 favicon）与 `app-icon.png`（桌面源图）→ `tauri icon` 出 `icons/**`。改徽标的顺序是「换原稿 → 跑 `gen-icon.mjs` → 跑 `tauri icon`」，不要手改任何中间产物。测试只锁像素探针与来源存在性，锁不住几何漂移，改完要在 16–128px 明暗底对照图上逐格目检。来源：`test/brand-chronos-identity.test.ts`。
+- **3D 渲染稿当徽标，小尺寸是它最弱的一档。** 粉调 3D 稿在 28px（顶栏 sm）及以上读得出「粉块 + 金沙漏」，缩到 16px 的浏览器标签页就糊成粉白方块：这类原稿的信息密度是给 256px 以上看的，缩放解决不了。要么让设计另出一版小尺寸简化稿，要么明说 favicon 辨识度下降，别假装缩放就够了。来源：`public/assets/guanlan-logo-source.png`（1254px 稿）、16/28/32/48/64/128px 明暗底对照目检。
 
 ## 并发与状态
 
@@ -104,6 +105,9 @@
 - **切换要有「进行中」的可见状态，并把误触挡在切换之外。** 切换项目会让整个界面重建，期间旧项目的按钮还看得见，用户会顺手点，点下去就落在刚被换掉的界面上。切换期间要给出可见的进行中提示（顶部不确定态进度条 + 顶栏项目下拉转圈），并用一层整窗遮罩吞掉这期间的点击。遮罩的层级要高于弹层、低于 toast，否则切换失败的提示看不见。来源：2026-11-27 用户要求「切换项目加一个 loading 的过渡条，防止期间误触」；`src/components/app/ProjectSwitchTransition.tsx`、`src/hooks/useMultiProjects.ts` 的 `activatingProjectId`，`test/project-switch-transition-01.test.ts`。
 - **重写组件 props 传递块时，逐个核对每个入口还在。** 首页三卡先后经过三次提交（原位拍板 / 铁律卡片墙 / 晨批焦点环）改写同一段 props，最后一次把 `onQuickResolved` 漏掉了：类型检查过、SSR 测试过（它们只断言卡片内部锚点是否存在），但真实界面上「原位拍板」按钮整块消失，直到实机截图才发现。做法：会穿过三层组件的回调，加一条源码级「逐层接线」断言（`test/quick-resolve-01.test.ts` 的接线用例），并在改完 props 块后实机看一眼。
 - **快到看不见的等待等于没有反馈。** 切换请求几十毫秒就返回时，过渡条会只闪一帧，用户看到的是「闪了一下」而不是「正在切换」。切换期间的状态要有最短可见时长（观澜取 400 毫秒），请求慢时按实际耗时走。来源：2026-11-27 实现切换过渡条时的取舍；`src/utils/projectSwitchFeedback.ts` 的 `remainingProjectSwitchFeedbackMs`。
+- **界面诊断先对当前 `HEAD` 复一次，再动手。** 录屏或截图里的问题可能已经在后续提交里修过；照着旧描述改，会推翻已有的、带回归测试的修复，或去删一个已经不存在的东西。做法：每条诊断先在源码里定位并跑一次 SSR 或截图，确认症状仍在，再写测试。证据：2026-11-30 按一段 75 秒录屏做减负，六组问题里「底部常驻悬浮岛」「源码无语法高亮」「首页四枚快捷入口」在当前 `HEAD` 已经不存在（悬浮岛已无该文案，`NonLegacyFilePreviewPanel` 已接 `tokenizeCodeLines`，首页只剩三枚按钮）；照描述去改会误删真实能力。
+- **合并「重复按钮」之前先核对载荷。** 同一个抽屉底部的「生成结构化 Prompt」与「一键复制上下文清单」看似两个动作，实际都调 `copyWithFeedback(unifiedExportText, …)`，是同一个载荷的两个按钮；而顶栏「交棒」复制的是 `handoffPackage` 的增量任务单，和证据篮的上下文清单不是一回事。先读处理函数、比对载荷，再决定删哪一个；删错就是把一种输出从界面上抹掉。来源：2026-11-30 交棒抽屉收口；`AgentContextDrawer.tsx` 的 `handleCopy` 与 `useWorkspaceStore.handleCopyHandoff`。
+- **单行优先时，时间可以收成悬浮说明，但不能无声消失。** 阅读页顶栏锁单行后，≤980px 会隐藏文档日期胶囊；同一条日期必须同时写进版本轴悬浮说明，正常宽度仍常驻首屏。来源：2026-11-30 顶栏减负对 2026-11-25「判断材料新鲜度的时间要在首屏可见」的窄宽让步；`readerChromeSections.tsx` 的 `buildReaderDocTimeView` 与 `.glx-reader-header` 容器查询。
 
 ## 做对了的例子
 

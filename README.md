@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="native/crates/guanlan-desktop/icons/128x128@2x.png" width="96" height="96" alt="观澜 Guanlan — 司辰翼漏银匣徽" />
+  <img src="native/crates/guanlan-desktop/icons/128x128@2x.png" width="96" height="96" alt="观澜 Guanlan — 司辰翼漏银匣徽（粉）" />
 </p>
 
 # 观澜 Guanlan
