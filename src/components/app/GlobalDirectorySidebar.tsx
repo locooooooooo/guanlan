@@ -4,6 +4,7 @@ import { LeftSidebar } from '../LeftSidebar';
 import type { WorkspaceStoreCtx } from '../../stores/useWorkspaceStore';
 import { clampSidebarWidth } from '../../utils/sidebarTree';
 import { isUnresolvedDecision } from '../../utils/stateProjection';
+import { isNoiseFilePath } from '../../utils/assetRoles';
 
 export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
   const {
@@ -56,6 +57,47 @@ export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
     );
   }, [ctx.decisions, files]);
 
+  const todayFocus = useMemo(() => {
+    const pending = ctx.decisions
+      .filter((d) => isUnresolvedDecision(d))
+      .slice(0, 4)
+      .map((d) => {
+        const ev = d.evidences[0];
+        const file = ev ? files.find((f) => f.file_id === ev.file_id) : undefined;
+        return {
+          decisionId: d.decision_id,
+          question: d.question,
+          fileId: ev?.file_id ?? '',
+          fileTitle: file?.title ?? ev?.relative_path ?? '',
+        };
+      })
+      .filter((item) => item.fileId);
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayMs = todayStart.getTime();
+    const todayFiles = files
+      .filter((f) => {
+        if (isNoiseFilePath(f.relative_path)) return false;
+        const rev = f.revisions[f.revisions.length - 1];
+        if (!rev?.observed_at) return false;
+        return new Date(rev.observed_at).getTime() >= todayMs;
+      })
+      .slice(0, 4)
+      .map((f) => {
+        const rev = f.revisions[f.revisions.length - 1];
+        const time = rev?.observed_at ? new Date(rev.observed_at) : null;
+        return {
+          fileId: f.file_id,
+          title: f.title,
+          timeLabel: time ? `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}` : '',
+          version: rev ? `v${rev.versionNumber}` : '',
+        };
+      });
+
+    return { pending, todayFiles };
+  }, [ctx.decisions, files]);
+
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ x: number; width: number } | null>(null);
 
@@ -84,6 +126,7 @@ export function GlobalDirectorySidebar({ ctx }: { ctx: WorkspaceStoreCtx }) {
     <LeftSidebar
       width={dirShell.sidebarWidth}
       pendingFileIds={pendingFileIds}
+      todayFocus={todayFocus}
       files={files}
       skippedDirs={ctx.skippedDirs}
       dataSource={dataSource}

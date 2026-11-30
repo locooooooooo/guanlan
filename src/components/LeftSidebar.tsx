@@ -143,6 +143,10 @@ export type SidebarFiltersSnapshot = Readonly<SidebarFilters>;
 interface LeftSidebarProps {
   files: FileRecord[];
   pendingFileIds?: ReadonlySet<string>;
+  todayFocus?: {
+    pending: Array<{ decisionId: string; question: string; fileId: string; fileTitle: string }>;
+    todayFiles: Array<{ fileId: string; title: string; timeLabel: string; version: string }>;
+  };
   skippedDirs?: readonly string[];
   dataSource?: 'loading' | 'real' | 'error';
   retryingConnection?: boolean;
@@ -1503,6 +1507,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onMoveFile,
   width,
   pendingFileIds,
+  todayFocus,
   realFolders = [],
   pinnedFileIds = [],
   onTogglePinFile,
@@ -2759,6 +2764,57 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             )}
           </div>
         </div>
+
+        {todayFocus && (todayFocus.pending.length > 0 || todayFocus.todayFiles.length > 0) && (
+          <div className="px-2.5 pb-1.5 space-y-1 shrink-0" data-sidebar-today-focus="">
+            {todayFocus.pending.length > 0 ? (
+              <div className="space-y-0.5">
+                <p className="px-1 text-[10px] font-semibold tracking-[0.08em] text-[color:var(--stage-ink-decision-text)]">
+                  🟠 待我处理 ({todayFocus.pending.length})
+                </p>
+                {todayFocus.pending.map((item) => (
+                  <button
+                    key={item.decisionId}
+                    type="button"
+                    data-focus-pending={item.decisionId}
+                    onClick={() => onOpenFileToRead(item.fileId)}
+                    className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] leading-4 text-[color:var(--ink-strong)] hover:bg-accent/60 motion-safe:transition-colors"
+                  >
+                    <span className="truncate min-w-0 flex-1">{item.question}</span>
+                    <span className="shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_12%,transparent)] px-1.5 py-px text-[9.5px] font-medium text-[color:var(--stage-ink-decision-text)]">
+                      待拍板
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="px-1 text-[10.5px] leading-none text-[color:var(--ink-faint)]">✓ 当前无待拍板卡点</p>
+            )}
+            {todayFocus.todayFiles.length > 0 ? (
+              <div className="space-y-0.5">
+                <p className="px-1 text-[10px] font-semibold tracking-[0.08em] text-[color:var(--sem-iteration-ink)]">
+                  🔵 今日 AI 修改 ({todayFocus.todayFiles.length})
+                </p>
+                {todayFocus.todayFiles.map((item) => (
+                  <button
+                    key={item.fileId}
+                    type="button"
+                    data-focus-today={item.fileId}
+                    onClick={() => onOpenFileToRead(item.fileId)}
+                    className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] leading-4 text-[color:var(--ink-soft)] hover:bg-accent/60 motion-safe:transition-colors"
+                  >
+                    <span className="truncate min-w-0 flex-1">{item.title}</span>
+                    <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[color:var(--ink-faint)]">
+                      {item.timeLabel} · {item.version}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="px-1 text-[10.5px] leading-none text-[color:var(--ink-faint)]">今日暂无新改动</p>
+            )}
+          </div>
+        )}
 
         <div className="px-2.5 pb-1 space-y-1 shrink-0">
           <div className="flex items-center gap-1">
