@@ -497,6 +497,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+body {
+  font-variant-numeric: tabular-nums;
+}
+
 .reader-measure {
   /* 阅读量宽单一来源：--measure-read (714px) */
   max-width: var(--measure-read);
