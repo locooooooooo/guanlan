@@ -42,6 +42,13 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
   const changeStartsRef = useRef(changeStarts);
   changeStartsRef.current = changeStarts;
   const changeCursorRef = useRef(-1);
+  const toggleGap = (start: number) =>
+    setExpandedGaps((prev) => {
+      const next = new Set(prev);
+      if (next.has(start)) next.delete(start);
+      else next.add(start);
+      return next;
+    });
   const jumpToChange = (direction: 1 | -1) => {
     const starts = changeStartsRef.current;
     if (starts.length === 0) return;
@@ -129,6 +136,43 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
     }
     return items;
   }, [diffLines, gapByStart, expandedGaps]);
+  const splitItems = (side: 'left' | 'right') => {
+    type Item =
+      | { kind: 'line'; line: (typeof diffLines)[number]; index: number }
+      | { kind: 'gap'; start: number; count: number };
+    const items: Item[] = [];
+    for (let index = 0; index < diffLines.length; index += 1) {
+      const gap = gapByStart.get(index);
+      if (gap) {
+        if (!expandedGaps.has(index)) {
+          items.push({ kind: 'gap', start: index, count: gap.count });
+          index += gap.count - 1;
+          continue;
+        }
+        for (let offset = 0; offset < gap.count; offset += 1) {
+          const line = diffLines[index + offset];
+          if (side === 'left' && line.type === 'added') continue;
+          if (side === 'right' && line.type === 'removed') continue;
+          items.push({ kind: 'line', line, index: index + offset });
+        }
+        index += gap.count - 1;
+        continue;
+      }
+      const line = diffLines[index];
+      if (side === 'left' && line.type === 'added') continue;
+      if (side === 'right' && line.type === 'removed') continue;
+      items.push({ kind: 'line', line, index });
+    }
+    return items;
+  };
+  const splitLeftItems = useMemo(
+    () => splitItems('left'),
+    [diffLines, gapByStart, expandedGaps]
+  );
+  const splitRightItems = useMemo(
+    () => splitItems('right'),
+    [diffLines, gapByStart, expandedGaps]
+  );
   return (
     <div
       className={`flex-1 overflow-y-auto p-6 space-y-4 ${
@@ -554,8 +598,27 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                       paperLightMode ? 'divide-[#EFEDE7]' : 'divide-white/[0.05]'
                     }`}
                   >
-                    {diffResult.lines.map((line, index) => {
-                      if (line.type === 'added') return null;
+                    {splitLeftItems.map((item) => {
+                      if (item.kind === 'gap') {
+                        const expanded = expandedGaps.has(item.start);
+                        return (
+                          <button
+                            key={`gap-${item.start}`}
+                            type="button"
+                            data-diff-gap={item.count}
+                            onClick={() => toggleGap(item.start)}
+                            className={`flex w-full cursor-pointer items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] transition-colors ${
+                              paperLightMode
+                                ? 'bg-[#F7F5EF] text-[#8A857C] hover:bg-[#F0EDE5]'
+                                : 'bg-[#1B1D26] text-[#8B90A2] hover:bg-[#222531]'
+                            }`}
+                          >
+                            <span aria-hidden="true">↕</span>
+                            <span>{expanded ? `收起中间 ${item.count} 行` : `展开中间 ${item.count} 行未变更内容`}</span>
+                          </button>
+                        );
+                      }
+                      const { line, index } = item;
                       return (
                         <div
                           key={index}
@@ -608,8 +671,27 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                       paperLightMode ? 'divide-[#EFEDE7]' : 'divide-white/[0.05]'
                     }`}
                   >
-                    {diffResult.lines.map((line, index) => {
-                      if (line.type === 'removed') return null;
+                    {splitRightItems.map((item) => {
+                      if (item.kind === 'gap') {
+                        const expanded = expandedGaps.has(item.start);
+                        return (
+                          <button
+                            key={`gap-${item.start}`}
+                            type="button"
+                            data-diff-gap={item.count}
+                            onClick={() => toggleGap(item.start)}
+                            className={`flex w-full cursor-pointer items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] transition-colors ${
+                              paperLightMode
+                                ? 'bg-[#F7F5EF] text-[#8A857C] hover:bg-[#F0EDE5]'
+                                : 'bg-[#1B1D26] text-[#8B90A2] hover:bg-[#222531]'
+                            }`}
+                          >
+                            <span aria-hidden="true">↕</span>
+                            <span>{expanded ? `收起中间 ${item.count} 行` : `展开中间 ${item.count} 行未变更内容`}</span>
+                          </button>
+                        );
+                      }
+                      const { line, index } = item;
                       return (
                         <div
                           key={index}

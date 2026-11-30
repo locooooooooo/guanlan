@@ -89,7 +89,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
           <section
             key={day.key}
             data-review-day={day.key}
-            className="overflow-hidden rounded-2xl border border-border/75 bg-card shadow-xs"
+            className="overflow-hidden rounded-xl bg-card shadow-[var(--depth-2-shadow)]"
           >
             <button
               type="button"
@@ -155,7 +155,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
             {expanded && (
               <div
                 data-review-day-detail=""
-                className="space-y-3 border-t border-border/60 px-4 py-3"
+                className="space-y-3 bg-[color:var(--depth-1-bg)]/35 px-4 py-3"
               >
                 {day.iterations.length === 0 &&
                   day.decisions.length === 0 &&
@@ -166,7 +166,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                   )}
 
                 {day.iterations.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 border-l-[3px] border-l-[color:var(--sem-iteration)] pl-2.5">
                     <p className="flex items-center gap-1.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.14em] text-[color:var(--sem-iteration-ink)]">
                       <Zap className="size-3" aria-hidden="true" />
                       迭代包
@@ -175,7 +175,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                       <div
                         key={pkg.packageId}
                         data-review-iteration={pkg.packageId}
-                        className="rounded-xl border border-border/70 bg-card px-3 py-2 shadow-xs"
+                        className="rounded-xl bg-[color:var(--depth-1-bg)] px-3 py-2"
                       >
                         <div className="flex items-center gap-2">
                           <span
@@ -215,7 +215,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                 )}
 
                 {day.decisions.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 border-l-[3px] border-l-[color:var(--sem-decision)] pl-2.5">
                     <p className="flex items-center gap-1.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.14em] text-[color:var(--sem-decision-ink)]">
                       <Scale className="size-3" aria-hidden="true" />
                       人类决策
@@ -224,7 +224,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                       <div
                         key={d.decisionId}
                         data-review-decision={d.decisionId}
-                        className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2 shadow-xs"
+                        className="flex flex-wrap items-center gap-2 rounded-xl bg-[color:var(--depth-1-bg)] px-3 py-2"
                       >
                         {d.code && (
                           <span className="shrink-0 rounded bg-[color:color-mix(in_srgb,var(--sem-decision)_14%,transparent)] px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-semibold text-[color:var(--sem-decision-ink)]">
@@ -253,7 +253,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                 )}
 
                 {day.memory.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 border-l-[3px] border-l-[color:var(--sem-memory)] pl-2.5">
                     <p className="flex items-center gap-1.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.14em] text-[color:var(--sem-memory-ink)]">
                       <Brain className="size-3" aria-hidden="true" />
                       记忆演进
@@ -262,7 +262,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                       <div
                         key={m.fileId}
                         data-review-memory={m.fileId}
-                        className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-card px-3 py-2 shadow-xs"
+                        className="flex flex-wrap items-center gap-2 rounded-xl bg-[color:var(--depth-1-bg)] px-3 py-2"
                       >
                         <span className="min-w-0 flex-1 truncate text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium text-[color:var(--ink-strong)]">
                           {m.title} 更新

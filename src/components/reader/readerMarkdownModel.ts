@@ -394,15 +394,30 @@ export function buildMarkdownBlocks(
       continue;
     }
 
-    if (trimmed.startsWith('> ')) {
-      const quoteText = trimmed.slice(2);
+    if (trimmed === '>' || trimmed.startsWith('> ')) {
+      const quoteStart = lineNum;
+      const quoteLines: string[] = [];
+      while (i < rawLines.length) {
+        const quoteLine = rawLines[i].trim();
+        if (quoteLine === '>') {
+          quoteLines.push('');
+          i += 1;
+          continue;
+        }
+        if (quoteLine.startsWith('>')) {
+          quoteLines.push(quoteLine.slice(1).trimStart());
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      const quoteText = quoteLines.join('\n').trim();
       blocks.push({
         kind: 'quote',
-        line: lineNum,
+        line: quoteStart,
         parts: buildLinkParts(quoteText, linkIndex),
-        excerpt: quoteText,
+        excerpt: quoteText.replace(/\n/g, ' '),
       });
-      i++;
       continue;
     }
 
@@ -444,6 +459,24 @@ export function buildMarkdownBlocks(
       excerpt: trimmed,
     });
     i++;
+  }
+
+  for (let index = 0; index < blocks.length - 1; index += 1) {
+    const block = blocks[index];
+    const next = blocks[index + 1];
+    if (
+      block.kind === 'quote' &&
+      next.kind === 'quote' &&
+      /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.test(block.excerpt.trim())
+    ) {
+      blocks[index] = {
+        ...block,
+        parts: [...block.parts, ...next.parts],
+        excerpt: `${block.excerpt} ${next.excerpt}`.trim(),
+      };
+      blocks.splice(index + 1, 1);
+      index -= 1;
+    }
   }
 
   return blocks;
