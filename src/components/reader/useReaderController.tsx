@@ -1536,6 +1536,7 @@ export function useReaderController({
     showLineNumbers,
     activeSectionId,
     activeFile,
+    workspaceFiles: files,
     currentRev,
     receiptState,
     receiptStorageKey,

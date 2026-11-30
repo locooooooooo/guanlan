@@ -1,6 +1,6 @@
 
-import React from 'react';
-import { AlertTriangle, Columns, Code } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, Columns, Code } from 'lucide-react';
 import { Button } from '../ui/primitives';
 import DiffSummaryCard from '../DiffSummaryCard';
 import { revisionVersionLabel } from '../../utils/stateProjection';
@@ -28,6 +28,107 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
     canCompareSinceRead,
     hasReadBaseline,
   } = ctx;
+  const [foldContext, setFoldContext] = useState(true);
+  const [expandedGaps, setExpandedGaps] = useState<Set<number>>(new Set());
+  const diffLines = diffResult?.lines ?? [];
+  const changeStarts = useMemo(() => {
+    const starts: number[] = [];
+    diffLines.forEach((line, index) => {
+      if (line.type === 'unchanged') return;
+      if (index === 0 || diffLines[index - 1]?.type === 'unchanged') starts.push(index);
+    });
+    return starts;
+  }, [diffLines]);
+  const changeStartsRef = useRef(changeStarts);
+  changeStartsRef.current = changeStarts;
+  const changeCursorRef = useRef(-1);
+  const jumpToChange = (direction: 1 | -1) => {
+    const starts = changeStartsRef.current;
+    if (starts.length === 0) return;
+    const next =
+      direction === 1
+        ? (changeCursorRef.current + 1) % starts.length
+        : (changeCursorRef.current - 1 + starts.length) % starts.length;
+    changeCursorRef.current = next;
+    document
+      .querySelector<HTMLElement>(`[data-diff-index="${starts[next]}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'n' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        jumpToChange(1);
+      } else if (event.key === 'p' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        jumpToChange(-1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const folding = useMemo(() => {
+    const lines = diffLines;
+    if (!foldContext || lines.length < 40 || changeStarts.length === 0) return null;
+    const keep = new Set<number>();
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].type === 'unchanged') continue;
+      for (let j = Math.max(0, i - 4); j <= Math.min(lines.length - 1, i + 4); j += 1) {
+        keep.add(j);
+      }
+    }
+    const gaps: Array<{ start: number; count: number }> = [];
+    let i = 0;
+    while (i < lines.length) {
+      if (keep.has(i) || lines[i].type !== 'unchanged') {
+        i += 1;
+        continue;
+      }
+      const start = i;
+      while (i < lines.length && !keep.has(i) && lines[i].type === 'unchanged') i += 1;
+      const count = i - start;
+      for (let j = start; j < i; j += 1) keep.add(j);
+      if (count > 8) gaps.push({ start, count });
+    }
+    return { gaps };
+  }, [diffLines, foldContext, changeStarts.length]);
+  const gapByStart = useMemo(
+    () => new Map((folding?.gaps ?? []).map((gap) => [gap.start, gap])),
+    [folding]
+  );
+  const unifiedItems = useMemo(() => {
+    type Item =
+      | { kind: 'line'; line: (typeof diffLines)[number]; index: number }
+      | { kind: 'gap'; start: number; count: number };
+    const items: Item[] = [];
+    for (let index = 0; index < diffLines.length; index += 1) {
+      const gap = gapByStart.get(index);
+      if (gap) {
+        if (!expandedGaps.has(index)) {
+          items.push({ kind: 'gap', start: gap.start, count: gap.count });
+          index += gap.count - 1;
+          continue;
+        }
+        for (let offset = 0; offset < gap.count; offset += 1) {
+          items.push({
+            kind: 'line',
+            line: diffLines[gap.start + offset],
+            index: gap.start + offset,
+          });
+        }
+        index += gap.count - 1;
+        continue;
+      }
+      items.push({ kind: 'line', line: diffLines[index], index });
+    }
+    return items;
+  }, [diffLines, gapByStart, expandedGaps]);
   return (
     <div
       className={`flex-1 overflow-y-auto p-6 space-y-4 ${
@@ -146,7 +247,36 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
             </label>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {changeStarts.length > 0 && (
+              <button
+                type="button"
+                data-diff-jump=""
+                onClick={() => jumpToChange(1)}
+                title="跳下一处变更（n），上一处用 p；到末尾循环"
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium shadow-sm transition-colors ${
+                  paperLightMode
+                    ? 'border-[#E3DCC9] bg-[#FBF6EE] text-[#9A6A45] hover:bg-[#F5EBD9]'
+                    : 'border-[#383633] bg-[#262320] text-[#D99B52] hover:bg-[#2E2821]'
+                }`}
+              >
+                <span aria-hidden="true">↕</span>
+                <span>
+                  共 {changeStarts.length} 处变更 · 下一处 ↓
+                </span>
+              </button>
+            )}
+            <Button
+              variant={foldContext ? 'primary' : 'ghost'}
+              size="sm"
+              data-diff-fold={foldContext ? 'on' : 'off'}
+              onClick={() => setFoldContext((prev) => !prev)}
+              disabled={diffLines.length < 40}
+              title="折叠每处变更之间超过 8 行的未变更上下文（短文件不折叠）"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              <span>{foldContext ? '折叠未变' : '展开全文'}</span>
+            </Button>
             <Button
               variant={diffLayout === 'split' ? 'primary' : 'ghost'}
               size="sm"
@@ -332,43 +462,74 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                     : 'bg-[#161820] border-white/[0.08]'
                 }`}
               >
-                {diffResult.lines.map((line, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex items-start px-3 py-1 border-b ${
-                      line.type === 'added'
-                        ? paperLightMode
-                          ? 'bg-emerald-500/12 text-emerald-950 border-[#E3E0D8]/60'
-                          : 'bg-emerald-950/45 text-emerald-200 border-white/[0.05]'
-                        : line.type === 'removed'
+                {unifiedItems.map((item) => {
+                  if (item.kind === 'gap') {
+                    const expanded = expandedGaps.has(item.start);
+                    return (
+                      <button
+                        key={`gap-${item.start}`}
+                        type="button"
+                        data-diff-gap={item.count}
+                        onClick={() =>
+                          setExpandedGaps((prev) => {
+                            const next = new Set(prev);
+                            if (expanded) next.delete(item.start);
+                            else next.add(item.start);
+                            return next;
+                          })
+                        }
+                        className={`flex w-full cursor-pointer items-center justify-center gap-1.5 border-b px-3 py-1.5 text-[11px] transition-colors ${
+                          paperLightMode
+                            ? 'border-[#E3E0D8]/60 bg-[#F7F5EF] text-[#8A857C] hover:bg-[#F0EDE5]'
+                            : 'border-white/[0.05] bg-[#1B1D26] text-[#8B90A2] hover:bg-[#222531]'
+                        }`}
+                      >
+                        <span aria-hidden="true">↕</span>
+                        <span>{expanded ? `收起中间 ${item.count} 行未变更内容` : `展开中间 ${item.count} 行未变更内容`}</span>
+                      </button>
+                    );
+                  }
+                  const { line, index } = item;
+                  return (
+                    <div
+                      key={index}
+                      data-diff-index={index}
+                      data-diff-change={line.type !== 'unchanged' ? '' : undefined}
+                      className={`flex items-start px-3 py-1 border-b ${
+                        line.type === 'added'
                           ? paperLightMode
-                            ? 'bg-rose-500/12 text-rose-950 line-through opacity-85 border-[#E3E0D8]/60'
-                            : 'bg-rose-950/45 text-rose-200 line-through opacity-85 border-white/[0.05]'
-                          : paperLightMode
-                            ? 'text-[#6E6A61] border-[#E3E0D8]/60'
-                            : 'text-[#A5A9BC] border-white/[0.05]'
-                    }`}
-                  >
-                    <span
-                      className={`w-10 shrink-0 select-none ${
-                        paperLightMode ? 'text-[#8A857C]' : 'text-[#6E7387]'
+                            ? 'bg-[color:color-mix(in_srgb,#3F8F6B_10%,transparent)] text-[#2F4A3C] border-[#E3E0D8]/60'
+                            : 'bg-[color:color-mix(in_srgb,#6FCFA5_14%,transparent)] text-[#B9E6D0] border-white/[0.05]'
+                          : line.type === 'removed'
+                            ? paperLightMode
+                              ? 'bg-[color:color-mix(in_srgb,#C4665B_10%,transparent)] text-[#5A2F2A] line-through opacity-90 border-[#E3E0D8]/60'
+                              : 'bg-[color:color-mix(in_srgb,#E08B7E_14%,transparent)] text-[#F0C4BC] line-through opacity-90 border-white/[0.05]'
+                            : paperLightMode
+                              ? 'text-[#6E6A61] border-[#E3E0D8]/60'
+                              : 'text-[#A5A9BC] border-white/[0.05]'
                       }`}
                     >
-                      {line.oldLineNumber ?? ''}
-                    </span>
-                    <span
-                      className={`w-10 shrink-0 select-none ${
-                        paperLightMode ? 'text-[#8A857C]' : 'text-[#6E7387]'
-                      }`}
-                    >
-                      {line.newLineNumber ?? ''}
-                    </span>
-                    <span className="w-5 shrink-0 select-none font-semibold">
-                      {line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}
-                    </span>
-                    <span className="whitespace-pre-wrap break-all">{line.content}</span>
-                  </div>
-                ))}
+                      <span
+                        className={`w-10 shrink-0 select-none ${
+                          paperLightMode ? 'text-[#8A857C]' : 'text-[#6E7387]'
+                        }`}
+                      >
+                        {line.oldLineNumber ?? ''}
+                      </span>
+                      <span
+                        className={`w-10 shrink-0 select-none ${
+                          paperLightMode ? 'text-[#8A857C]' : 'text-[#6E7387]'
+                        }`}
+                      >
+                        {line.newLineNumber ?? ''}
+                      </span>
+                      <span className="w-5 shrink-0 select-none font-semibold">
+                        {line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}
+                      </span>
+                      <span className="whitespace-pre-wrap break-all">{line.content}</span>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 font-mono text-xs tabular-nums">
@@ -393,16 +554,18 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                       paperLightMode ? 'divide-[#EFEDE7]' : 'divide-white/[0.05]'
                     }`}
                   >
-                    {diffResult.lines
-                      .filter((l) => l.type !== 'added')
-                      .map((line, idx) => (
+                    {diffResult.lines.map((line, index) => {
+                      if (line.type === 'added') return null;
+                      return (
                         <div
-                          key={idx}
+                          key={index}
+                          data-diff-index={index}
+                          data-diff-change={line.type !== 'unchanged' ? '' : undefined}
                           className={`flex items-start px-3 py-1 ${
                             line.type === 'removed'
                               ? paperLightMode
-                                ? 'bg-rose-500/12 text-rose-950'
-                                : 'bg-rose-950/50 text-rose-200'
+                                ? 'bg-[color:color-mix(in_srgb,#C4665B_10%,transparent)] text-[#5A2F2A]'
+                                : 'bg-[color:color-mix(in_srgb,#E08B7E_14%,transparent)] text-[#F0C4BC]'
                               : paperLightMode
                                 ? 'text-[#6E6A61]'
                                 : 'text-[#A5A9BC]'
@@ -419,7 +582,8 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                             {line.content}
                           </span>
                         </div>
-                      ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -444,16 +608,18 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                       paperLightMode ? 'divide-[#EFEDE7]' : 'divide-white/[0.05]'
                     }`}
                   >
-                    {diffResult.lines
-                      .filter((l) => l.type !== 'removed')
-                      .map((line, idx) => (
+                    {diffResult.lines.map((line, index) => {
+                      if (line.type === 'removed') return null;
+                      return (
                         <div
-                          key={idx}
+                          key={index}
+                          data-diff-index={index}
+                          data-diff-change={line.type !== 'unchanged' ? '' : undefined}
                           className={`flex items-start px-3 py-1 ${
                             line.type === 'added'
                               ? paperLightMode
-                                ? 'bg-emerald-500/12 text-emerald-950'
-                                : 'bg-emerald-950/50 text-emerald-200'
+                                ? 'bg-[color:color-mix(in_srgb,#3F8F6B_10%,transparent)] text-[#2F4A3C]'
+                                : 'bg-[color:color-mix(in_srgb,#6FCFA5_14%,transparent)] text-[#B9E6D0]'
                               : paperLightMode
                                 ? 'text-[#6E6A61]'
                                 : 'text-[#A5A9BC]'
@@ -470,7 +636,8 @@ export function ReaderDiffSection({ ctx }: { ctx: ReaderCtx }) {
                             {line.content}
                           </span>
                         </div>
-                      ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
