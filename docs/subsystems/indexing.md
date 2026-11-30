@@ -41,6 +41,7 @@
    - Markdown、文本、代码、矢量图、表格：小于 `text_max_bytes`（默认 10 MiB）为 `Full`；
    - 位图、版式文档、演示稿、压缩包：小于 `binary_max_bytes`（默认 50 MiB）为 `Full`；
    - 其余 `MetadataOnly`，不复制字节。
+   - `.env.example`、`.env.local` 一类 dotenv 模板按 `env` 文本档位处理：`format_of` 先认 `.env.` 前缀，不按最后一个点把 `example` 当扩展名误判成二进制免拷。
 5. **写快照**（第二遍，事务之外）。`write_snapshot_to_disk` 写到 `blobs/<哈希前两位>/<完整哈希>`：同哈希已存在且校验通过就不重写；否则流式写临时文件、重读临时文件重算哈希、再原子改名。重算结果与登记哈希不符时返回 `SnapshotOutcome::Unstable`，这个版本本轮不落。
 6. **解析 Office 与 PDF**。在写事务之外完成，或按内容哈希复用缓存。
 7. **一个事务提交**。`Writer::transaction` 用 `BEGIN IMMEDIATE`：批量更新未变文件；逐个版本写文件行、别名、blob 引用计数、版本行、`appeared` / `modified` 事件；**只有采集完整时**才做缺失检测。

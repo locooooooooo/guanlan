@@ -840,11 +840,14 @@ const KNOWN_EXTENSIONLESS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn format_of(file_name: &str, path: &Path) -> FileFormat {
+    let lower = file_name.to_ascii_lowercase();
+    if lower.starts_with(".env.") {
+        return FileFormat::of_extension("env");
+    }
     let ext = extension_of(file_name);
     if !ext.is_empty() {
         return FileFormat::of_extension(ext);
     }
-    let lower = file_name.to_ascii_lowercase();
     if let Some((_, token)) = KNOWN_EXTENSIONLESS.iter().find(|(name, _)| *name == lower) {
         return FileFormat::of_extension(token);
     }
@@ -1158,6 +1161,25 @@ mod tests {
         assert_eq!(extension_of(".md"), "");
         assert_eq!(extension_of("noext"), "");
         assert_eq!(extension_of("a.b.md"), ".md");
+    }
+
+    #[test]
+    fn dotenv_templates_are_text_not_binary() {
+        for name in [".env.example", ".env.local", ".env.production.local"] {
+            let format = format_of(name, Path::new(name));
+            assert_eq!(format.as_str(), "env", "{name} 应沿用 env 口径");
+            assert_eq!(
+                format.class(),
+                crate::index::file_format::FormatClass::Code,
+                "{name} 是纯文本模板，不得落入 Binary 免拷面板"
+            );
+        }
+        assert_eq!(format_of(".env", Path::new(".env")).as_str(), "env");
+        assert_eq!(
+            format_of("example.png", Path::new("example.png")).as_str(),
+            "png",
+            "普通扩展名不受 .env. 规则影响"
+        );
     }
 
     #[test]
