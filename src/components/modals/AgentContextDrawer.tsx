@@ -834,10 +834,22 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
             </details>
           )}
 
-          <details className="group space-y-1.5" open>
+          <details className="group space-y-1.5">
             <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
-              <span className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)]">
-                预览生成文本
+              <span className="flex items-center gap-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)]">
+                <span className="font-mono text-[length:var(--text-micro)] font-normal tabular-nums text-[color:var(--ink-faint)]">
+                  预计 ~{budgetView.estTokens} Tokens
+                </span>
+                <span aria-hidden="true" className="text-[color:var(--ink-faint)]">
+                  ·
+                </span>
+                <span>展开预览生成文本</span>
+                <span
+                  aria-hidden="true"
+                  className="text-[10px] text-[color:var(--ink-faint)] transition-transform group-open:rotate-180"
+                >
+                  ▾
+                </span>
               </span>
               <span className="flex items-center gap-1.5 font-mono text-[10.5px] text-[color:var(--ink-faint)] tabular-nums shrink-0">
                 <span

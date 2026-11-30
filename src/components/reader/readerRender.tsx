@@ -102,10 +102,10 @@ export function useReaderRender({
         nodes.push(
           <code
             key={`${keyPrefix}-c-${token.at}`}
-            className={`px-1 py-0.5 rounded font-mono text-[0.88em] ${
+            className={`mx-0.5 rounded-[4px] border px-1.5 py-0.5 font-mono text-[0.88em] ${
               paperLightMode
-                ? 'bg-[#EFEAE0] text-[#9A5B33]'
-                : 'bg-[#302E2B] text-[#D99B52]'
+                ? 'border-[color:color-mix(in_srgb,#8B7355_18%,transparent)] bg-[color:color-mix(in_srgb,#8B7355_10%,transparent)] text-[#7C5E42]'
+                : 'border-[color:color-mix(in_srgb,#D8C7B0_18%,transparent)] bg-[color:color-mix(in_srgb,#D8C7B0_10%,transparent)] text-[#D8B98F]'
             }`}
           >
             {token.text}

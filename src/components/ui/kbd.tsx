@@ -12,7 +12,7 @@ export function Kbd({
   return (
     <kbd
       className={cn(
-        "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded border border-border bg-muted px-1 font-mono font-medium text-[11px] leading-none text-muted-foreground [&_svg:not([class*='size-'])]:size-3",
+        "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded-[5px] border border-border bg-[color:var(--depth-1-bg)] px-1.5 font-mono font-medium text-[10.5px] leading-none text-muted-foreground shadow-[inset_0_-1.5px_0_color-mix(in_srgb,var(--ink-strong)_12%,transparent)] [&_svg:not([class*='size-'])]:size-3",
         className,
       )}
       data-slot="kbd"

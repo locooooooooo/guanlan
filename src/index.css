@@ -689,7 +689,7 @@
 .depth-2-card {
   background: var(--depth-2-bg);
   border-radius: var(--depth-2-radius);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   box-shadow: var(--depth-2-shadow);
 }
 

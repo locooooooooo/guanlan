@@ -12,7 +12,7 @@ import QuickResolveForm from './QuickResolveForm';
 import { STAGE_ACCENT } from '../utils/taskPackages';
 
 const CARD_BASE =
-  'depth-2-card relative flex min-h-0 flex-col rounded-2xl border border-border/80 bg-card p-5 shadow-xs';
+  'relative flex min-h-0 flex-col rounded-xl bg-card p-5 shadow-[var(--depth-2-shadow)]';
 
 function CardHeader(props: {
   icon: React.ReactNode;
@@ -58,6 +58,7 @@ function PendingDecisionCard(props: {
 }) {
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [quickResolveId, setQuickResolveId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const visibleResolved = timelineOpen ? props.resolved : props.resolved.slice(0, 1);
   return (
     <section data-brief-card="decision" className={CARD_BASE} aria-label="待你拍板">
@@ -97,7 +98,11 @@ function PendingDecisionCard(props: {
             }`}
           >
             <div className="flex items-start justify-between gap-2">
-              <h3 className="line-clamp-2 text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)]">
+              <h3
+                className={`text-[length:var(--text-item-title)] leading-[var(--lh-item-title)] font-semibold text-[color:var(--ink-strong)] ${
+                  expandedId === item.decisionId ? '' : 'line-clamp-2'
+                }`}
+              >
                 {item.question}
               </h3>
               <span
@@ -120,6 +125,33 @@ function PendingDecisionCard(props: {
                   ? `来自 ${item.sourcePath} · 阻塞 ${item.impactCount} 项推进`
                   : `阻塞 ${item.impactCount} 项推进`)}
             </p>
+            {expandedId === item.decisionId && (
+              <div className="glx-fade-in mt-1.5 space-y-1 rounded-lg bg-[color:var(--depth-1-bg)] px-2.5 py-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]">
+                {item.recommendation && (
+                  <p>
+                    <span className="text-[color:var(--sem-decision-ink)]">建议</span> ·{' '}
+                    {item.recommendation}
+                  </p>
+                )}
+                <p className="tabular-nums">阻塞 {item.impactCount} 项推进</p>
+                {item.sourcePath && (
+                  <p className="break-all font-mono text-[10.5px] text-[color:var(--ink-faint)]">
+                    {item.sourcePath}
+                  </p>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              data-brief-expand={item.decisionId}
+              aria-expanded={expandedId === item.decisionId}
+              onClick={() =>
+                setExpandedId((prev) => (prev === item.decisionId ? null : item.decisionId))
+              }
+              className="mt-1 cursor-pointer text-[11px] leading-none text-[color:var(--ink-faint)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
+            >
+              {expandedId === item.decisionId ? '收起速览' : '展开速览'}
+            </button>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {item.options.map((option) => (
                 <span
@@ -465,35 +497,41 @@ export const HomeBriefCards: React.FC<{
     blockingCleared?: boolean;
   }) => void;
   onOpenDoc: (fileId: string) => void;
+  stagePulse?: React.ReactNode;
 }> = (props) => {
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <PendingDecisionCard
-        items={props.pending}
-        resolved={props.resolved}
-        decisions={props.decisions}
-        focusId={props.focusId}
-        onFocusItem={props.onFocusItem}
-        pendingOption={props.pendingOption}
-        onOpenDecision={props.onOpenDecision}
-        onQuickResolved={props.onQuickResolved}
-      />
-      <IterationCard
-        bursts={props.bursts}
-        windowLabel={props.iterationWindowLabel}
-        focusId={props.focusId}
-        onFocusItem={props.onFocusItem}
-        onOpenDoc={props.onOpenDoc}
-      />
-      <MemoryCard
-        principleCount={props.principleCount}
-        entries={props.memoryEntries}
-        ruleWall={props.ruleWall}
-        memoryHint={props.memoryHint}
-        pendingDecisionId={props.pending[0]?.decisionId ?? null}
-        onOpenDecision={props.onOpenDecision}
-        onOpenDoc={props.onOpenDoc}
-      />
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
+      <div className="flex min-w-0 flex-col gap-4">
+        <PendingDecisionCard
+          items={props.pending}
+          resolved={props.resolved}
+          decisions={props.decisions}
+          focusId={props.focusId}
+          onFocusItem={props.onFocusItem}
+          pendingOption={props.pendingOption}
+          onOpenDecision={props.onOpenDecision}
+          onQuickResolved={props.onQuickResolved}
+        />
+        <IterationCard
+          bursts={props.bursts}
+          windowLabel={props.iterationWindowLabel}
+          focusId={props.focusId}
+          onFocusItem={props.onFocusItem}
+          onOpenDoc={props.onOpenDoc}
+        />
+      </div>
+      <div className="flex min-w-0 flex-col gap-4">
+        <MemoryCard
+          principleCount={props.principleCount}
+          entries={props.memoryEntries}
+          ruleWall={props.ruleWall}
+          memoryHint={props.memoryHint}
+          pendingDecisionId={props.pending[0]?.decisionId ?? null}
+          onOpenDecision={props.onOpenDecision}
+          onOpenDoc={props.onOpenDoc}
+        />
+        {props.stagePulse}
+      </div>
     </div>
   );
 };

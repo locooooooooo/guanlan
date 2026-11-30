@@ -378,6 +378,7 @@ export function ReadingIslandPanel({
   const [entered, setEntered] = useState(inSheet);
   const [filterTab, setFilterTab] = useState<IslandFilterTab>('all');
   const [baselineBusy, setBaselineBusy] = useState(false);
+  const [showEngineering, setShowEngineering] = useState(false);
 
   useEffect(() => {
     if (inSheet) return;
@@ -385,8 +386,11 @@ export function ReadingIslandPanel({
     return () => window.cancelAnimationFrame(raf);
   }, [inSheet]);
 
-  const readEntries = stats.entries.filter((e) => e.readStatus === 'read');
-  const unreadEntries = stats.entries.filter((e) => e.readStatus === 'unread');
+  const scopedEntries = showEngineering
+    ? stats.entries
+    : stats.entries.filter((e) => e.format === 'md');
+  const readEntries = scopedEntries.filter((e) => e.readStatus === 'read');
+  const unreadEntries = scopedEntries.filter((e) => e.readStatus === 'unread');
   const updatedEntries = unreadEntries.filter(
     (e) => e.unreadReason === 'updated_since_last_read'
   );
@@ -541,6 +545,17 @@ export function ReadingIslandPanel({
               </button>
             )}
           </div>
+
+          <label className="flex cursor-pointer items-center gap-1.5 text-[10.5px] leading-none text-[color:var(--ink-faint)] hover:text-[color:var(--ink-soft)]">
+            <input
+              type="checkbox"
+              data-island-show-engineering=""
+              checked={showEngineering}
+              onChange={(e) => setShowEngineering(e.target.checked)}
+              className="size-3 cursor-pointer accent-[color:var(--accent-iris)]"
+            />
+            <span>显示工程代码与配置</span>
+          </label>
         </div>
       </div>
 
