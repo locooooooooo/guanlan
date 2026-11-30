@@ -82,7 +82,7 @@ function PendingDecisionCard(props: {
       <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3">
         {props.items.length === 0 && (
           <p className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
-            全部已定案，当前无阻塞。
+            全部已定案，✓ 当前无阻塞卡点。
           </p>
         )}
         {props.items.map((item) => (

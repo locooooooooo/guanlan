@@ -123,7 +123,7 @@ export const ReaderView: React.FC<ReaderViewProps> = (props) => {
         />
       </div>
 
-      <div data-reader-content="" className="flex-1 flex overflow-hidden">
+      <div key={subMode} data-reader-content="" className="glx-fade-in flex-1 flex overflow-hidden">
         {(subMode === 'diff_since_read' || subMode === 'diff_versions') && (
           <ReaderDiffSection ctx={ctx} />
         )}

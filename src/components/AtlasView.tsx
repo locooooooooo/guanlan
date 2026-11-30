@@ -19,10 +19,12 @@ import type { FileFormat, FileRecord, ReadingState, TimelineEvent } from '../typ
 import { formatByteSize, formatUiMeta } from '../utils/formatMeta';
 import type { StateOverviewResponse } from '../services/apiTypes';
 import type { DesktopFileActionCallbacks } from './FileContextMenu';
+import { Button } from './ui/primitives';
 import {
   Badge,
   CardFrame,
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -188,7 +190,7 @@ const CARD_BASE =
   'flex w-[200px] h-[130px] flex-col justify-between rounded-xl p-2.5 text-left cursor-pointer';
 const CARD_IDLE_LAYER = 'depth-2-card depth-2-card-hover';
 const CARD_ACTIVE_LAYER =
-  'depth-2-card depth-2-card-hover ring-2 ring-[color:color-mix(in_srgb,var(--accent-iris)_30%,transparent)]';
+  'depth-2-card depth-2-card-hover ring-1 ring-[color:color-mix(in_srgb,var(--accent-iris)_42%,transparent)] shadow-[0_10px_28px_-18px_color-mix(in_srgb,var(--accent-iris)_55%,transparent)]';
 
 const CLICK_DRAG_THRESHOLD_PX = 3;
 
@@ -1195,6 +1197,13 @@ export const AtlasView: React.FC<AtlasViewProps> = ({
                   : '同步工作区目录后，专项橱窗与目录卡片将自动汇入此处'}
               </EmptyDescription>
             </EmptyHeader>
+            {filterActive && onClearFilters && (
+              <EmptyContent>
+                <Button variant="secondary" size="sm" onClick={onClearFilters}>
+                  重置筛选条件
+                </Button>
+              </EmptyContent>
+            )}
           </Empty>
         </div>
       ) : viewMode === 'grid' ? (
