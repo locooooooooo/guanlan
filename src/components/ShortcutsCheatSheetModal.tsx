@@ -38,6 +38,26 @@ function renderKeySpec(keys: string): React.ReactElement {
       </KbdGroup>
     );
   }
+  const alternatives = keys
+    .split(/\s*\/\s*/)
+    .map((alt) => alt.split(/\s*\+\s*|\s+/).filter(Boolean))
+    .filter((alt) => alt.length > 0);
+  if (alternatives.length > 1 || (alternatives[0]?.length ?? 0) > 1) {
+    return (
+      <span className="flex shrink-0 items-center gap-1" aria-label={keys}>
+        {alternatives.map((alt, altIdx) => (
+          <React.Fragment key={`${keys}-${altIdx}`}>
+            {altIdx > 0 && <span className="text-[10px] text-muted-foreground">/</span>}
+            <KbdGroup>
+              {alt.map((part, idx) => (
+                <Kbd key={`${keys}-${altIdx}-${idx}`}>{part}</Kbd>
+              ))}
+            </KbdGroup>
+          </React.Fragment>
+        ))}
+      </span>
+    );
+  }
   return <Kbd className="shrink-0">{keys}</Kbd>;
 }
 

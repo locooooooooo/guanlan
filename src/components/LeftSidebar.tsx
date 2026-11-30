@@ -753,15 +753,6 @@ const SidebarFileLeafImpl: React.FC<{
           <MoreHorizontal className="w-3.5 h-3.5" />
         </button>
       )}
-      {showFormat && (
-        <span
-          className={`shrink-0 font-mono text-[9.5px] text-[color:var(--ink-soft)] group-hover/row:hidden ${
-            file.format === 'md' ? 'opacity-30' : 'opacity-55'
-          }`}
-        >
-          {uiMeta.label}
-        </span>
-      )}
     </div>
   );
 

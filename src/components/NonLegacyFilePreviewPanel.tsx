@@ -902,7 +902,11 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
                   role="region"
                   aria-label="源码与文本内容"
                   data-code-reader=""
-                  className="flex-1 min-h-0 overflow-auto py-2.5 font-mono text-[13px] leading-[1.6]"
+                  className={`mx-3 my-2.5 min-h-0 w-[min(980px,calc(100%-1.5rem))] flex-1 self-center overflow-auto rounded-xl border py-2.5 font-mono text-[13px] leading-[1.6] shadow-[var(--depth-2-shadow)] ${
+                    paperLightMode
+                      ? 'border-[#E4E0D6] bg-[#FFFDF8]'
+                      : 'border-[#33323A] bg-[#1C1B22]'
+                  }`}
                 >
                   {tokenizedLines.map((line) => {
                     if (isLineHiddenByFold(line.lineNumber)) return null;

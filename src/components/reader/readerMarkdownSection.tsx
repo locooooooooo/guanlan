@@ -11,6 +11,7 @@ import {
   PlusCircle,
   RotateCcw,
   Save,
+  Scale,
 } from 'lucide-react';
 import { Button } from '../ui/primitives';
 import { GlassSkeleton } from '../ui/GlassSkeleton';
@@ -50,6 +51,8 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
     renderMarkdownBlock,
     resolveCardByAnchor,
     renderDecisionResolveCard,
+    decisionFormItems,
+    pendingDecisionBlocks,
     decisionSelectedCount,
     decisionCopied,
     handleCopyDecisionInstruction,
@@ -66,8 +69,17 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
       ? changedBlockLines(markdownBlocks as never, changedSectionsOutline)
       : new Set<number>();
 
-  const handleSelectionIntent = (intent: SelectionIntent) => {
-    if (intent.action === 'decision') {
+  const jumpToNextDecision = () => {
+    const root = markdownScrollRef.current;
+    if (!root) return;
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-decision-card]'));
+    if (cards.length === 0) return;
+    const anchorTop = root.getBoundingClientRect().top + 120;
+    const next = cards.find((card) => card.getBoundingClientRect().top > anchorTop) ?? cards[0];
+    next.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const handleSelectionIntent = (intent: SelectionIntent) => {    if (intent.action === 'decision') {
       annotateFromBlock(intent.line ?? 0, intent.decisionText ?? intent.excerpt);
       return;
     }
@@ -198,6 +210,24 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
             : 'bg-[#0F1117] text-[#F4F3EE]'
         }`}
       >
+        {pendingDecisionBlocks.length > 0 && (
+          <div className="sticky top-0 z-10 mx-auto mb-2 flex max-w-[820px] justify-end">
+            <button
+              type="button"
+              data-reader-decision-jump=""
+              onClick={jumpToNextDecision}
+              title="滚到下一处未决拍板卡（到末尾回到第一处）"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium shadow-sm backdrop-blur transition-colors ${
+                paperLightMode
+                  ? 'border-[#E3DCC9] bg-[#FBF6EE]/95 text-[#9A6A45] hover:bg-[#F5EBD9]'
+                  : 'border-[#383633] bg-[#262320]/95 text-[#D99B52] hover:bg-[#2E2821]'
+              }`}
+            >
+              <Scale className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>⚖ {pendingDecisionBlocks.length} 处待拍板 · 下一处 ↓</span>
+            </button>
+          </div>
+        )}
         {sourceLineFallback && (
           <div
             role="status"

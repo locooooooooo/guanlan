@@ -335,13 +335,67 @@ const HomeView: React.FC<HomeViewProps> = ({
     );
   }
 
+  const stagePulse =
+    hasInitiatives && stagedNodes.length > 0 ? (
+      <section
+        aria-label="文档阶段分布"
+        data-home-stage-flow=""
+        title="按目录名归类各阶段文档份数；未绑定五阶段专项的仓库不显示这条分布"
+        className="glx-hero-reveal"
+        style={{ '--glx-stagger': 2 } as React.CSSProperties}
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-[color:var(--depth-1-bg)] px-4 py-3 shadow-[var(--depth-2-shadow)]">
+          {stageFlow.nodes.map((node) => (
+            <div key={node.stage} className="flex min-w-[92px] flex-1 flex-col gap-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="flex items-center gap-1.5 text-[11.5px] leading-none font-medium text-[color:var(--ink-strong)]">
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full"
+                    style={{ backgroundColor: node.accent }}
+                  />
+                  {node.stage}
+                </span>
+                <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[color:var(--ink-soft)]">
+                  {node.docCount}
+                  {node.stage === '决策' && pendingDecisionCount > 0 && (
+                    <>
+                      <span aria-hidden="true" className="font-sans text-[10px] opacity-50">
+                        ·
+                      </span>
+                      <span
+                        data-home-stage-pending={pendingDecisionCount}
+                        className="font-sans text-[10px] text-[color:var(--stage-ink-decision-text)]"
+                        title={`未决决策 ${pendingDecisionCount} 项（来自拍板账本，与文档份数分开计）`}
+                      >
+                        未决 {pendingDecisionCount}
+                      </span>
+                    </>
+                  )}
+                </span>
+              </div>
+              <span className="h-1 overflow-hidden rounded-full bg-[color:var(--glass-hairline)]">
+                <span
+                  className="block h-full rounded-full"
+                  style={{
+                    width: `${node.barWidthPct}%`,
+                    backgroundColor: node.docCount > 0 ? node.accent : 'transparent',
+                  }}
+                />
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+    ) : null;
+
   return (
     <div
       ref={homeScrollRef}
       data-home-scroll=""
       className="depth-0-surface relative flex-1 min-h-0 overflow-y-auto"
     >
-      <div className="mx-auto w-full max-w-3xl space-y-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-7">
+      <div className="mx-auto w-full max-w-[1080px] space-y-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-7">
         <header className="glx-hero-reveal" style={{ '--glx-stagger': 0 } as React.CSSProperties}>
           <div>
             <p
@@ -403,61 +457,10 @@ const HomeView: React.FC<HomeViewProps> = ({
             onOpenDecision={onOpenDecision ?? noopDecision}
             onQuickResolved={onQuickResolved}
             onOpenDoc={onOpenDoc}
+            stagePulse={stagePulse}
           />
         </div>
 
-        {hasInitiatives && stagedNodes.length > 0 && (
-        <section
-          aria-label="文档阶段分布"
-          data-home-stage-flow=""
-          title="按目录名归类各阶段文档份数；未绑定五阶段专项的仓库不显示这条分布"
-          className="glx-hero-reveal"
-          style={{ '--glx-stagger': 2 } as React.CSSProperties}
-        >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-border/75 bg-card px-4 py-3 shadow-xs">
-            {stageFlow.nodes.map((node) => (
-              <div key={node.stage} className="flex min-w-[92px] flex-1 flex-col gap-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="flex items-center gap-1.5 text-[11.5px] leading-none font-medium text-[color:var(--ink-strong)]">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full"
-                      style={{ backgroundColor: node.accent }}
-                    />
-                    {node.stage}
-                  </span>
-                  <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[color:var(--ink-soft)]">
-                    {node.docCount}
-                    {node.stage === '决策' && pendingDecisionCount > 0 && (
-                      <>
-                        <span aria-hidden="true" className="font-sans text-[10px] opacity-50">
-                          ·
-                        </span>
-                        <span
-                          data-home-stage-pending={pendingDecisionCount}
-                          className="font-sans text-[10px] text-[color:var(--stage-ink-decision-text)]"
-                          title={`未决决策 ${pendingDecisionCount} 项（来自拍板账本，与文档份数分开计）`}
-                        >
-                          未决 {pendingDecisionCount}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </div>
-                <span className="h-1 overflow-hidden rounded-full bg-[color:var(--glass-hairline)]">
-                  <span
-                    className="block h-full rounded-full"
-                    style={{
-                      width: `${node.barWidthPct}%`,
-                      backgroundColor: node.docCount > 0 ? node.accent : 'transparent',
-                    }}
-                  />
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-        )}
       </div>
     </div>
   );

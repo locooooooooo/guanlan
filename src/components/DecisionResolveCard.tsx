@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CheckCircle2 } from 'lucide-react';
 import type { StatementDetailDTO } from '../services/apiTypes';
 import {
   loadDecisionIdentityMemory,
@@ -51,6 +52,8 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
   const [scope, setScope] = useState<string>('');
   const [effectiveDate, setEffectiveDate] = useState<string>('');
   const [identityExpanded, setIdentityExpanded] = useState<boolean>(() => !confirmer.trim());
+  const [note, setNote] = useState<string>('');
+  const [settledChoice, setSettledChoice] = useState<string | null>(null);
 
   const listId = useMemo(() => `decision-identity-${block.line}`, [block.line]);
   const customMode = choice === CUSTOM_OPTION;
@@ -68,9 +71,10 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
       role,
       effectiveScope: scope,
       effectiveDate,
-      note: '',
+      note,
     };
     setIdentity(rememberDecisionIdentity(identity, confirmer, role));
+    setSettledChoice(decisionValue);
     onSubmit(values);
   };
 
@@ -88,6 +92,7 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
     };
     setConfirmer(effectiveConfirmer);
     setIdentity(rememberDecisionIdentity(identity, effectiveConfirmer, role));
+    setSettledChoice(values.decision);
     onSubmit(values);
   };
 
@@ -121,26 +126,82 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
         )}
       </div>
 
+      {settledChoice ? (
+        <div className="glx-fade-in flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[color:color-mix(in_srgb,var(--stage-ink-deliver)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--stage-ink-deliver)_8%,transparent)] px-3 py-2">
+          <span className="flex min-w-0 items-center gap-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--stage-ink-deliver-text)]">
+            <CheckCircle2 className="size-4 shrink-0" />
+            <span className="truncate">已确认：{settledChoice}</span>
+          </span>
+          <button
+            type="button"
+            data-decision-reopen={block.line}
+            onClick={() => setSettledChoice(null)}
+            className="shrink-0 cursor-pointer text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
+          >
+            重审
+          </button>
+        </div>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <span className={labelClass}>决定</span>
         {!customMode ? (
-          <select
-            value={choice}
-            onChange={(e) => setChoice(e.target.value)}
-            data-decision-choice={block.line}
-            aria-label="拍板决定（预设选项）"
-            className={`${inputClass} min-w-[14em]`}
-          >
-            <option value="" disabled>
-              选择决定…
-            </option>
-            {presetOptions.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
+          presetOptions.length > 0 && presetOptions.length <= 4 ? (
+            <div
+              role="radiogroup"
+              aria-label="拍板决定（预设选项）"
+              data-decision-choice={block.line}
+              className="flex min-w-0 flex-wrap items-center gap-1.5"
+            >
+              {presetOptions.map((opt, i) => {
+                const selected = choice === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-decision-option={i + 1}
+                    onClick={() => setChoice(opt)}
+                    className={`flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-left text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] motion-safe:transition-all ${
+                      selected
+                        ? 'border-[color:var(--stage-ink-decision)] bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] text-[color:var(--stage-ink-decision-text)] shadow-[0_2px_8px_-3px_rgba(168,118,43,0.35)]'
+                        : `border-[color:var(--glass-hairline)] text-[color:var(--ink-soft)] hover:-translate-y-px hover:text-[color:var(--ink-strong)] ${cardBorder}`
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] ${
+                        selected
+                          ? 'bg-[color:var(--stage-ink-decision)] text-white'
+                          : 'bg-[color:var(--depth-1-bg)] text-[color:var(--ink-soft)]'
+                      }`}
+                    >
+                      {i + 1}
+                    </span>
+                    <span className="line-clamp-2">{opt}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <select
+              value={choice}
+              onChange={(e) => setChoice(e.target.value)}
+              data-decision-choice={block.line}
+              aria-label="拍板决定（预设选项）"
+              className={`${inputClass} min-w-[14em]`}
+            >
+              <option value="" disabled>
+                选择决定…
               </option>
-            ))}
-            <option value={CUSTOM_OPTION}>自定义…</option>
-          </select>
+              {presetOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+              <option value={CUSTOM_OPTION}>自定义…</option>
+            </select>
+          )
         ) : (
           <input
             type="text"
@@ -277,6 +338,20 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
         </button>
       )}
 
+      <textarea
+        rows={1}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        onInput={(e) => {
+          const el = e.currentTarget;
+          el.style.height = 'auto';
+          el.style.height = `${Math.min(120, el.scrollHeight)}px`;
+        }}
+        placeholder="补充说明（可选，随内容自动长高）"
+        aria-label="拍板补充说明"
+        className={`${inputClass} mb-2.5 w-full resize-none overflow-hidden`}
+      />
+
       {(impactBlocked?.length ?? 0) + (impactAllowed?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-3 mb-2.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] tabular-nums">
           {!!impactBlocked?.length && <span>阻塞 {impactBlocked.length} 项事项</span>}
@@ -355,6 +430,8 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
             </button>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   );
