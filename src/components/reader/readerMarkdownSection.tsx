@@ -21,11 +21,92 @@ import ReaderSelectionBar from './readerSelectionBar';
 import { changedBlockLines } from '../../utils/selectionActions';
 import type { SelectionIntent } from '../../utils/selectionActions';
 
-/** Markdown 阅读纸分节 */
+function ReaderEdgeToc({
+  sections,
+  activeSectionId,
+  pendingLines,
+  changedLines,
+  onJump,
+}: {
+  sections: ReadonlyArray<{ title: string; level: number; startLine: number }>;
+  activeSectionId: string;
+  pendingLines: ReadonlyArray<number>;
+  changedLines: ReadonlySet<number>;
+  onJump: (section: { title: string; startLine: number }) => void;
+}) {
+  if (sections.length < 2) return null;
+  const visible = sections.slice(0, 48);
+  const changed = Array.from(changedLines);
+  const endOf = (index: number) => visible[index + 1]?.startLine ?? Number.POSITIVE_INFINITY;
+  return (
+    <div
+      data-reader-edge-toc=""
+      className="pointer-events-none absolute top-1/2 z-20 hidden -translate-y-1/2 min-[1280px]:block"
+      style={{ right: 'max(0.5rem, calc((100% - 828px) / 2 - 1.5rem))' }}
+    >
+      <div className="group pointer-events-auto relative flex flex-col items-end gap-1 rounded-full bg-[color:var(--depth-1-bg)]/78 px-1.5 py-2 shadow-sm backdrop-blur">
+        {visible.map((sec, index) => {
+          const start = sec.startLine;
+          const end = endOf(index);
+          const active = activeSectionId === sec.title;
+          const hasPending = pendingLines.some((line) => line >= start && line < end);
+          const hasChanged = changed.some((line) => line >= start && line < end);
+          const width = sec.level <= 1 ? 16 : sec.level === 2 ? 12 : 8;
+          return (
+            <button
+              key={`${sec.title}-${sec.startLine}`}
+              type="button"
+              onClick={() => onJump(sec)}
+              title={`${sec.title}${hasPending ? ' · 含待拍板' : ''}${hasChanged ? ' · 有未读增量' : ''}`}
+              className="flex h-2 cursor-pointer items-center gap-1"
+            >
+              {hasPending && (
+                <span className="size-1 shrink-0 rounded-full bg-[color:var(--stage-ink-decision)]" />
+              )}
+              {hasChanged && (
+                <span className="size-1 shrink-0 rounded-full bg-[color:var(--accent-wave)]" />
+              )}
+              <span
+                className={`h-px rounded-full transition-all ${
+                  active
+                    ? 'bg-[color:var(--ink-strong)]'
+                    : 'bg-[color:var(--ink-faint)]/55 group-hover:bg-[color:var(--ink-soft)]'
+                }`}
+                style={{ width }}
+              />
+            </button>
+          );
+        })}
+        <div className="pointer-events-none absolute right-full top-1/2 mr-2 w-60 -translate-y-1/2 rounded-xl border border-[color:var(--glass-hairline)] bg-[color:var(--depth-2-bg)] p-2 opacity-0 shadow-lg transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
+          <div className="mb-1 px-1 text-[10.5px] text-[color:var(--ink-faint)]">章节</div>
+          <div className="max-h-[60vh] space-y-0.5 overflow-y-auto">
+            {visible.map((sec) => (
+              <button
+                key={`toc-${sec.title}-${sec.startLine}`}
+                type="button"
+                onClick={() => onJump(sec)}
+                className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-[11.5px] ${
+                  activeSectionId === sec.title
+                    ? 'bg-accent text-[color:var(--ink-strong)]'
+                    : 'text-[color:var(--ink-soft)] hover:bg-accent/70 hover:text-[color:var(--ink-strong)]'
+                }`}
+                style={{ paddingLeft: 6 + Math.max(0, sec.level - 1) * 8 }}
+              >
+                {sec.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
   const {
     paperLightMode,
     outlineOpen,
+    inspectorOpen,
     setOutlineOpen,
     showLineNumbers,
     setShowLineNumbers,
@@ -77,6 +158,12 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
     const anchorTop = root.getBoundingClientRect().top + 120;
     const next = cards.find((card) => card.getBoundingClientRect().top > anchorTop) ?? cards[0];
     next.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const jumpToSection = (section: { title: string; startLine: number }) => {
+    setActiveSectionId(section.title);
+    onMarkReadHere(activeFile.file_id, currentRev.revision_id, section.title);
+    scrollToSourceLine(section.startLine);
   };
 
   const handleSelectionIntent = (intent: SelectionIntent) => {    if (intent.action === 'decision') {
@@ -200,11 +287,12 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
         </aside>
       )}
 
+      <div className="relative flex min-h-0 flex-1">
       <div
         ref={markdownScrollRef}
         onScroll={handleMarkdownScroll}
         data-changed-lines={changedLines.size > 0 ? changedLines.size : undefined}
-        className={`flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5 xl:px-8 transition-colors ${
+        className={`h-full min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5 xl:px-8 transition-colors ${
           paperLightMode
             ? 'depth-0-surface text-[#1F1E1D]'
             : 'bg-[#0F1117] text-[#F4F3EE]'
@@ -430,6 +518,16 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
           />
         </div>
         </div>
+      </div>
+      {!inspectorOpen && !outlineOpen && activeFile.format === 'md' && (
+        <ReaderEdgeToc
+          sections={outline}
+          activeSectionId={activeSectionId}
+          pendingLines={pendingDecisionBlocks.map((block) => block.line)}
+          changedLines={changedLines}
+          onJump={jumpToSection}
+        />
+      )}
       </div>
 
       {decisionSelectedCount >= 1 && (
