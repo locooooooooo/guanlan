@@ -60,7 +60,7 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 
 `--check-only` 只做配置校验：两个配置文件与右键菜单钩子存在、`bundle.targets` 同时含 `nsis` 与 `msi`、挂了安装钩子、release 配置里有 `externalBin` 的 `binaries/guanlan`、`tauri.conf.json` 里有更新器公钥、图标齐备、钩子源码含六个关键指令。`--stage-only` 走完前两步就停。
 
-安装包**没有代码签名**；应用内更新已经实现，但生产更新源还没有配置，见下文「自动更新」。`tauri.conf.json` 的 `bundle.windows.webviewInstallMode` 是 `embedBootstrapper`。图标源图由 `gen-icon.mjs` 生成，再经 `tauri icon` 产出全套尺寸。
+安装包**没有代码签名**；应用内更新已经实现，但生产更新源还没有配置，见下文「自动更新」。`tauri.conf.json` 的 `bundle.windows.webviewInstallMode` 是 `embedBootstrapper`。图标源图由 `gen-icon.mjs` 从品牌原稿 `public/assets/guanlan-logo-source.png` 处理生成，再经 `tauri icon` 产出全套尺寸。
 
 安装包里也**没有随附许可文件**。`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，所以仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。
 
@@ -180,7 +180,7 @@ npm run gate -- --full                              # 再加 smoke 作业的几�
 npm run preflight                                   # 16 处版本号是否一致；加 --tag vX.Y.Z --require-on-main 核对标签
 node scripts/gen-third-party-notices.mjs --check    # 第三方许可索引是否与重新生成的结果一致；需要 node_modules 与 cargo
 node scripts/build-windows-installer.mjs --check-only
-node native/crates/guanlan-desktop/gen-icon.mjs   # 只在改了图标样式时
+node native/crates/guanlan-desktop/gen-icon.mjs   # 只在换了品牌原稿时；随后 npx tauri icon 重出 icons/**
 ```
 
 [`scripts/gate.mjs`](../../scripts/gate.mjs) 是本地的统一入口，步骤与 CI 的对应关系写在它的头注释里。它的运行记录会点名 `cargo test` 里提前返回（跳过）的测试；CI 直接跑 `cargo test`，libtest 会截获这些测试打印的内容，日志里看不到。发布流水线没法在本地触发；它里面的每段 shell 都抽出来在本机演练过，做法记在引入它的提交说明里。

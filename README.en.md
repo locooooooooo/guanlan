@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="native/crates/guanlan-desktop/icons/128x128@2x.png" width="96" height="96" alt="Guanlan — Chronos Winged Hourglass Folder" />
+  <img src="native/crates/guanlan-desktop/icons/128x128@2x.png" width="96" height="96" alt="Guanlan — Chronos Winged Hourglass Folder (rose)" />
 </p>
 
 # Guanlan (观澜)
