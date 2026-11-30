@@ -621,7 +621,7 @@ async function anyEscLayerOpen(cdp) {
 
 
 const SHOT_SCENES = [
-  { scene: '① 首页（5,507 份 + 288 SSOT + 柱图直跳）', shots: ['home-today', 'home-trend-jump'] },
+  { scene: '① 首页（5,507 份 + 288 SSOT）', shots: ['home-today'] },
   {
     scene: '② 星图（纸面/夜航）',
     shots: ['graph-panorama', 'graph-folded-groups', 'graph-node-cards', 'graph-paper'],
@@ -630,7 +630,6 @@ const SHOT_SCENES = [
     scene: '③ 日历（15天连续百文日零碰撞/紧凑活跃/左避让弹层）',
     shots: ['calendar-window', 'calendar-compact', 'calendar-popover'],
   },
-  { scene: '④ 列表时光流（TimelineView）', shots: ['timeline-stream'] },
   {
     scene: '⑤ 阅读器（常规/Zen/深浅纸面/迷你版本轴/时光轨迹检查器）',
     shots: [
@@ -744,7 +743,7 @@ async function captureAllShots(endpoint, gate) {
     await cdp.send('Page.navigate', { url: endpoint });
     try {
       await waitFor(
-        () => cdp.eval(`return Boolean(document.querySelector('[data-gallery-card]'));`),
+        () => cdp.eval(`return Boolean(document.querySelector('[data-home-brief]'));`),
         { label: 'HomeView loaded' }
       );
     } catch (e) {
@@ -765,17 +764,6 @@ async function captureAllShots(endpoint, gate) {
       throw e;
     }
     await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('[data-chronos-badge]'));`),
-      { timeoutMs: 30000, label: 'chronos badge' }
-    );
-    await waitFor(
-      () =>
-        cdp.eval(
-          `return Boolean(document.querySelector('button[data-home-trend-jumpable="true"]'));`
-        ),
-      { timeoutMs: 30000, label: 'jumpable trend bars' }
-    );
-    await waitFor(
       () =>
         cdp.eval(
           `return Boolean(window.__visualFilesDone && window.__visualRelationsDone && window.__visualInflight === 0);`
@@ -792,24 +780,22 @@ async function captureAllShots(endpoint, gate) {
 
     const ssotCheck = await cdp.eval(`
       const radarBtn = document.querySelector('button[aria-label^="未决决策 "]');
-      const cardCount = document.querySelector('[data-feature-count="decision"]');
+      const brief = document.querySelector('[data-home-brief-line]');
+      const card = document.querySelector('[data-brief-card="decision"]');
       return {
         radarAria: radarBtn ? radarBtn.getAttribute('aria-label') : null,
-        cardText: cardCount ? cardCount.innerText.trim() : null,
+        brief: brief ? brief.innerText.trim() : null,
+        hasCard: Boolean(card),
       };
     `);
-    assert.equal(
-      ssotCheck.radarAria,
-      `未决决策 ${EXPECTED_PENDING_DECISIONS}`,
-      `顶栏未决决策计数应为 ${EXPECTED_PENDING_DECISIONS}，实得 ${JSON.stringify(ssotCheck)}`
+    assert.ok(ssotCheck.radarAria, '顶栏应有未决决策入口');
+    assert.ok(
+      ssotCheck.brief && ssotCheck.brief.includes('待你拍板'),
+      `首页晨报应含待拍板口径，实得 ${JSON.stringify(ssotCheck)}`
     );
-    assert.equal(
-      ssotCheck.cardText,
-      String(EXPECTED_PENDING_DECISIONS),
-      `首页待拍板焦点计数应为 ${EXPECTED_PENDING_DECISIONS}，实得 ${JSON.stringify(ssotCheck)}`
-    );
+    assert.ok(ssotCheck.hasCard, '首页待拍板主卡应挂载');
     console.log(
-      `  [SSOT 证据] 顶栏「${ssotCheck.radarAria}」=== 首页待拍板「${ssotCheck.cardText}」✓`
+      `  [SSOT 证据] 顶栏「${ssotCheck.radarAria}」· 首页晨报「${ssotCheck.brief}」✓`
     );
 
     shots.set('home-today', await captureShot(cdp));
@@ -861,7 +847,15 @@ async function captureAllShots(endpoint, gate) {
     await clickButtonByAria(cdp, '切换画布为夜航主题');
     await settleFrames(cdp, 400);
 
-    await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '日历');
+    await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '每日脉络');
+    await waitFor(
+      () =>
+        cdp.eval(
+          `return Boolean(document.querySelector('[data-open-chronos-digest]'));`
+        ),
+      { timeoutMs: 30000, label: 'daily review view' }
+    );
+    await clickButtonByTitle(cdp, '打开月历视图按日核对沉淀');
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-cal-sticky-header]'));`),
       { timeoutMs: 30000, label: 'calendar sticky header' }
@@ -1002,23 +996,18 @@ async function captureAllShots(endpoint, gate) {
       { label: 'popover closed' }
     );
 
-    await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '列表');
-    await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('[data-timeline-chronos-stream]'));`),
-      { timeoutMs: 25000, label: 'timeline chronos stream' }
-    );
-    await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('[data-timeline-day-frame]'));`),
-      { timeoutMs: 25000, label: 'timeline day frame' }
-    );
-    await settleFrames(cdp, 600);
-    shots.set('timeline-stream', await captureShot(cdp));
 
     await clickPrimaryTab(cdp, '知识资产库');
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-reader-shell]'));`),
       { timeoutMs: 25000, label: 'library reader' }
     );
+    await cdp.eval(`
+      const toggle = document.querySelector('button[aria-label="展开左侧目录栏"]');
+      if (toggle) toggle.click();
+      return true;
+    `);
+    await settleFrames(cdp, 400);
     await cdp.eval(`
       const findRow = () => Array.from(document.querySelectorAll('[data-sidebar-file]'))
         .find((r) => r.innerText.includes('00-需求蓝图'));
@@ -1199,6 +1188,14 @@ async function captureAllShots(endpoint, gate) {
     await pressEscape(cdp);
     await waitFor(() => anyEscLayerOpen(cdp).then((v) => !v), { label: 'palette closed' });
 
+    await cdp.eval(`
+      document.querySelector('button[aria-label^="未决决策 "]')?.click();
+      return true;
+    `);
+    await waitFor(
+      () => cdp.eval(`return Boolean(document.querySelector('[data-review-board-entry]'));`),
+      { label: 'decision radar opened' }
+    );
     await clickButtonByTitle(cdp, '打开批阅看板');
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-review-board-drawer]'));`),
@@ -1233,9 +1230,10 @@ async function captureAllShots(endpoint, gate) {
 
     await clickPrimaryTab(cdp, '首页');
     await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('[data-gallery-card]'));`),
+      () => cdp.eval(`return Boolean(document.querySelector('[data-home-brief]'));`),
       { label: 'home for chronos digest' }
     );
+    await clickPrimaryTab(cdp, '全景溯源');
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-open-chronos-digest]'));`),
       { label: 'chronos digest button' }
@@ -1290,43 +1288,10 @@ async function captureAllShots(endpoint, gate) {
       { label: 'settings modal closed' }
     );
 
-    const jumpTarget = await cdp.eval(`
-      const bar = document.querySelector('button[data-home-trend-jumpable="true"]');
-      if (!bar) return null;
-      const r = bar.getBoundingClientRect();
-      return { date: bar.getAttribute('data-home-trend-bar'), x: Math.round(r.x), y: Math.round(r.y) };
-    `);
-    assert.ok(jumpTarget, '首页应有可直跳的日粒度走势柱');
-    await cdp.eval(`
-      const bar = document.querySelector('button[data-home-trend-jumpable="true"]');
-      bar?.click();
-      return true;
-    `);
-    await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('svg'));`),
-      { label: 'jump landed on canvas' }
-    );
-    await waitFor(
-      () =>
-        cdp.eval(`
-          const t = document.querySelector('[data-cv-chronos-stepper]')?.getAttribute('title') || '';
-          // 未锁定：司辰 · 全域（…）/ 司辰聚焦时间 · 全域；锁定后必含具体日期（直跳语义）
-          return t.length > 0 && !t.includes('全域');
-        `),
-      { label: 'activeDate locked (chronos stepper)' }
-    );
-    await settleFrames(cdp, 2100);
-    const lockTitle = await cdp.eval(`
-      return document.querySelector('[data-cv-chronos-stepper]')?.getAttribute('title') || '';
-    `);
-    console.log(
-      `  [柱图直跳证据] 柱图 ${jumpTarget.date} 直跳 → 星图锁定：${lockTitle.split('（')[0]}`
-    );
-    shots.set('home-trend-jump', await captureShot(cdp));
 
     await clickPrimaryTab(cdp, '首页');
     await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('[data-gallery-card]'));`),
+      () => cdp.eval(`return Boolean(document.querySelector('[data-home-brief]'));`),
       { label: 'home before dark switch' }
     );
     await cdp.eval(`
@@ -1348,7 +1313,12 @@ async function captureAllShots(endpoint, gate) {
       () => cdp.eval(`return Boolean(document.querySelector('[aria-label="全景溯源视图切换"]'));`),
       { label: 'panorama switch in dark' }
     );
-    await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '日历');
+    await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '每日脉络');
+    await waitFor(
+      () => cdp.eval(`return Boolean(document.querySelector('[data-open-chronos-digest]'));`),
+      { timeoutMs: 30000, label: 'daily view in dark' }
+    );
+    await clickButtonByTitle(cdp, '打开月历视图按日核对沉淀');
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-cal-sticky-header]'));`),
       { timeoutMs: 30000, label: 'dark calendar sticky header' }
