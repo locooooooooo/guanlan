@@ -103,7 +103,7 @@ export const InitiativeCandidatePanel: React.FC<InitiativeCandidatePanelProps> =
   if (active.length === 0) {
     return (
       <div className="px-3 py-2 text-[length:var(--text-micro)] text-[color:var(--ink-soft)]">
-        暂无候选事项——多信号编织器会在对账后自动发现跨目录的隐式事项。
+        暂无跨文档关联事项。
       </div>
     );
   }

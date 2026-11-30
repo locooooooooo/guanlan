@@ -27,7 +27,7 @@ export interface MountedFolderNode {
 }
 
 export const SIDEBAR_WIDTH_MIN = 220;
-export const SIDEBAR_WIDTH_MAX = 480;
+export const SIDEBAR_WIDTH_MAX = 420;
 export const SIDEBAR_WIDTH_DEFAULT = 264;
 
 const SIDEBAR_PREFS_KEY = 'guanlan.sidebarPrefs.v1';

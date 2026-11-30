@@ -1,6 +1,6 @@
 
 import React, { useMemo, useState } from 'react';
-import { ImageOff } from 'lucide-react';
+import { Check, Copy, ImageOff } from 'lucide-react';
 import { formatOfficeAnchorLabel } from '../../utils/officeAnchor';
 import { formatPdfAnchorLabel } from '../../utils/pdfAnchor';
 import {
@@ -19,6 +19,7 @@ import type { ReaderAnnotation } from '../../utils/readerAnnotations';
 import type { FileRecord } from '../../types/guanlan';
 import { tokenizeCodeLines } from '../../utils/codeSyntax';
 import { revisionRawUrl } from '../../services/workspaceClient';
+import { copyTextWithDesktopFallback } from '../../services/desktopBridge';
 import { ImageLightbox } from '../ImageLightbox';
 
 function resolveMarkdownImage(
@@ -130,6 +131,70 @@ const CODE_TOKEN_CLASS: Record<string, string> = {
   type: 'text-[color:var(--accent-wave)]',
   attr: 'text-[color:var(--accent-iris-ink)]',
 };
+
+function CodeBlockView({
+  text,
+  lang,
+  paperLightMode,
+}: {
+  text: string;
+  lang?: string;
+  paperLightMode: boolean;
+}): React.ReactElement {
+  const [copied, setCopied] = useState(false);
+  const tokenized = useMemo(() => (lang ? tokenizeCodeLines(text, lang) : null), [text, lang]);
+  return (
+    <div className="group/code relative" data-code-block-lang={lang}>
+      <button
+        type="button"
+        onClick={() => {
+          void copyTextWithDesktopFallback(text).then((ok) => {
+            if (!ok) return;
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+        title="复制这段代码"
+        className={`absolute right-2 top-2 z-10 inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10.5px] leading-none backdrop-blur transition-all ${
+          copied
+            ? 'border-[color:var(--sem-memory)] bg-[color:color-mix(in_srgb,var(--sem-memory)_18%,transparent)] text-[color:var(--sem-memory-ink)] opacity-100'
+            : paperLightMode
+              ? 'border-[#DDD9CF]/70 bg-white/75 text-[#8A857C] opacity-60 hover:opacity-100'
+              : 'border-white/10 bg-black/25 text-[#A5A9BC] opacity-60 hover:opacity-100'
+        }`}
+      >
+        {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+        <span>{copied ? '已复制' : lang || '复制'}</span>
+      </button>
+      <pre
+        className={`p-4 rounded-lg font-mono text-[13px] leading-[1.6] overflow-x-auto border ${
+          paperLightMode
+            ? 'bg-[#F0EEE6] text-[#1F1E1D] border-[#DDD9CF]'
+            : 'bg-[#262524] text-[#C9C5BD] border-[#383633]'
+        }`}
+      >
+        <code>
+          {tokenized
+            ? tokenized.map((line, li) => (
+                <React.Fragment key={li}>
+                  {line.tokens.map((tok, ti) => (
+                    <span
+                      key={ti}
+                      data-code-token={tok.kind}
+                      className={CODE_TOKEN_CLASS[tok.kind] ?? ''}
+                    >
+                      {tok.text}
+                    </span>
+                  ))}
+                  {li < tokenized.length - 1 ? '\n' : null}
+                </React.Fragment>
+              ))
+            : text}
+        </code>
+      </pre>
+    </div>
+  );
+}
 
 interface ReaderRenderInputs {
   paperLightMode: boolean;
@@ -433,40 +498,16 @@ export function useReaderRender({
 
   const renderMarkdownBlock = (block: MarkdownBlock): React.ReactNode => {
     switch (block.kind) {
-      case 'code': {
-        const tokenized = block.lang ? tokenizeCodeLines(block.text, block.lang) : null;
+      case 'code':
         return wrapLine(
           block.line,
-          <pre
-            data-code-block-lang={block.lang}
-            className={`p-4 rounded-lg font-mono text-[13px] leading-[1.6] overflow-x-auto border ${
-              paperLightMode
-                ? 'bg-[#F0EEE6] text-[#1F1E1D] border-[#DDD9CF]'
-                : 'bg-[#262524] text-[#C9C5BD] border-[#383633]'
-            }`}
-          >
-            <code>
-              {tokenized
-                ? tokenized.map((line, li) => (
-                    <React.Fragment key={li}>
-                      {line.tokens.map((tok, ti) => (
-                        <span
-                          key={ti}
-                          data-code-token={tok.kind}
-                          className={CODE_TOKEN_CLASS[tok.kind] ?? ''}
-                        >
-                          {tok.text}
-                        </span>
-                      ))}
-                      {li < tokenized.length - 1 ? '\n' : null}
-                    </React.Fragment>
-                  ))
-                : block.text}
-            </code>
-          </pre>,
+          <CodeBlockView
+            text={block.text}
+            lang={block.lang}
+            paperLightMode={paperLightMode}
+          />,
           block.excerpt
         );
-      }
 
       case 'table':
         return wrapLine(

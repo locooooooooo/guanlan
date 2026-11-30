@@ -331,7 +331,7 @@
 @keyframes glx-view-enter {
   from {
     opacity: 0;
-    transform: translateY(7px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -340,7 +340,7 @@
 }
 
 .glx-view-enter {
-  animation: glx-view-enter var(--dur-3) var(--ease-spring) both;
+  animation: glx-view-enter var(--dur-1) var(--ease-spring) both;
 }
 
 /* 3.14 日历热力格与胶囊波浪弹出（窗口切换 / 筛选切换时按 --glx-cell-idx 顺序涟漪入场） */

@@ -795,7 +795,7 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
       onOpenPanorama: () => {},
     })
   );
-  assert.ok(quietHomeHtml.includes('全部已定案，当前无阻塞'), '0 项待拍板时采用冷静语义文案');
+  assert.ok(quietHomeHtml.includes('全部已定案，✓ 当前无阻塞卡点'), '0 项待拍板时采用冷静语义文案');
   assert.ok(quietHomeHtml.includes('生效原则'), '记忆卡头部保留生效原则计数');
 });
 
