@@ -466,7 +466,7 @@ export function useWorkspaceStore() {
   const [historyFileId, setHistoryFileId] = useState<string>('');
 
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
-  const [panoramaMode, setPanoramaMode] = useState<PanoramaMode>('canvas');
+  const [panoramaMode, setPanoramaMode] = useState<PanoramaMode>('list');
   const portholeRef = useRef<HTMLDivElement>(null);
   const handleCanvasThemeChange = (next: CanvasTheme) => {
     if (next === getCanvasTheme()) return;
