@@ -10,7 +10,7 @@ import { ScrollArea } from './scroll-area';
 /**
  * 观澜 · Sheet 悬浮/贴边抽屉原语（基于 @base-ui/react/dialog，对齐 coss.com/ui）。
  * 重点支持 variant="inset"（sm:p-4 + sm:rounded-2xl 悬浮圆角抽屉，优雅承接阅读与存档、
- * 批阅看板、文件历史与司辰手记抽屉）。
+ * 批阅看板、文件历史与项目日志抽屉）。
  */
 export const Sheet = SheetPrimitive.Root;
 export const SheetPortal = SheetPrimitive.Portal;

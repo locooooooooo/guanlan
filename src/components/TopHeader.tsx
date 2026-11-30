@@ -2,11 +2,9 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ChevronDown,
   ClipboardCopy,
-  ClipboardList,
   FileText,
   FolderOpen,
   FolderPlus,
-  HelpCircle,
   Loader2,
   Lock,
   Monitor,
@@ -70,7 +68,6 @@ interface TopHeaderProps {
   decisions: DecisionAssertion[];
   decisionsUnresolvedTotal?: number | null;
   onOpenDecision: (decisionId: string, targetEvidence?: DecisionSourceEvidence) => void;
-  onCopyHandoff?: () => void | Promise<boolean>;
   onQuickResolved?: (p: {
     decisionId: string;
     fileId: string;
@@ -142,7 +139,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   decisionsUnresolvedTotal,
   onOpenDecision,
   onQuickResolved,
-  onCopyHandoff,
   openSignal,
   config,
   dataSource,
@@ -1060,18 +1056,31 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
             </div>
 
-            {onCopyHandoff && (
-              <Button
-                variant="secondary"
-                size="sm"
-                data-topheader-handoff=""
-                onClick={() => void onCopyHandoff()}
-                title="把本轮已拍板决定、纠偏批注、现行记忆与剩余卡点打包成增量任务单（⌘/Ctrl+Shift+C）"
-                className="whitespace-nowrap"
-              >
-                <span>交棒</span>
-              </Button>
-            )}
+            <Button
+              variant={contextBasketCount > 0 ? 'primary' : 'secondary'}
+              size="sm"
+              data-topheader-handoff=""
+              onClick={onOpenContextDrawer}
+              title={`交棒给智能体：打开证据篮组装上下文${
+                contextBasketCount > 0 ? `（已收集 ${contextBasketCount} 条）` : ''
+              }；⌘/Ctrl+Shift+C 可直接复制增量任务单`}
+              className="whitespace-nowrap"
+            >
+              <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
+              <span>交棒</span>
+              {contextBasketCount > 0 && (
+                <span
+                  key={basketPulseSeq > 0 ? `basket-pulse-${basketPulseSeq}` : 'basket-static'}
+                  data-context-basket-badge=""
+                  aria-label={`已收集 ${contextBasketCount} 条上下文`}
+                  className={`rounded-full bg-white/20 dark:bg-black/14 px-1.5 py-px font-mono text-[10px] leading-none font-semibold tabular-nums ${
+                    basketPulseSeq > 0 ? 'glx-badge-pop' : ''
+                  }`}
+                >
+                  {contextBasketCount}
+                </span>
+              )}
+            </Button>
 
             {activeTab === 'library' && (
               <FilterDropdown
@@ -1089,26 +1098,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 onOpenDecision={onOpenDecision}
                 onQuickResolved={onQuickResolved}
                 openSignal={openSignal}
+                onOpenReviewBoard={onOpenReviewBoard}
+                reviewBoardAttentionCount={reviewBoardAttentionCount}
               />
-            )}
-
-            {onOpenReviewBoard && (
-              <Button
-                variant={reviewBoardAttentionCount > 0 ? 'secondary' : 'ghost'}
-                size="sm"
-                onClick={onOpenReviewBoard}
-                data-topheader-review-board=""
-                title="打开批阅看板（人工拍板与智能体回执分流）"
-                className="cursor-pointer !h-7 !px-2 !gap-1 whitespace-nowrap"
-              >
-                <ClipboardList className="w-3.5 h-3.5 text-[color:var(--stage-ink-decision)] shrink-0" />
-                <span>批阅</span>
-                {reviewBoardAttentionCount !== undefined && reviewBoardAttentionCount > 0 && (
-                  <span className="rounded-full bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_18%,transparent)] px-1.5 py-px font-mono text-[10px] leading-none font-semibold tabular-nums text-[color:var(--stage-ink-decision-text)]">
-                    {reviewBoardAttentionCount}
-                  </span>
-                )}
-              </Button>
             )}
           </div>
 
@@ -1142,35 +1134,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 />
               )}
 
-            <Button
-              variant={contextBasketCount > 0 ? 'primary' : 'ghost'}
-              size="sm"
-              onClick={onOpenContextDrawer}
-              aria-label={`证据篮（已收集 ${contextBasketCount} 条上下文）`}
-              title={`证据篮（已收集 ${contextBasketCount} 条上下文）`}
-              className={`cursor-pointer !h-7 whitespace-nowrap ${
-                contextBasketCount > 0 ? '!px-2 !gap-1' : '!w-7 !px-0 justify-center'
-              }`}
-            >
-              <ClipboardCopy
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  contextBasketCount > 0 ? 'text-current' : 'text-[color:var(--ink-soft)]'
-                }`}
-              />
-              <span className={contextBasketCount > 0 ? '' : 'sr-only'}>证据篮</span>
-              {contextBasketCount > 0 && (
-                <span
-                  key={basketPulseSeq > 0 ? `basket-pulse-${basketPulseSeq}` : 'basket-static'}
-                  data-context-basket-badge=""
-                  aria-label={`已收集 ${contextBasketCount} 条上下文`}
-                  className={`rounded-full bg-white/20 dark:bg-black/14 px-1.5 py-px font-mono text-[10px] leading-none font-semibold tabular-nums ${
-                    basketPulseSeq > 0 ? 'glx-badge-pop' : ''
-                  }`}
-                >
-                  {contextBasketCount}
-                </span>
-              )}
-            </Button>
 
             <Group
               aria-label="外观与系统工具"
@@ -1196,17 +1159,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 )}
               </button>
               <div className="relative flex h-full items-center" ref={helpRootRef}>
-                <button
-                  type="button"
-                  aria-label="帮助"
-                  title="模型、工作区快照与快捷键速查 (?)"
-                  aria-expanded={isHelpOpen}
-                  onClick={() => setIsHelpOpen((v) => !v)}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[color:var(--ink-soft)] hover:bg-accent hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
-                >
-                  <HelpCircle className="size-3.5" aria-hidden="true" />
-                </button>
-
                 <ShortcutsCheatSheetModal
                   isOpen={isHelpOpen}
                   onClose={() => setIsHelpOpen(false)}

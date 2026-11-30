@@ -102,7 +102,6 @@ function AppContent() {
             blockingCleared: p.blockingCleared,
           })
         }
-        onCopyHandoff={ctx.handleCopyHandoff}
         openSignal={decisionRadarSignal}
         config={config}
         dataSource={dataSource}

@@ -336,7 +336,7 @@ test('司辰信息载体改版：自适应胶囊铭牌、世界坐标纠偏落�
   assert.ok(dropHtml.includes('累计 12 条'));
   assert.ok(dropHtml.includes('架构定版'));
   assert.ok(dropHtml.includes('关闭司辰日期气泡'));
-  assert.ok(dropHtml.includes('查看司辰手记'));
+  assert.ok(dropHtml.includes('查看项目日志'));
 
   const hoverHtml = renderToStaticMarkup(
     React.createElement(GraphHoverPreviewCard, {

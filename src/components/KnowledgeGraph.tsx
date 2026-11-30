@@ -194,10 +194,7 @@ export function EventLevel({ active, frame, trail, root, file, graph, onGo, onBa
          file.format === 'md' && content === undefined ? <p role="status">正在读取文内事件…</p> : null}
         <EventTimelineCanvas title={section?.title ?? file.title} subtitle={file.format.toUpperCase() + ' · ' + (section ? '章节' : '文档时间轴')}
           nodes={entries.slice(offset, offset + PAGE_SIZE)} offset={offset} total={entries.length} selected={selectedLine}
-          links={linked} onSelect={select} onLink={goLink} onNext={() => {
-            if (selectedIndex < entries.length - 1 || nextPhase) step(1);
-            else if (linked[0]) goLink(linked[0].fileId);
-          }} onRead={openText} active={active}/>
+          links={linked} onSelect={select} onLink={goLink} onRead={openText}/>
         {entries.length > PAGE_SIZE && <div className="event-paging">
           <button disabled={!page} onClick={() => setPage(page - 1)}>上一组</button>
           <span>{offset + 1}–{Math.min(entries.length, offset + PAGE_SIZE)} / {entries.length}</span>

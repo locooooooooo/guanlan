@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { WorkspaceConfig } from '../types/guanlan';
+import { compactHomePath } from '../utils/displayPath';
 import {
   diagnosticZipDownloadUrl,
   exportDiagnosticZip,
@@ -299,6 +300,34 @@ export const StorageUsageSection: React.FC<StorageUsageSectionProps> = ({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-emerald-200/70 bg-emerald-50/50 px-3 py-2 dark:border-emerald-900/50 dark:bg-emerald-950/25">
+            <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[1.5] text-emerald-800 dark:text-emerald-200">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                快照 SHA-256 完整性守护可用 · 铁律与引用锚定的快照永久豁免瘦身
+                {integrityReport ? ` · 本次校验：${summarizeIntegrityReport(integrityReport).headline}` : ''}
+              </span>
+            </span>
+            <button
+              type="button"
+              disabled={integrityLoading}
+              onClick={() => void handleVerifyIntegrity()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-card/80 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50 motion-safe:transition-colors"
+            >
+              <RefreshCw className={`w-3 h-3 ${integrityLoading ? 'animate-spin' : ''}`} />
+              <span>{integrityLoading ? '正在逐份验算…' : '运行全量校验'}</span>
+            </button>
+          </div>
+
+          <details data-storage-advanced="" className="group pt-3 border-t border-border/75">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[11.5px] font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <span>高级阈值与存储诊断</span>
+              <span className="font-mono text-[10px] opacity-70">
+                {sortedFormats.length} 种扩展名 · 三档配额 · 瘦身与导出
+              </span>
+            </summary>
+
+            <div className="pt-3 space-y-3">
           {stats.by_class.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-[11px] font-medium text-muted-foreground">
@@ -348,7 +377,7 @@ export const StorageUsageSection: React.FC<StorageUsageSectionProps> = ({
                 className="pl-5 font-mono text-[10px] text-muted-foreground truncate"
                 title={stats.data_dir_path}
               >
-                存储位置：{stats.data_dir_path}
+                存储位置：{compactHomePath(stats.data_dir_path)}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -391,20 +420,9 @@ export const StorageUsageSection: React.FC<StorageUsageSectionProps> = ({
           </form>
 
           <div className="pt-3 border-t border-border/75 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>快照 SHA-256 完整性校验与铁律保护瘦身</span>
-              </div>
-              <button
-                type="button"
-                disabled={integrityLoading}
-                onClick={() => void handleVerifyIntegrity()}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50 motion-safe:transition-colors"
-              >
-                <RefreshCw className={`w-3 h-3 ${integrityLoading ? 'animate-spin' : ''}`} />
-                <span>{integrityLoading ? '正在逐份验算 SHA-256…' : '全量 SHA-256 校验'}</span>
-              </button>
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>快照 SHA-256 完整性校验与铁律保护瘦身</span>
             </div>
 
             {integrityError && (
@@ -544,6 +562,8 @@ export const StorageUsageSection: React.FC<StorageUsageSectionProps> = ({
               )}
             </div>
           </div>
+            </div>
+          </details>
 
           <div className="pt-3 border-t border-border/75 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-[10px] border border-border/75 bg-muted/35 p-3 space-y-2">
@@ -585,7 +605,7 @@ export const StorageUsageSection: React.FC<StorageUsageSectionProps> = ({
                 <div className="rounded bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1.5 font-mono text-[10px] text-emerald-900 dark:text-emerald-200 break-all">
                   已导出 {exportReceipt.files_count} 文件 / {exportReceipt.events_count} 事件 /{' '}
                   {exportReceipt.decisions_count} 决定 / {exportReceipt.snapshots_exported} 份快照（
-                  {formatByteSize(exportReceipt.total_bytes)}）→ {exportReceipt.output_dir}
+                  {formatByteSize(exportReceipt.total_bytes)}）→ {compactHomePath(exportReceipt.output_dir)}
                 </div>
               )}
             </div>
@@ -621,7 +641,7 @@ export const StorageUsageSection: React.FC<StorageUsageSectionProps> = ({
                 <div className="rounded bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1.5 font-mono text-[10px] text-emerald-900 dark:text-emerald-200 break-all">
                   已生成 {diagReceipt.entries_count} 项（{formatByteSize(diagReceipt.size_bytes)} · 脱敏{' '}
                   {diagReceipt.redactions_applied} 处 · 完整性 {diagReceipt.integrity_ok ? 'PASS' : 'FAIL'}）→{' '}
-                  {diagReceipt.zip_path}
+                  {compactHomePath(diagReceipt.zip_path)}
                 </div>
               )}
             </div>

@@ -107,7 +107,7 @@
 - **快到看不见的等待等于没有反馈。** 切换请求几十毫秒就返回时，过渡条会只闪一帧，用户看到的是「闪了一下」而不是「正在切换」。切换期间的状态要有最短可见时长（观澜取 400 毫秒），请求慢时按实际耗时走。来源：2026-11-27 实现切换过渡条时的取舍；`src/utils/projectSwitchFeedback.ts` 的 `remainingProjectSwitchFeedbackMs`。
 - **界面诊断先对当前 `HEAD` 复一次，再动手。** 录屏或截图里的问题可能已经在后续提交里修过；照着旧描述改，会推翻已有的、带回归测试的修复，或去删一个已经不存在的东西。做法：每条诊断先在源码里定位并跑一次 SSR 或截图，确认症状仍在，再写测试。证据：2026-11-30 按一段 75 秒录屏做减负，六组问题里「底部常驻悬浮岛」「源码无语法高亮」「首页四枚快捷入口」在当前 `HEAD` 已经不存在（悬浮岛已无该文案，`NonLegacyFilePreviewPanel` 已接 `tokenizeCodeLines`，首页只剩三枚按钮）；照描述去改会误删真实能力。
 - **合并「重复按钮」之前先核对载荷。** 同一个抽屉底部的「生成结构化 Prompt」与「一键复制上下文清单」看似两个动作，实际都调 `copyWithFeedback(unifiedExportText, …)`，是同一个载荷的两个按钮；而顶栏「交棒」复制的是 `handoffPackage` 的增量任务单，和证据篮的上下文清单不是一回事。先读处理函数、比对载荷，再决定删哪一个；删错就是把一种输出从界面上抹掉。来源：2026-11-30 交棒抽屉收口；`AgentContextDrawer.tsx` 的 `handleCopy` 与 `useWorkspaceStore.handleCopyHandoff`。
-- **单行优先时，时间可以收成悬浮说明，但不能无声消失。** 阅读页顶栏锁单行后，≤980px 会隐藏文档日期胶囊；同一条日期必须同时写进版本轴悬浮说明，正常宽度仍常驻首屏。来源：2026-11-30 顶栏减负对 2026-11-25「判断材料新鲜度的时间要在首屏可见」的窄宽让步；`readerChromeSections.tsx` 的 `buildReaderDocTimeView` 与 `.glx-reader-header` 容器查询。
+- **单行优先时，时间可以收成悬浮说明，但不能无声消失。** 阅读页顶栏锁单行后，≤980px 会隐藏文档日期；同一条日期必须同时写进版本轴悬浮说明，正常宽度仍常驻首屏。来源：2026-11-30 顶栏减负对 2026-11-25「判断材料新鲜度的时间要在首屏可见」的窄宽让步；`readerChromeSections.tsx` 的 `buildReaderDocTimeView` 与 `.glx-reader-header` 容器查询。
 
 ## 做对了的例子
 
@@ -128,6 +128,7 @@
   - README 说「外部网络仅在你显式开启 HTML 允许 HTTPS 外链时访问」，但 `index.html` 会从 Google Fonts 加载三款字体，构建产物里也还在。要么去掉外部字体，要么改说明。
   - 安装包里没有随附许可文件：`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。要不要随安装包带上、以什么形式带，由维护者定。安装包按 `embedBootstrapper` 内嵌了 WebView2 引导程序（微软的安装器，约 1.8 MB），它的再分发条款没有核实过。
   - GitHub 上的 `ci` 工作流已停用。它唯一一次运行（`main` 上）五个作业一个都没启动，失败注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式；恢复之前，验证以本地 `npm run gate -- --full` 为准（见[构建与发布](docs/subsystems/release-pipeline.md#ci)）。
+  - **视觉基线脚本停在旧首页结构上。** `scripts/visual-baseline.mjs` 仍在等 `[data-gallery-card]` 与 `button[data-home-trend-jumpable]`，而首页早已改为「今日观澜」三卡结构、没有走势柱；`review-board` 镜头也还在找顶栏单列的「批阅」按钮。直接在 `main` 上跑 `compare` 会在第 2 步超时。修它需要连同首页与顶栏镜头一起改，并重新采集全部基线（当前基线图也早于最近若干次首页改版）。
 - **测试没有真正执行的：** 下面这个在 `npm run gate` 的运行记录里会被点名。CI 的 Rust 作业直接跑 `cargo test`，而 libtest 会截获通过的测试打印的内容，日志里看不到它。
   - `identity_vectors_from_fixture` 在干净 checkout 上跳过，因为 CI 的 Rust 作业不生成夹具。
 - **测试没有隔离真实环境的：** Rust 测试自身不设数据目录，直接跑 `cargo test --workspace` 会写进已安装的观澜正在用的数据目录。`npm run gate` 替 Rust 步骤设好了临时的 `GUANLAN_DATA_DIR`，所以经由门禁跑是安全的；测试代码本身还没有改。

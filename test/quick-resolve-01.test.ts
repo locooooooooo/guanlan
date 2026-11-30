@@ -89,5 +89,6 @@ test('接线（源码级）：首页把 onQuickResolved 一路传到卡片，缺
   const viewsSrc = readSrc('components/app/AppMainViews.tsx');
   assert.ok(viewsSrc.includes('onQuickResolved={(p) =>'), 'AppMainViews 接线（适配 statementId 后转给 store）');
   const appSrc = readSrc('App.tsx');
-  assert.ok(appSrc.includes('onCopyHandoff={ctx.handleCopyHandoff}'), 'App 交棒接线');
+  const modalsSrc = readFileSync(new URL('../src/components/app/AppModalsStack.tsx', import.meta.url), 'utf8');
+  assert.ok(modalsSrc.includes('onCopyHandoff={ctx.handleCopyHandoff}'), '增量任务单复制从顶栏移入交棒抽屉');
 });

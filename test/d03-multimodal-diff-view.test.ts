@@ -305,7 +305,6 @@ test('EventTimelineCanvas 双主题契约：零裸 hex/rgba，容器与空态文
 
   const html = renderToStaticMarkup(
     React.createElement(EventTimelineCanvas, {
-      active: true,
       title: 'spec.pdf',
       subtitle: 'PDF · 文档时间轴',
       nodes: [],
@@ -315,7 +314,6 @@ test('EventTimelineCanvas 双主题契约：零裸 hex/rgba，容器与空态文
       links: [],
       onSelect: () => {},
       onLink: () => {},
-      onNext: () => {},
       onRead: () => {},
     })
   );

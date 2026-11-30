@@ -254,7 +254,7 @@ export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): Link
  * （与旧 wrapLine 第三参逐字一致；h1/hr 无摘录）。
  */
 export type MarkdownBlock =
-  | { kind: 'code'; line: number; text: string; excerpt: string }
+  | { kind: 'code'; line: number; text: string; excerpt: string; lang?: string }
   | {
       kind: 'table';
       line: number;
@@ -291,6 +291,7 @@ export function buildMarkdownBlocks(
 
     if (trimmed.startsWith('```')) {
       const codeStart = lineNum;
+      const fenceInfo = trimmed.slice(3).trim().split(/\s+/)[0] ?? '';
       const codeLines: string[] = [];
       i++;
       while (i < rawLines.length && !rawLines[i].trim().startsWith('```')) {
@@ -303,6 +304,7 @@ export function buildMarkdownBlocks(
         line: codeStart,
         text: codeLines.join('\n'),
         excerpt: codeLines.join(' '),
+        ...(fenceInfo ? { lang: fenceInfo } : {}),
       });
       continue;
     }

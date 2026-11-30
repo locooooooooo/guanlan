@@ -509,26 +509,39 @@
 
 .glx-reader-header {
   min-height: 2.75rem;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
+/* 阅读页顶栏恒定单行：窄宽只按固定优先序让位次级信息，绝不把标题与操作折成两行。
+   让位顺序：变更提示 → 文档日期与专项阶段 → 阅读状态文案（保留 aria-label 与悬浮说明）。 */
 @container reader-shell (max-width: 980px) {
   .glx-reader-header {
-    height: auto;
-    flex-wrap: wrap;
-    row-gap: 0.375rem;
-    padding-top: 0.4375rem;
-    padding-bottom: 0.4375rem;
+    height: 2.75rem;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .glx-reader-header [data-reader-change-notice],
+  .glx-reader-header [data-reader-header-secondary] {
+    display: none;
+  }
+
+  .glx-reader-header [data-reader-read-toggle] > span:not(.sr-only) {
+    display: none;
   }
 
   .glx-reader-header > [data-reader-header-identity] {
-    flex: 1 1 100%;
-    justify-content: space-between;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-start;
   }
 
   .glx-reader-header > [data-reader-header-controls] {
-    flex: 1 1 100%;
-    padding-top: 0.375rem;
-    border-top: 1px solid var(--glass-hairline);
+    flex: 0 0 auto;
+    min-width: 0;
   }
 
   .glx-reader-header [data-reader-header-controls-sep] {
@@ -536,12 +549,14 @@
   }
 
   .glx-reader-header [data-reader-toolbar] {
-    margin-left: auto;
+    margin-left: 0;
   }
 }
 
 @container reader-shell (max-width: 680px) {
   .glx-reader-header [data-reader-doc-time-prefix],
+  .glx-reader-header [data-reader-doc-time],
+  .glx-reader-header [data-reader-initiative-pill],
   .glx-reader-header [data-reader-initiative-name],
   .glx-reader-header [data-reader-initiative-sep] {
     display: none;

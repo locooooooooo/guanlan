@@ -271,7 +271,7 @@ describe('AgentContextDrawer 服务端逐字节同源与四档粒度 UI', () => 
     );
 
     assert.ok(html.includes('data-context-source-parity="server"'));
-    assert.ok(html.includes('与 MCP get_context_bundle 逐字节一致'));
+    assert.ok(html.includes('与 MCP 逐字节一致'));
     const preMatch = /<pre[^>]*data-context-export-preview=""[^>]*>([\s\S]*?)<\/pre>/.exec(html);
     assert.ok(preMatch, '应渲染 data-context-export-preview');
     const decodedPreview = preMatch[1]

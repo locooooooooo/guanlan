@@ -87,7 +87,6 @@ import {
   type GlobalPinnedFile,
   type SidebarTreeSortMode,
 } from '../utils/sidebarTree';
-import { extractCoreSummary } from '../utils/taskPackages';
 import { MountedWorkspacesSection } from './sidebar/MountedWorkspacesSection';
 import {
   SIDEBAR_DENSE_FOLDER_THRESHOLD,
@@ -110,10 +109,6 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
-  PreviewCard,
-  PreviewCardCreateHandle,
-  PreviewCardPopup,
-  PreviewCardTrigger,
   ScrollArea,
   SegmentedControl,
   SegmentedControlItem,
@@ -588,7 +583,6 @@ const SidebarFileLeafImpl: React.FC<{
   rowIdx?: number;
   sharedPrefixLen?: number;
   quickFilter?: string;
-  previewHandle?: ReturnType<typeof PreviewCardCreateHandle<FileRecord>>;
   showFormat?: boolean;
 }> = ({
   file,
@@ -610,7 +604,6 @@ const SidebarFileLeafImpl: React.FC<{
   rowIdx = 0,
   sharedPrefixLen = 0,
   quickFilter = '',
-  previewHandle,
   showFormat = true,
 }) => {
   const uiMeta = formatUiMeta(file.format);
@@ -772,17 +765,6 @@ const SidebarFileLeafImpl: React.FC<{
     </div>
   );
 
-  if (previewHandle && !batchMode) {
-    return (
-      <PreviewCardTrigger<FileRecord>
-        handle={previewHandle}
-        payload={file}
-        delay={250}
-        closeDelay={120}
-        render={rowEl}
-      />
-    );
-  }
   return rowEl;
 };
 const SidebarFileLeaf = React.memo(SidebarFileLeafImpl);
@@ -835,7 +817,6 @@ export const FolderTreeRows: React.FC<{
   onCancelRenameFolder?: () => void;
   mutedFolders?: readonly string[];
   quickFilter?: string;
-  previewHandle?: ReturnType<typeof PreviewCardCreateHandle<FileRecord>>;
   emphasizeUnread?: boolean;
 }> = ({
   nodes,
@@ -878,7 +859,6 @@ export const FolderTreeRows: React.FC<{
   onCancelRenameFolder,
   mutedFolders = [],
   quickFilter = '',
-  previewHandle,
   emphasizeUnread = false,
 }) => (
   <>
@@ -1239,7 +1219,6 @@ export const FolderTreeRows: React.FC<{
                     onCancelRenameFolder={onCancelRenameFolder}
                     mutedFolders={mutedFolders}
                     quickFilter={quickFilter}
-                    previewHandle={previewHandle}
                     emphasizeUnread={emphasizeUnread}
                   />
                   <VirtualFileSlice
@@ -1268,7 +1247,6 @@ export const FolderTreeRows: React.FC<{
                         rowIdx={fileIdx}
                         sharedPrefixLen={siblingPrefixMap?.get(file.title) ?? 0}
                         quickFilter={quickFilter}
-                        previewHandle={previewHandle}
                       />
                     )}
                   />
@@ -1700,7 +1678,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     treeSortMode === 'name' ? 'active7d' : treeSortMode === 'active7d' ? 'unread' : 'name';
   const treeSortLabel =
     treeSortMode === 'name' ? '名称' : treeSortMode === 'active7d' ? '活跃' : '未读';
-  const sidebarPreviewHandle = useMemo(() => PreviewCardCreateHandle<FileRecord>(), []);
 
   const sortedBusinessNodes = useMemo(
     () => sortFolderTreeNodes(businessNodes, treeSortMode, folderActivity),
@@ -3119,7 +3096,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             onCancelRenameFolder={() => setRenamingFolderPath(null)}
                             mutedFolders={mutedFolders}
                             quickFilter={treeQuickFilter}
-                            previewHandle={sidebarPreviewHandle}
                             emphasizeUnread={emphasizeFolderUnread}
                           />
                           {(() => {
@@ -3153,7 +3129,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                     rowIdx={fileIdx}
                                     sharedPrefixLen={rootPrefixMap?.get(file.title) ?? 0}
                                     quickFilter={treeQuickFilter}
-                                    previewHandle={sidebarPreviewHandle}
                                   />
                                 )}
                               />
@@ -3258,7 +3233,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                   onCancelRenameFolder={() => setRenamingFolderPath(null)}
                                   mutedFolders={mutedFolders}
                                   quickFilter={treeQuickFilter}
-                                  previewHandle={sidebarPreviewHandle}
                                   emphasizeUnread={emphasizeFolderUnread}
                                 />
                               )}
@@ -3324,7 +3298,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onCancelRenameFolder={() => setRenamingFolderPath(null)}
                 mutedFolders={mutedFolders}
                 quickFilter={treeQuickFilter}
-                previewHandle={sidebarPreviewHandle}
                 emphasizeUnread={emphasizeFolderUnread}
               />
               {(() => {
@@ -3358,7 +3331,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         rowIdx={fileIdx}
                         sharedPrefixLen={rootPrefixMap?.get(file.title) ?? 0}
                         quickFilter={treeQuickFilter}
-                        previewHandle={sidebarPreviewHandle}
                       />
                     )}
                   />
@@ -3488,7 +3460,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       onCancelRenameFolder={() => setRenamingFolderPath(null)}
                       mutedFolders={mutedFolders}
                       quickFilter={treeQuickFilter}
-                      previewHandle={sidebarPreviewHandle}
                       emphasizeUnread={emphasizeFolderUnread}
                     />
                   )}
@@ -3626,55 +3597,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </div>
         )}
       </div>
-
-      <PreviewCard<FileRecord> handle={sidebarPreviewHandle}>
-        {({ payload }) => {
-          if (!payload) return null;
-          const uiMeta = formatUiMeta(payload.format);
-          const latestRev =
-            payload.revisions.find((r) => r.revision_id === payload.current_revision_id) ??
-            payload.revisions[0];
-          const summary =
-            latestRev?.summaryNote?.trim() || extractCoreSummary(payload)?.trim() || '暂无摘要';
-          const unreadInfo = hasUnreadChanges(payload, readingStates[payload.file_id]);
-          const updatedText = latestRev?.source_time
-            ? latestRev.source_time.slice(0, 10)
-            : latestRev?.observed_at
-              ? formatRelativeObservedAt(latestRev.observed_at)
-              : '';
-          return (
-            <PreviewCardPopup side="right" align="center" sideOffset={10} data-sidebar-preview-card="">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-semibold text-[12.5px] text-foreground leading-snug line-clamp-2">
-                    {payload.title}
-                  </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-muted-foreground truncate">
-                    {payload.relative_path}
-                  </div>
-                </div>
-                <Badge variant="secondary" size="sm" className="font-mono text-[9.5px] shrink-0">
-                  {uiMeta.label}
-                </Badge>
-              </div>
-              <p className="text-[11.5px] leading-relaxed text-muted-foreground line-clamp-3">
-                {summary}
-              </p>
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-border text-[10px] font-mono text-muted-foreground tabular-nums">
-                <span className="flex items-center gap-1.5">
-                  {latestRev ? <span>v{latestRev.versionNumber || 1}</span> : null}
-                  {unreadInfo.isUnread && (
-                    <Badge variant="warning" size="sm" className="text-[9px] h-4 px-1">
-                      未读
-                    </Badge>
-                  )}
-                </span>
-                {updatedText && <span>{updatedText}</span>}
-              </div>
-            </PreviewCardPopup>
-          );
-        }}
-      </PreviewCard>
     </aside>
   );
 };

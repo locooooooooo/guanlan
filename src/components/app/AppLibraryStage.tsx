@@ -1,5 +1,5 @@
 
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -67,6 +67,7 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
   const zenSidebarRestoreRef = useRef<boolean | null>(null);
   const handleZenModeChange = (nextZen: boolean) => {
     if (nextZen) {
+      inspectorSidebarRestoreRef.current = false;
       if (zenSidebarRestoreRef.current === null) {
         zenSidebarRestoreRef.current = Boolean(dirShell.sidebarCollapsed);
       }
@@ -79,6 +80,26 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
     zenSidebarRestoreRef.current = null;
     if (restore !== null) dirShell.setSidebarCollapsed(restore);
   };
+
+  const inspectorSidebarRestoreRef = useRef(false);
+  const wasInspectorOpenRef = useRef(false);
+  useEffect(() => {
+    const opened = libraryInspectorOpen && !wasInspectorOpenRef.current;
+    const closed = !libraryInspectorOpen && wasInspectorOpenRef.current;
+    wasInspectorOpenRef.current = libraryInspectorOpen;
+    if (opened) {
+      const narrow = typeof window !== 'undefined' && window.innerWidth < 1536;
+      if (narrow && !isMobileRightOpen && !dirShell.sidebarCollapsed) {
+        inspectorSidebarRestoreRef.current = true;
+        dirShell.setSidebarCollapsed(true);
+      }
+      return;
+    }
+    if (closed && inspectorSidebarRestoreRef.current) {
+      inspectorSidebarRestoreRef.current = false;
+      dirShell.setSidebarCollapsed(false);
+    }
+  }, [libraryInspectorOpen, isMobileRightOpen, dirShell.sidebarCollapsed, dirShell.setSidebarCollapsed]);
 
   const handleOpenTimeMachine = () => {
     setEventTrail((prev) =>

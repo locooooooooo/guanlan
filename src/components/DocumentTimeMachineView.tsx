@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { CSSProperties } from 'react';
 import * as d3 from 'd3';
 import { ArrowLeft, BookOpen, ChevronRight, Loader2, Minus, PanelRightClose, PanelRightOpen, Plus, RotateCcw, Sparkles } from 'lucide-react';
-import { ChronosMascotNode } from './ChronosMascotNode';
 import type { EventFrame } from './KnowledgeGraph';
 import { documentLinks } from '../utils/documentLinks';
 import {
@@ -118,6 +116,8 @@ const REF_Y0 = 344;
 
 /** 画布 viewBox 高（与 <svg viewBox="0 0 794 640"> 保持一致） */
 export const MACHINE_VIEW_H = 640;
+/** 单版本基线画布：只有一个版本时裁掉下方空白，不铺满 640。 */
+export const MACHINE_SINGLE_VIEW_H = 300;
 const TRUNK_END_MARGIN = 26;
 const MACHINE_BOTTOM_PAD = 18;
 
@@ -265,8 +265,6 @@ export function versionRelativeLabel(anchorAt: string, nowMs: number): string {
   return dateOnly ? ymd : `${ymd} ${hhmm}`;
 }
 
-/** 司辰基准纵坐标（与既有 <g transform="translate(55 140)"> 同值） */
-export const CHRONOS_BASE_Y = 140;
 /** 司辰跟随阻尼系数：位移按比例收敛，长链时不甩出视口 */
 export const CHRONOS_FOLLOW_DAMPING = 0.28;
 /** 司辰跟随硬上限：左栏上游依据卡自 REF_Y0(344) 起，司辰底缘不得越界压盖 */
@@ -352,7 +350,6 @@ export function DocumentTimeMachineView({
   const hostRef = useRef<HTMLElement>(null);
   const [scale, setScale] = useState(1);
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
-  const [hover, setHover] = useState(false);
   const position = (key: string, x: number, y: number) => positions[key] ?? { x, y };
 
   const handleMachineThemeChange = (next: CanvasTheme) => {
@@ -714,31 +711,17 @@ export function DocumentTimeMachineView({
     if (target) onGo(target);
   };
 
-  const cycleToNext = () => {
-    if (!chain.length) return;
-    const index = chain.findIndex((node) => node.revisionId === selectedId);
-    const next = chain[(index + 1) % chain.length] ?? chain[0];
-    setSelectedId(next.revisionId);
-  };
   const selectedDeltaStat = selectedNode ? chapterDeltaOf(selectedNode.revisionId) : undefined;
   const selectedDelta = selectedDeltaStat
     ? computeVersionDeltaBar(selectedDeltaStat.added, selectedDeltaStat.removed)
     : null;
   const deltaTag = selectedDelta?.hasData ? ` · ${selectedDelta.label}` : '';
-  const mascotCaption = !selectedNode ? '版本时光机'
-    : selView.state === 'unavailable' || selView.state === 'prev-unavailable' ? '差异不可用'
-    : selView.state === 'pending' ? '读取差异中…'
-    : selView.state === 'baseline' ? `初始基线 · ${isMd ? selView.sections.length + ' 个章节' : '暂无上一版可对比'}`
-    : selView.state === 'ready' ? multimodalCaption(paneModel, selectedNode.seq)
-    : isMd ? `v${selectedNode.seq}${deltaTag} · ${selView.changes.length} 章变更`
-    : `v${selectedNode.seq}${deltaTag} · 差异就绪`;
 
   const nodeY = (index: number) => timeMachineNodeY(index, chain.length);
   const trunkEnd = timeMachineTrunkEnd(chain.length);
   const trunkPath = `M ${TRUNK_X} ${TRUNK_TOP_Y} Q ${TRUNK_X - 8} ${TRUNK_CTRL_Y} ${TRUNK_X} ${trunkEnd}`;
   const selIndex = selectedNode ? chain.findIndex((node) => node.revisionId === selectedNode.revisionId) : -1;
   const selY = selIndex >= 0 ? nodeY(selIndex) : NODE_Y0;
-  const chronosOffset = chronosFollowOffsetY(selY);
   const refSlotStart: number[] = [];
   {
     let slot = 0;
@@ -860,7 +843,7 @@ export function DocumentTimeMachineView({
         <div className="event-plot" data-machine-left-min-width="360">
           <svg
             ref={svgRef}
-            viewBox="0 0 794 640"
+            viewBox={`0 0 ${MACHINE_VIEW_W} ${chain.length <= 1 ? MACHINE_SINGLE_VIEW_H : MACHINE_VIEW_H}`}
             preserveAspectRatio="xMidYMid meet"
             className="event-svg"
             aria-label="文档版本时光机画布"
@@ -1055,20 +1038,6 @@ export function DocumentTimeMachineView({
                 renderRefGroup(group, REF_Y0 + refSlotStart[gi] * REF_GAP))}
               {outbound === null &&
                 <text x={REF_X} y={REF_TITLE_Y} style={{ fill: MUTED_COLOR }} fontSize={11} fontFamily="var(--font-mono)">引用解析需先读取选中版正文…</text>}
-
-              <text x={57} y={306} style={{ fill: MUTED_COLOR }} fontSize={9.5} fontFamily="var(--font-mono)">点击切到下一版本</text>
-              <g transform={`translate(55 ${CHRONOS_BASE_Y})`}>
-                <g className="glx-axis-follow"
-                  style={{ '--glx-follow-y': `${chronosOffset}px` } as CSSProperties}>
-                  <g transform="scale(.86)">
-                    <circle cx={68} cy={64} r={62} className="glx-machine-flow-pulse"
-                      key={selectedId ?? 'none'} />
-                    {active && <ChronosMascotNode x={0} y={0} isHovered={hover} isSelected={false} activeTimeSlice="all"
-                      caption={mascotCaption} onClickCycleTime={cycleToNext}
-                      onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}/>}
-                  </g>
-                </g>
-              </g>
             </g>
           </svg>
           <div className="event-zoom">

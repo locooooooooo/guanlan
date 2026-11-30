@@ -402,7 +402,7 @@ test('pickHomeCoverSvgCandidates：每包至多一份、总量封顶、跳过已
   assert.deepEqual(pickHomeCoverSvgCandidates(packages, fileById, 0), [], 'limit 为 0 时返回空');
 });
 
-test('SSR：首页渲染晨报、三张递进主卡与阶段健康度，单栏无走势无驾驶舱', () => {
+test('SSR：首页渲染晨报与三张递进主卡，无阶段目录时不挂五阶段分布', () => {
   const files = [makeFile('a', 'docs/方案/a.md', 'md'), makeFile('b', 'docs/方案/b.md', 'md')];
   const html = renderToStaticMarkup(
     React.createElement(HomeView, {
@@ -410,7 +410,6 @@ test('SSR：首页渲染晨报、三张递进主卡与阶段健康度，单栏�
       events: [],
       decisions: [],
       onOpenDoc: () => {},
-      onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })
   );
@@ -421,7 +420,7 @@ test('SSR：首页渲染晨报、三张递进主卡与阶段健康度，单栏�
   assert.ok(html.includes('data-brief-card="decision"'), '待你拍板卡挂载');
   assert.ok(html.includes('data-brief-card="iteration"'), '智能体每日迭代卡挂载');
   assert.ok(html.includes('data-brief-card="memory"'), '项目长期记忆卡挂载');
-  assert.ok(html.includes('data-home-stage-flow'), '阶段健康度细行挂载');
+  assert.equal(html.includes('data-home-stage-flow'), false, 'docs/方案 这类普通文档目录不冒充五阶段专项，分布细行不挂载');
   assert.ok(!html.includes('data-home-visual-cockpit'), '态势驾驶舱撤下');
   assert.ok(!html.includes('data-home-trend'), '走势图撤下');
   assert.ok(!html.includes('data-project-card'), '多项目工作台矩阵撤下（切换走顶栏下拉）');

@@ -121,7 +121,6 @@ test('多状态诚实呈现：HomeView 错误态绝不伪装空态，LeftSidebar
       dataError: '读服务暂时不可用（503）',
       onRetryConnection: () => {},
       onOpenDoc: () => {},
-      onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })
   );

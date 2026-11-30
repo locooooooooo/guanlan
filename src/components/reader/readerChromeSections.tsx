@@ -771,7 +771,7 @@ export function ReaderFileHeaderSection({ ctx }: { ctx: ReaderCtx }) {
               data-reader-version-axis-trigger=""
               aria-haspopup="true"
               aria-expanded={versionAxisOpen}
-              title="展开文档迷你版本轴（按修订链 vN → … → v1）"
+              title={`展开文档迷你版本轴（按修订链 vN → … → v1）\n${docTime.title}`}
               className={
                 activeFile.revisions.length <= 1 && !hasNewerRevisionWhileReading
                   ? 'rounded-md px-1.5 py-0.5 font-mono text-[color:var(--ink-faint)] hover:bg-accent hover:text-[color:var(--ink-strong)] cursor-pointer transition-colors'
@@ -794,8 +794,9 @@ export function ReaderFileHeaderSection({ ctx }: { ctx: ReaderCtx }) {
           )}
           <span
             data-reader-doc-time={docTime.basis}
+            data-reader-header-secondary=""
             title={docTime.title}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] px-2 py-0.5 font-medium text-[color:var(--ink-soft)]"
+            className="inline-flex shrink-0 items-center gap-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-medium text-[color:var(--ink-soft)]"
           >
             <CalendarDays className="w-3 h-3 shrink-0 opacity-70" aria-hidden="true" />
             <span>

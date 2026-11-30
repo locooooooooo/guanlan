@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
-import { ChronosMascotNode } from './ChronosMascotNode';
 import type { DocumentEvent } from '../utils/documentEvents';
 
 export interface LinkedDocument {
@@ -11,7 +10,6 @@ export interface LinkedDocument {
 }
 
 interface Props {
-  active: boolean;
   title: string;
   subtitle: string;
   nodes: DocumentEvent[];
@@ -21,17 +19,15 @@ interface Props {
   links: LinkedDocument[];
   onSelect: (event: DocumentEvent) => void;
   onLink: (fileId: string) => void;
-  onNext: () => void;
   onRead: () => void;
 }
 
-export function EventTimelineCanvas({ title, subtitle, nodes, offset, total, selected, links, active, onSelect, onLink, onNext, onRead }: Props) {
+export function EventTimelineCanvas({ title, subtitle, nodes, offset, total, selected, links, onSelect, onLink, onRead }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
   const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [scale, setScale] = useState(1);
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
-  const [hover, setHover] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const position = (key: string, x: number, y: number) => positions[key] ?? { x, y };
   const groupKey = nodes.map(node => node.line).join(',') + ':' + links.map(link => link.fileId).join(',');
@@ -82,11 +78,6 @@ export function EventTimelineCanvas({ title, subtitle, nodes, offset, total, sel
             <small>{subtitle}</small><strong>{title}</strong>
           </button>
         </foreignObject>
-        <g transform="translate(55 140) scale(.86)">
-          {active && <ChronosMascotNode x={0} y={0} isHovered={hover} isSelected={false} activeTimeSlice="all"
-            caption={total ? '沿轴查看下一事件' : '文件关联'} onClickCycleTime={onNext}
-            onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} />}
-        </g>
         <path d={curve(175,188,185)} style={{ stroke: 'var(--cv-amber)' }} strokeDasharray="4 7" fill="none" opacity=".5"/>
         {links.slice(0,3).map((link, i) => {
           const key = 'link-' + link.fileId;

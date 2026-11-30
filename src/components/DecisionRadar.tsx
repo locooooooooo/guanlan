@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Scale } from 'lucide-react';
+import { ChevronDown, ClipboardList, Scale } from 'lucide-react';
 import type { DecisionAssertion, DecisionSourceEvidence } from '../types/guanlan';
 import { formatOfficeAnchorLabel, pickPrimaryOfficeEvidence } from '../utils/officeAnchor';
 import { formatPdfAnchorLabel, pickPrimaryPdfEvidence } from '../utils/pdfAnchor';
@@ -29,6 +29,8 @@ interface DecisionRadarProps {
     blockingCleared?: boolean;
   }) => void;
   openSignal?: number;
+  onOpenReviewBoard?: () => void;
+  reviewBoardAttentionCount?: number;
 }
 
 const STATUS_TEXT_COLORS: Record<string, string> = {
@@ -78,6 +80,8 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
   onOpenDecision,
   onQuickResolved,
   openSignal,
+  onOpenReviewBoard,
+  reviewBoardAttentionCount = 0,
 }) => {
   const [open, setOpen] = useState(false);
   const [quickResolveLine, setQuickResolveLine] = useState<string | null>(null);
@@ -295,7 +299,9 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
         aria-label={`未决决策 ${unresolvedCountLabel}`}
         title={
           loadedUnresolvedCount > 0
-            ? `有 ${unresolvedCountLabel} 项待拍板决策 · 点击查看证据原文`
+            ? `有 ${unresolvedCountLabel} 项待拍板决策 · 点击查看证据原文${
+                reviewBoardAttentionCount > 0 ? `（批阅看板另有 ${reviewBoardAttentionCount} 项待关注）` : ''
+              }`
             : '未决决策（当前 0 项）· 点击查看已定案决策'
         }
         className={`glx-pill-tactile h-[var(--ctl-h-sm)] px-2.5 rounded-[var(--r-pill)] border flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
@@ -378,6 +384,27 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
               )}
             </Disclosure>
           </div>
+
+          {onOpenReviewBoard && (
+            <button
+              type="button"
+              data-review-board-entry=""
+              onClick={() => {
+                setOpen(false);
+                onOpenReviewBoard();
+              }}
+              title="打开批阅看板（人工拍板与智能体回执分流）"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[10px] border border-[color:var(--glass-hairline)] px-2.5 py-1.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)] hover:bg-accent/70 hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
+            >
+              <span className="flex items-center gap-1.5">
+                <ClipboardList className="w-3.5 h-3.5 shrink-0 text-[color:var(--stage-ink-decision)]" />
+                <span>批阅看板</span>
+              </span>
+              <span className="font-mono text-[length:var(--text-micro)] tabular-nums">
+                {reviewBoardAttentionCount > 0 ? `${reviewBoardAttentionCount} 项待关注 →` : '暂无待关注 →'}
+              </span>
+            </button>
+          )}
         </div>
       )}
     </div>

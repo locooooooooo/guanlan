@@ -15,6 +15,16 @@ import {
 } from './readerDecisionModel';
 import type { ReaderAnnotation } from '../../utils/readerAnnotations';
 import type { FileRecord } from '../../types/guanlan';
+import { tokenizeCodeLines } from '../../utils/codeSyntax';
+
+const CODE_TOKEN_CLASS: Record<string, string> = {
+  keyword: 'text-[color:var(--accent-iris-deep)] font-medium',
+  string: 'text-[color:var(--stage-ink-deliver-text)]',
+  comment: 'text-[color:var(--ink-faint)] italic',
+  number: 'text-[color:var(--stage-ink-decision-text)] tabular-nums',
+  type: 'text-[color:var(--accent-wave)]',
+  attr: 'text-[color:var(--accent-iris-ink)]',
+};
 
 interface ReaderRenderInputs {
   paperLightMode: boolean;
@@ -306,20 +316,40 @@ export function useReaderRender({
 
   const renderMarkdownBlock = (block: MarkdownBlock): React.ReactNode => {
     switch (block.kind) {
-      case 'code':
+      case 'code': {
+        const tokenized = block.lang ? tokenizeCodeLines(block.text, block.lang) : null;
         return wrapLine(
           block.line,
           <pre
+            data-code-block-lang={block.lang}
             className={`p-4 rounded-lg font-mono text-[13px] leading-[1.6] overflow-x-auto border ${
               paperLightMode
                 ? 'bg-[#F0EEE6] text-[#1F1E1D] border-[#DDD9CF]'
                 : 'bg-[#262524] text-[#C9C5BD] border-[#383633]'
             }`}
           >
-            <code>{block.text}</code>
+            <code>
+              {tokenized
+                ? tokenized.map((line, li) => (
+                    <React.Fragment key={li}>
+                      {line.tokens.map((tok, ti) => (
+                        <span
+                          key={ti}
+                          data-code-token={tok.kind}
+                          className={CODE_TOKEN_CLASS[tok.kind] ?? ''}
+                        >
+                          {tok.text}
+                        </span>
+                      ))}
+                      {li < tokenized.length - 1 ? '\n' : null}
+                    </React.Fragment>
+                  ))
+                : block.text}
+            </code>
           </pre>,
           block.excerpt
         );
+      }
 
       case 'table':
         return wrapLine(
