@@ -1173,13 +1173,11 @@ export const FolderTreeRows: React.FC<{
                 ) : emphasizeUnread && activity && activity.unreadCount > 0 ? (
                   <span
                     data-folder-unread={activity.unreadCount}
-                    title={`未读 ${activity.unreadCount} 份 / 共 ${node.total} 份`}
+                    title={`未读 ${activity.unreadCount} 份`}
                     className="font-mono text-[10.5px] tabular-nums text-[color:var(--accent-wave)]"
                   >
                     {activity.unreadCount}
                   </span>
-                ) : node.total > 0 ? (
-                  <span>{node.total}</span>
                 ) : null}
               </span>
             )}
@@ -1651,13 +1649,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     return files;
   }, [files, filters.quickScope, readingStates, smartViewFiles, unreadFileIds]);
 
+  const [showTreeNoise, setShowTreeNoise] = useState(false);
+  const treeFiles = useMemo(
+    () => (showTreeNoise ? treeScopeFiles : treeScopeFiles.filter((f) => !isNoiseFilePath(f.relative_path))),
+    [treeScopeFiles, showTreeNoise]
+  );
   const { nodes: folderTree, rootFiles } = useMemo(
     () =>
       buildMergedFolderTree(
-        treeScopeFiles,
+        treeFiles,
         filters.quickScope === 'all' ? realFolders : []
       ),
-    [treeScopeFiles, filters.quickScope, realFolders]
+    [treeFiles, filters.quickScope, realFolders]
   );
   const { businessNodes, systemNodes } = useMemo(() => {
     const business = folderTree.filter((n) => !isSystemDirName(n.name));
@@ -3515,6 +3518,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               )}
             </>
           )}
+
+          <div className="px-3 py-1.5 border-t border-border/40">
+            <button
+              type="button"
+              data-tree-noise-toggle=""
+              onClick={() => setShowTreeNoise((v) => !v)}
+              className="cursor-pointer text-[10.5px] leading-none text-[color:var(--ink-faint)] hover:text-[color:var(--ink-soft)]"
+            >
+              {showTreeNoise ? '隐藏工程配置' : `已折叠工程配置 · 显示`}
+            </button>
+          </div>
 
           {mounts.length > 0 && onOpenMountManager && onExpandMount && onOpenMountedFile && (
             <MountedWorkspacesSection

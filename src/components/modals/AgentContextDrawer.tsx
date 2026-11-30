@@ -415,7 +415,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
         <div className="px-6 py-4 bg-card/85 backdrop-blur-md border-b border-border/80 flex items-center justify-between">
           <div>
             <h2 className="font-serif-claude text-[17px] leading-[1.35] font-semibold tracking-[-0.01em] text-foreground">
-              证据篮 · 给智能体的上下文清单
+              交棒给智能体
             </h2>
             <p className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-muted-foreground mt-0.5">
               按当前路由自动组装上下文包，复制或经 MCP 直连回写。

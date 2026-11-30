@@ -265,6 +265,14 @@ const HomeView: React.FC<HomeViewProps> = ({
     () => files.filter((f) => !isNoiseFilePath(f.relative_path)).length,
     [files]
   );
+  const coreDocCount = useMemo(
+    () => files.filter((f) => f.format === 'md').length,
+    [files]
+  );
+  const coreSourceCount = useMemo(
+    () => files.filter((f) => !isNoiseFilePath(f.relative_path) && f.format !== 'md').length,
+    [files]
+  );
   const coldPulse = useMemo(
     () => buildColdStartPulse({ files, events, anchorIso, burstCount: bursts.length }),
     [files, events, anchorIso, bursts.length]
@@ -412,10 +420,9 @@ const HomeView: React.FC<HomeViewProps> = ({
               data-home-asset-scope=""
               className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-[color:var(--ink-faint)]"
             >
-              <span className="tabular-nums">核心资产 {coreAssetCount}</span>
+              <span className="tabular-nums">核心文档 {coreDocCount} 份</span>
               <span aria-hidden="true" className="opacity-40">·</span>
-              <span className="tabular-nums">全部文件 {files.length}</span>
-              <span className="text-[color:var(--ink-faint)]">（核心资产不计清单/锁文件等噪音项）</span>
+              <span className="tabular-nums">工程源码 {coreSourceCount} 份</span>
             </p>
             <h1 className="mt-3 font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-[-0.025em] text-[color:var(--ink-strong)]">
               {greeting}。
