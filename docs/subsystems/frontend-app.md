@@ -35,7 +35,7 @@
 
 ### 资产库概览
 
-资产库概览是**两栏**：左侧目录树（`GlobalDirectorySidebar`，始终完整可见）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——它们只在目录树与搜索里可见），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件操作（重命名/移动/回收站）走右键菜单 `FileContextMenu`，写入护栏不变。
+资产库概览是**两栏**：左侧目录树（`GlobalDirectorySidebar`，始终完整可见）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——它们只在目录树与搜索里可见），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件物理操作（定位目录、复制路径、重命名、移动、回收站）只在阅读器标题栏的 ⋯ 菜单（`FileSystemActionBar`）与右键菜单 `FileContextMenu` 里出现，右栏不再重复一排按钮，写入护栏不变。目录树行只在行内 `title` 给出完整路径与轻量元信息，不再挂悬停详情大卡。
 
 ### 全景溯源
 
@@ -43,7 +43,15 @@
 
 ### 首页
 
-`HomeView` 是单项目「今日观澜」简报页（[`src/components/HomeView.tsx`](../../src/components/HomeView.tsx)）：居中单栏画布，从上到下是一句话晨报（`buildMorningBriefLine`，[`src/utils/homeBrief.ts`](../../src/utils/homeBrief.ts)）、三张递进主卡（`HomeBriefCards`：待你拍板 / 智能体每日迭代 / 项目长期记忆，语义色取 `--sem-*` 令牌）与阶段健康度细行（`buildStageFlowModel`）。待拍板计数与晨报口径都来自同一份已考虑决策列表（`unresolvedDecisionCount`），不消费服务端全库未决总数。多项目不做同屏平铺：切换统一走顶栏 `TopHeader` 下拉。全局目录侧栏默认收起（`sidebarTree.loadSidebarShellPrefs` 的回退默认；用户显式展开过则尊重既有偏好），按需从侧栏开关呼出。首页不再渲染事件走势、态势驾驶舱、任务包橱窗与近期待阅；`homeInsights.ts` 里的走势/驾驶舱模型保留纯函数与测试，供后续视图复用。
+`HomeView` 是单项目「今日观澜」简报页（[`src/components/HomeView.tsx`](../../src/components/HomeView.tsx)）：居中单栏画布，从上到下是一句话晨报（`buildMorningBriefLine`，[`src/utils/homeBrief.ts`](../../src/utils/homeBrief.ts)）、三张递进主卡（`HomeBriefCards`：待你拍板 / 智能体每日迭代 / 项目长期记忆，语义色取 `--sem-*` 令牌）与阶段分布细行（`buildStageFlowModel`）。待拍板计数与晨报口径都来自同一份已考虑决策列表（`unresolvedDecisionCount`），不消费服务端全库未决总数。**阶段分布只在仓库真的带五阶段专项时出现**：服务端 `state-overview.initiatives` 为空，或没有任何非「待分类」包时，整条细行不挂载；「决策」槽同时标出未决事项数（`data-home-stage-pending`），把「文档份数」与「待拍板口径」分开写。记忆卡在 0 条现行原则且无可展示记忆时，若有待拍板事项就给一枚「去拍板，沉淀第一条长期记忆」按钮，直达拍板表单（勾选同步写入即走既有 `apply_memory_inscription` 建 AGENTS.md），不在前端另造写路径。首页标题行不再堆叠快捷按钮；项目日志、全景溯源与任务包看板的入口留在顶栏页签、全景工具栏与命令面板。多项目不做同屏平铺：切换统一走顶栏 `TopHeader` 下拉。全局目录侧栏默认收起（`sidebarTree.loadSidebarShellPrefs` 的回退默认；用户显式展开过则尊重既有偏好），按需从侧栏开关呼出。首页不再渲染事件走势、态势驾驶舱、任务包橱窗与近期待阅；`homeInsights.ts` 里的走势/驾驶舱模型保留纯函数与测试，供后续视图复用。
+
+### 阅读器
+
+阅读器标题栏是**恒定单行**：`ReaderFileHeaderSection`（[`readerChromeSections.tsx`](../../src/components/reader/readerChromeSections.tsx)）身份段 + 操作段，`index.css` 的 `.glx-reader-header` 显式 `flex-wrap: nowrap`。容器宽度 ≤980px 时不折行，只按固定顺序让位：变更提示 → 文档日期（`data-reader-header-secondary`，已去掉灰底胶囊；日期同时写进版本轴悬浮说明，隐藏后仍可查）→ 阅读状态文案（保留 `aria-label`）。阅读纸正文用 17px / 1.88 行高与行内 code 底色，长文段落间距沿用既有 `space-y-6`。
+
+右栏 `RightInspector` 只承担阅读证据：所选对象详情、时光轨迹、引用与反向引用、决策归属、折叠的个人备注，以及底部「文件时间线」「加入证据篮」两个动作；文件物理操作与「复制给智能体」分别由标题栏 ⋯ 菜单与顶栏「交棒」统一承接。三栏不是无条件并排：展开溯源且窗口窄于 1536px 时，`AppLibraryStage` 自动收起左侧目录树（记住是自动收起，关闭溯源时恢复），把宽度让给正文；用户在展开期间手动改过侧栏则尊重手动状态。
+
+原位拍板卡（`DecisionResolveCard`）默认只露议题、方案、备注与「确认拍板 / 已知悉」；确认人、角色、生效范围与生效日期折叠为一行「确认身份：… · 修改」，确认人缺失时自动展开。Markdown 围栏代码块交给 `tokenizeCodeLines`（[`codeSyntax.ts`](../../src/utils/codeSyntax.ts)）按围栏语言着色；非 Markdown 源码预览走同一套 tokenizer。
 
 ### 取数
 

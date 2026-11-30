@@ -10,7 +10,6 @@ import {
   History,
   Info,
   Link2,
-  Network,
   Scale,
   Tag,
 } from 'lucide-react';
@@ -51,10 +50,7 @@ import {
   PreviewCardPopup,
   PreviewCardTrigger,
 } from './ui';
-import {
-  FileSystemActionBar,
-  type DesktopFileActionCallbacks,
-} from './FileContextMenu';
+import { type DesktopFileActionCallbacks } from './FileContextMenu';
 import { formatByteSize, formatUiMeta, isUtf8TextFormat } from '../utils/formatMeta';
 import {
   canOpenTimeMachine,
@@ -898,9 +894,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       className="w-80 shrink-0 bg-[color:var(--glass-bg)] backdrop-blur-xl border-l border-border text-[color:var(--ink-strong)] flex flex-col h-full overflow-hidden select-none"
     >
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
-        <section className="space-y-2 pb-1">
-          <InitiativeCandidatePanel onOpenFile={onOpenFile} />
-        </section>
+        <details className="group rounded-[var(--r-block)] border border-border/70 bg-card/60 px-3 py-2" data-inspector-candidates="">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] [&::-webkit-details-marker]:hidden">
+            <span>候选事项</span>
+            <span className="font-normal text-[length:var(--text-micro)] text-[color:var(--ink-faint)]">
+              智能体建议 · 按需展开
+            </span>
+          </summary>
+          <div className="mt-1.5">
+            <InitiativeCandidatePanel onOpenFile={onOpenFile} />
+          </div>
+        </details>
 
         <section className="space-y-2">
           <div className="flex items-center justify-between gap-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]">
@@ -1022,29 +1026,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               ))}
             </div>
-            {systemActions &&
-              systemActions.onRevealInExplorer &&
-              systemActions.onOpenWithDefaultApp &&
-              systemActions.onCopyRelativePath &&
-              systemActions.onCopyAbsolutePath && (
-                <div className="pt-2 border-t border-[color:var(--glass-hairline)]">
-                  <FileSystemActionBar
-                    compact
-                    relativePath={selectedFile.relative_path}
-                    fileId={selectedFile.file_id}
-                    title={selectedFile.title}
-                    desktopSupported={Boolean(systemActions.desktopSystemSupported)}
-                    hasRootPath={Boolean(systemActions.hasWorkspaceRoot)}
-                    onRevealInExplorer={systemActions.onRevealInExplorer}
-                    onOpenWithDefaultApp={systemActions.onOpenWithDefaultApp}
-                    onCopyRelativePath={systemActions.onCopyRelativePath}
-                    onCopyAbsolutePath={systemActions.onCopyAbsolutePath}
-                    onRenameFile={systemActions.onRenameFile}
-                    onMoveFile={systemActions.onMoveFile}
-                    onTrashFile={systemActions.onTrashFile}
-                  />
-                </div>
-              )}
           </div>
 
           {metaExpanded ? (
@@ -1308,11 +1289,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
         </section>
 
-        <section className="space-y-1.5">
-          <label className="block text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)]">
-            个人阅读备注（仅保存本地 SQLite，不写回源文档）
-          </label>
-          <div className="flex gap-1.5">
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] [&::-webkit-details-marker]:hidden">
+            <span>个人阅读备注</span>
+            <span className="font-normal text-[length:var(--text-micro)] text-[color:var(--ink-faint)]">
+              仅存本机 · 不写回源文档
+            </span>
+          </summary>
+          <div className="mt-1.5 flex gap-1.5">
             <input
               type="text"
               value={noteInput}
@@ -1329,7 +1313,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               保存
             </Button>
           </div>
-        </section>
+        </details>
       </div>
 
       <div className="p-3.5 border-t border-[color:var(--glass-hairline)] bg-[color:var(--glass-bg-panel)] backdrop-blur-xl space-y-2">
@@ -1345,26 +1329,19 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </Button>
         )}
 
-        <div className="grid grid-cols-2 gap-2">
-          <Button variant="secondary" onClick={onViewRelationsGraph} className="whitespace-nowrap">
-            <Network className="w-3.5 h-3.5 shrink-0 text-[color:var(--accent-iris)]" />
-            <span>查看关联</span>
-          </Button>
-
-          <Button onClick={handleCopyObjectToAgent} className="whitespace-nowrap">
-            {copiedToAgent ? (
-              <>
-                <Check className="w-3.5 h-3.5 shrink-0" />
-                <span>已复制到剪贴板</span>
-              </>
-            ) : (
-              <>
-                <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
-                <span>复制给智能体</span>
-              </>
-            )}
-          </Button>
-        </div>
+        <Button fullWidth onClick={handleCopyObjectToAgent} className="whitespace-nowrap">
+          {copiedToAgent ? (
+            <>
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              <span>已加入证据篮</span>
+            </>
+          ) : (
+            <>
+              <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
+              <span>加入证据篮</span>
+            </>
+          )}
+        </Button>
       </div>
       <PreviewCard<PeerRefPreviewPayload> handle={refPreviewHandle}>
         {({ payload }) => {

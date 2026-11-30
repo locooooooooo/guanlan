@@ -114,6 +114,7 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
         confirmedDecisions={confirmedDecisionLines}
         pendingBlockers={pendingBlockerLines}
         decisionChangeNote={decisionChangeNote}
+        onCopyHandoff={ctx.handleCopyHandoff}
       />
 
       <ReviewBoardDrawer

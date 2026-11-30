@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, BookMarked, Hourglass, Layers, Orbit, RotateCw } from 'lucide-react';
+import { AlertTriangle, Hourglass, Orbit, RotateCw } from 'lucide-react';
 import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
@@ -35,7 +35,6 @@ interface HomeViewProps {
   edges?: RelationEdge[];
   workspaceKey?: string;
   onOpenDoc: (fileId: string) => void;
-  onOpenPackageBoard: () => void;
   onOpenPanorama: () => void;
   onOpenDecision?: (decisionId: string) => void;
   onQuickResolved?: (p: {
@@ -46,9 +45,8 @@ interface HomeViewProps {
     effectiveDate?: string;
     blockingCleared?: boolean;
   }) => void;
-  onOpenChronosDigest?: () => void;
-  onCopyHandoff?: () => void | Promise<boolean>;
   onPreviewFile?: (fileId: string) => void;
+  hasInitiatives?: boolean;
   dataSource?: 'loading' | 'real' | 'error';
   dataError?: string | null;
   retryingConnection?: boolean;
@@ -84,13 +82,11 @@ const HomeView: React.FC<HomeViewProps> = ({
   edges,
   workspaceKey,
   onOpenDoc,
-  onOpenPackageBoard,
   onOpenPanorama,
   onOpenDecision,
   onQuickResolved,
-  onOpenChronosDigest,
-  onCopyHandoff,
   onPreviewFile,
+  hasInitiatives = false,
   dataSource = 'real',
   dataError = null,
   retryingConnection = false,
@@ -274,19 +270,24 @@ const HomeView: React.FC<HomeViewProps> = ({
     [files, events, anchorIso, bursts.length]
   );
   const latestActivePulse = coldPulse.line || null;
+  const pendingDecisionCount = useMemo(() => unresolvedDecisionCount(decisionList), [decisionList]);
   const briefLine = useMemo(
     () =>
       buildMorningBriefLine({
         dateLabel: briefDateLabel(),
         iterationCount: bursts.length,
         memoryCount: memoryEntries.length,
-        pendingCount: unresolvedDecisionCount(decisionList),
+        pendingCount: pendingDecisionCount,
         anchorLabel,
         fallbackPulse: bursts.length === 0 ? latestActivePulse : null,
       }),
-    [bursts.length, memoryEntries.length, decisionList, anchorLabel, latestActivePulse]
+    [bursts.length, memoryEntries.length, pendingDecisionCount, anchorLabel, latestActivePulse]
   );
   const stageFlow = useMemo(() => buildStageFlowModel(packages), [packages]);
+  const stagedNodes = useMemo(
+    () => stageFlow.nodes.filter((node) => node.stage !== '待分类' && node.docCount > 0),
+    [stageFlow]
+  );
 
   if (dataSource === 'error' && files.length === 0) {
     return (
@@ -380,46 +381,6 @@ const HomeView: React.FC<HomeViewProps> = ({
               <span>{BRAND_SLOGAN_NOTE}</span>
             </p>
           </div>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {onOpenChronosDigest && (
-              <Button
-                variant="secondary"
-                data-open-chronos-digest=""
-                onClick={onOpenChronosDigest}
-                title="查看今日 / 近 7 日沉淀手记，一键复制带原文溯源的 Markdown 日报或周报"
-              >
-                <BookMarked className="h-3.5 w-3.5 text-[color:var(--accent-iris-deep)]" />
-                <span>司辰手记</span>
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              onClick={onOpenPanorama}
-              title="按每日脉络与全局星图回溯迭代、拍板与记忆演进"
-            >
-              <Orbit className="h-3.5 w-3.5 text-[color:var(--accent-iris-deep)]" />
-              <span>全景溯源</span>
-            </Button>
-            {onCopyHandoff && (
-              <Button
-                variant="secondary"
-                data-home-handoff=""
-                onClick={() => void onCopyHandoff()}
-                title="按需组装增量任务单：已拍板决定 + 纠偏批注 + 现行记忆/契约路径 + 剩余卡点（⌘/Ctrl+Shift+C）"
-              >
-                <ArrowUpRight className="h-3.5 w-3.5 text-[color:var(--sem-memory)]" />
-                <span>生成下一轮交棒包</span>
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              onClick={onOpenPackageBoard}
-              title="按主题目录查看全部任务包的五阶段进度与待批阅事项"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>任务包看板</span>
-            </Button>
-          </div>
         </header>
 
         <div className="glx-hero-reveal" style={{ '--glx-stagger': 1 } as React.CSSProperties}>
@@ -445,9 +406,11 @@ const HomeView: React.FC<HomeViewProps> = ({
           />
         </div>
 
+        {hasInitiatives && stagedNodes.length > 0 && (
         <section
-          aria-label="阶段健康度"
+          aria-label="文档阶段分布"
           data-home-stage-flow=""
+          title="按目录名归类各阶段文档份数；未绑定五阶段专项的仓库不显示这条分布"
           className="glx-hero-reveal"
           style={{ '--glx-stagger': 2 } as React.CSSProperties}
         >
@@ -463,8 +426,22 @@ const HomeView: React.FC<HomeViewProps> = ({
                     />
                     {node.stage}
                   </span>
-                  <span className="font-mono text-[10.5px] tabular-nums text-[color:var(--ink-soft)]">
+                  <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[color:var(--ink-soft)]">
                     {node.docCount}
+                    {node.stage === '决策' && pendingDecisionCount > 0 && (
+                      <>
+                        <span aria-hidden="true" className="font-sans text-[10px] opacity-50">
+                          ·
+                        </span>
+                        <span
+                          data-home-stage-pending={pendingDecisionCount}
+                          className="font-sans text-[10px] text-[color:var(--stage-ink-decision-text)]"
+                          title={`未决决策 ${pendingDecisionCount} 项（来自拍板账本，与文档份数分开计）`}
+                        >
+                          未决 {pendingDecisionCount}
+                        </span>
+                      </>
+                    )}
                   </span>
                 </div>
                 <span className="h-1 overflow-hidden rounded-full bg-[color:var(--glass-hairline)]">
@@ -480,6 +457,7 @@ const HomeView: React.FC<HomeViewProps> = ({
             ))}
           </div>
         </section>
+        )}
       </div>
     </div>
   );

@@ -17,6 +17,8 @@ import {
 import type { StorageStatsResponse } from '../../services/apiTypes';
 import type { WorkspaceConfig } from '../../types/guanlan';
 import { APP_BUILD_INFO, formatBuildTimestamp } from '../../utils/appBuildInfo';
+import { compactHomePath } from '../../utils/displayPath';
+import { copyTextWithDesktopFallback } from '../../services/desktopBridge';
 import { BRAND_NAME, BRAND_NAME_EN, BRAND_SLOGAN, BRAND_SLOGAN_NOTE } from '../../utils/brandIdentity';
 import { BrandMark } from '../BrandMark';
 import {
@@ -92,6 +94,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [liveStats, setLiveStats] = useState<StorageStatsResponse | null>(null);
+  const [rootPathCopied, setRootPathCopied] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const updateBridgeAvailable = isDesktopUpdateBridgeAvailable();
 
@@ -229,9 +232,26 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
               <h2 className="text-[15px] leading-5 font-semibold tracking-[-0.01em] truncate">
                 工程扫描配置与本地数据目录
               </h2>
-              <p className="text-[11px] text-muted-foreground truncate font-mono">
-                {config.rootPath || '尚未绑定本地目录'}
-              </p>
+              <button
+                type="button"
+                data-settings-root-path=""
+                title={`点击复制完整路径：${config.rootPath}`}
+                onClick={() => {
+                  void copyTextWithDesktopFallback(config.rootPath).then((ok) => {
+                    if (!ok) return;
+                    setRootPathCopied(true);
+                    window.setTimeout(() => setRootPathCopied(false), 1600);
+                  });
+                }}
+                className="flex max-w-full cursor-pointer items-center gap-1 truncate text-left font-mono text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                <span className="truncate">
+                  {config.rootPath ? compactHomePath(config.rootPath) : '尚未绑定本地目录'}
+                </span>
+                {rootPathCopied && (
+                  <Check className="size-3 shrink-0 text-[color:var(--stage-ink-deliver-text)]" aria-hidden="true" />
+                )}
+              </button>
             </div>
           </div>
           <IconButton label="关闭项目设置" onClick={onClose} className="cursor-pointer shrink-0">
@@ -306,8 +326,12 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     }
                   >
                     <div className="font-mono text-muted-foreground space-y-1.5">
-                      <div className="[overflow-wrap:anywhere]">扫描根目录：{config.rootPath}</div>
-                      <div className="[overflow-wrap:anywhere]">本地数据目录：{config.dataDirPath}</div>
+                      <div className="[overflow-wrap:anywhere]" title={config.rootPath}>
+                        扫描根目录：{compactHomePath(config.rootPath)}
+                      </div>
+                      <div className="[overflow-wrap:anywhere]" title={config.dataDirPath}>
+                        本地数据目录：{compactHomePath(config.dataDirPath)}
+                      </div>
                     </div>
                     <p className="text-muted-foreground pt-1 leading-relaxed">
                       扫描范围以本页配置为准；外部工具建议的路径仅作发现参考，不会自动扩大访问范围。

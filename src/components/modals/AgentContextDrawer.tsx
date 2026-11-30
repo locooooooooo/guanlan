@@ -100,6 +100,7 @@ export interface AgentContextDrawerProps {
   pendingBlockers: GuanlanContextBlockerLine[];
   decisionChangeNote?: DecisionChangeNote | null;
   initialServerContext?: ContextResponse | null;
+  onCopyHandoff?: () => void;
 }
 
 const GRANULARITY_CHIPS: ReadonlyArray<{
@@ -142,9 +143,9 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   pendingBlockers,
   decisionChangeNote,
   initialServerContext = null,
+  onCopyHandoff,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [promptCopied, setPromptCopied] = useState(false);
   const [mcpJsonCopied, setMcpJsonCopied] = useState(false);
   const [viewFormat, setViewFormat] = useState<'markdown' | 'json'>('markdown');
   const [selectedHost, setSelectedHost] = useState<McpHostTarget>('zcode');
@@ -347,7 +348,6 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     MCP_HOST_TARGETS.find((h) => h.id === selectedHost) ?? MCP_HOST_TARGETS[0];
 
   const handleCopy = () => void copyWithFeedback(unifiedExportText, setCopied);
-  const handleGeneratePrompt = () => void copyWithFeedback(unifiedExportText, setPromptCopied);
   const handleCopyMcpJson = () => {
     const configText =
       selectedHost === 'zcode' && activeLoopbackEndpoint === 'http://127.0.0.1:39120'
@@ -377,13 +377,6 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
       });
     }
   };
-
-  const chipClassFor = (key: ContextGranularity, current: ContextGranularity) =>
-    `cursor-pointer rounded-full border px-1.5 py-px text-[length:var(--text-micro)] leading-[var(--lh-micro)] transition-colors ${
-      key === current
-        ? 'border-[color:var(--stage-ink-decision)] text-[color:var(--stage-ink-decision-text)] bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)]'
-        : 'border-[color:var(--glass-hairline)] text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
-    }`;
 
   const tokenRatio = Math.min(
     100,
@@ -638,32 +631,36 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                       {cleanDisplayText(p.excerpt) || p.excerpt}
                     </p>
                     <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] mr-0.5">
-                        注入粒度
-                      </span>
-                      {GRANULARITY_CHIPS.map((chip) => (
-                        <button
-                          key={chip.key}
-                          type="button"
-                          aria-pressed={granularityOf(p) === chip.key}
-                          data-context-granularity={`${idx}:${chip.key}`}
-                          onClick={() => onUpdatePointerGranularity(idx, chip.key)}
-                          className={chipClassFor(chip.key, granularityOf(p))}
+                      <label className="mr-0.5 flex items-center gap-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
+                        <span>注入粒度</span>
+                        <select
+                          value={granularityOf(p)}
+                          aria-label={`第 ${idx + 1} 条证据的注入粒度`}
+                          data-context-granularity-active={`${idx}:${granularityOf(p)}`}
+                          onChange={(e) =>
+                            onUpdatePointerGranularity(idx, e.target.value as ContextGranularity)
+                          }
+                          className="cursor-pointer rounded-[var(--r-ctl)] border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] px-1.5 py-0.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-strong)]"
                         >
-                          {chip.label}
-                        </button>
-                      ))}
-                      {granularityOf(p) === 'decisions_only' && (
-                        <button
-                          type="button"
-                          aria-pressed={true}
-                          data-context-granularity={`${idx}:decisions_only`}
-                          onClick={() => onUpdatePointerGranularity(idx, 'decisions_only')}
-                          className={chipClassFor('decisions_only', granularityOf(p))}
-                        >
-                          {granularityLabelOf(p)}
-                        </button>
-                      )}
+                          {GRANULARITY_CHIPS.map((chip) => (
+                            <option
+                              key={chip.key}
+                              value={chip.key}
+                              data-context-granularity={`${idx}:${chip.key}`}
+                            >
+                              {chip.label}
+                            </option>
+                          ))}
+                          {granularityOf(p) === 'decisions_only' && (
+                            <option
+                              value="decisions_only"
+                              data-context-granularity={`${idx}:decisions_only`}
+                            >
+                              {granularityLabelOf(p)}
+                            </option>
+                          )}
+                        </select>
+                      </label>
                       {(() => {
                         const serverItem = serverItemById.get(p.file_id);
                         const itemTokens = serverItem
@@ -837,10 +834,10 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
             </details>
           )}
 
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <details className="group space-y-1.5" open>
+            <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
               <span className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)]">
-                复制下方文本，粘贴给你使用的智能体（ZCode / Claude Code / Cursor）：
+                预览生成文本
               </span>
               <span className="flex items-center gap-1.5 font-mono text-[10.5px] text-[color:var(--ink-faint)] tabular-nums shrink-0">
                 <span
@@ -854,7 +851,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                   {serverSyncing
                     ? '同步中…'
                     : isServerAuthoritative
-                      ? '服务端同源（与 MCP get_context_bundle 逐字节一致）'
+                      ? '服务端同源 · 与 MCP 逐字节一致'
                       : '离线降级预览'}
                 </span>
                 <span>·</span>
@@ -862,31 +859,18 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                   {viewFormat === 'json' ? 'JSON' : 'MARKDOWN'} · {formattedText.length} 字符
                 </span>
               </span>
-            </div>
+            </summary>
             <pre
               data-context-export-preview=""
               className="p-3.5 rounded-[12px] border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg-soft)] text-[11.5px] leading-[1.55] font-mono text-[color:var(--ink-strong)] whitespace-pre-wrap break-all max-h-64 overflow-y-auto shadow-[inset_0_1px_3px_rgba(38,36,61,0.04)]"
             >
               {formattedText}
             </pre>
-          </div>
+          </details>
         </div>
         </ScrollArea>
 
-        <div className="p-4 border-t border-border/80 bg-card/85 backdrop-blur-xl flex flex-col items-stretch gap-2">
-          <Button variant="secondary" fullWidth onClick={handleGeneratePrompt} className="cursor-pointer">
-            {promptCopied ? (
-              <>
-                <Check className="w-4 h-4 text-[color:var(--stage-ink-deliver-text)]" />
-                <span>已生成并复制到剪贴板</span>
-              </>
-            ) : (
-              <>
-                <ClipboardCopy className="w-4 h-4 text-[color:var(--accent-iris-deep)]" />
-                <span>生成结构化 Prompt</span>
-              </>
-            )}
-          </Button>
+        <div className="p-4 border-t border-border/80 bg-card/85 backdrop-blur-xl flex flex-col items-stretch gap-1.5">
           <Button variant="primary" fullWidth onClick={handleCopy} className="cursor-pointer">
             {copied ? (
               <>
@@ -900,6 +884,15 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
               </>
             )}
           </Button>
+          {onCopyHandoff && (
+            <button
+              type="button"
+              onClick={onCopyHandoff}
+              className="cursor-pointer self-center text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
+            >
+              或只复制本轮增量任务单
+            </button>
+          )}
         </div>
       </div>
     </div>

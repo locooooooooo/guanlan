@@ -50,6 +50,7 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
   const [role, setRole] = useState<string>(identity.roles[0] || '');
   const [scope, setScope] = useState<string>('');
   const [effectiveDate, setEffectiveDate] = useState<string>('');
+  const [identityExpanded, setIdentityExpanded] = useState<boolean>(() => !confirmer.trim());
 
   const listId = useMemo(() => `decision-identity-${block.line}`, [block.line]);
   const customMode = choice === CUSTOM_OPTION;
@@ -179,75 +180,102 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 mb-2">
-        <span className={labelClass}>确认人</span>
-        <input
-          type="text"
-          value={confirmer}
-          onChange={(e) => setConfirmer(e.target.value)}
-          list={listId}
-          data-decision-confirmer={block.line}
-          aria-label="拍板确认人"
-          placeholder="填写或从最近使用中选择…"
-          className={`${inputClass} w-44`}
-        />
-        <span className={labelClass}>角色</span>
-        <input
-          type="text"
-          value={role}
-          onChange={(e) => setRole(e.target.value)}
-          list={listId}
-          data-decision-role={block.line}
-          aria-label="拍板角色（可选）"
-          placeholder="可选"
-          className={`${inputClass} w-36`}
-        />
-        <datalist id={listId}>
-          {identity.confirmers.map((c) => (
-            <option key={`c-${c}`} value={c} />
-          ))}
-          {identity.roles.map((r) => (
-            <option key={`r-${r}`} value={r} />
-          ))}
-        </datalist>
-      </div>
+      {identityExpanded ? (
+        <div className="space-y-2 mb-2.5" data-decision-identity-editor="">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={labelClass}>确认人</span>
+            <input
+              type="text"
+              value={confirmer}
+              onChange={(e) => setConfirmer(e.target.value)}
+              list={listId}
+              data-decision-confirmer={block.line}
+              aria-label="拍板确认人"
+              placeholder="填写或从最近使用中选择…"
+              className={`${inputClass} w-44`}
+            />
+            <span className={labelClass}>角色</span>
+            <input
+              type="text"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              list={listId}
+              data-decision-role={block.line}
+              aria-label="拍板角色（可选）"
+              placeholder="可选"
+              className={`${inputClass} w-36`}
+            />
+            <datalist id={listId}>
+              {identity.confirmers.map((c) => (
+                <option key={`c-${c}`} value={c} />
+              ))}
+              {identity.roles.map((r) => (
+                <option key={`r-${r}`} value={r} />
+              ))}
+            </datalist>
+          </div>
 
-      <div className="flex flex-wrap items-center gap-2 mb-2.5">
-        <span className={labelClass}>生效范围</span>
-        {EFFECTIVE_SCOPE_PRESETS.map((preset) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={labelClass}>生效范围</span>
+            {EFFECTIVE_SCOPE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={scope === preset}
+                onClick={() => setScope((prev) => (prev === preset ? '' : preset))}
+                className={
+                  chipBase +
+                  (scope === preset
+                    ? 'border-[color:var(--stage-ink-decision)] text-[color:var(--stage-ink-decision-text)] bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)]'
+                    : `text-[color:var(--ink-soft)] ${cardBorder}`)
+                }
+              >
+                {preset}
+              </button>
+            ))}
+            <input
+              type="text"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              aria-label="影响范围（自定义）"
+              placeholder="或自定义…"
+              className={`${inputClass} w-36`}
+            />
+            <span className={labelClass}>生效日期</span>
+            <input
+              type="date"
+              value={effectiveDate}
+              onChange={(e) => setEffectiveDate(e.target.value)}
+              data-decision-date={block.line}
+              aria-label="生效日期"
+              className={`${inputClass} w-40`}
+            />
+          </div>
+
           <button
-            key={preset}
             type="button"
-            aria-pressed={scope === preset}
-            onClick={() => setScope((prev) => (prev === preset ? '' : preset))}
-            className={
-              chipBase +
-              (scope === preset
-                ? 'border-[color:var(--stage-ink-decision)] text-[color:var(--stage-ink-decision-text)] bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)]'
-                : `text-[color:var(--ink-soft)] ${cardBorder}`)
-            }
+            data-decision-identity-collapse={block.line}
+            onClick={() => setIdentityExpanded(false)}
+            className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] cursor-pointer"
           >
-            {preset}
+            收起确认身份
           </button>
-        ))}
-        <input
-          type="text"
-          value={scope}
-          onChange={(e) => setScope(e.target.value)}
-          aria-label="影响范围（自定义）"
-          placeholder="或自定义…"
-          className={`${inputClass} w-36`}
-        />
-        <span className={labelClass}>生效日期</span>
-        <input
-          type="date"
-          value={effectiveDate}
-          onChange={(e) => setEffectiveDate(e.target.value)}
-          data-decision-date={block.line}
-          aria-label="生效日期"
-          className={`${inputClass} w-40`}
-        />
-      </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          data-decision-identity-summary={block.line}
+          onClick={() => setIdentityExpanded(true)}
+          aria-expanded="false"
+          className={`mb-2.5 flex w-full items-center justify-between gap-2 rounded border px-2 py-1 text-left text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] cursor-pointer ${cardBorder}`}
+        >
+          <span className="truncate">
+            确认身份：{confirmer.trim() || '未填写'} {role.trim() ? `· ${role.trim()}` : ''} ·{' '}
+            {scope.trim() || '全量专项'} · {effectiveDate || '今日生效'}
+          </span>
+          <span className="shrink-0 underline decoration-dotted underline-offset-2">修改</span>
+        </button>
+      )}
 
       {(impactBlocked?.length ?? 0) + (impactAllowed?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-3 mb-2.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] tabular-nums">

@@ -291,12 +291,13 @@ test('ChronosDigestDrawer (Sheet inset) 与 HomeView / 星图回放微轨接线'
       events: [ev1],
       decisions: [],
       onOpenDoc: () => {},
-      onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
-      onOpenChronosDigest: () => {},
     })
   );
-  assert.ok(homeHtml.includes('data-open-chronos-digest=""'), '首页应渲染「司辰手记」入口');
+  assert.ok(
+    !homeHtml.includes('data-open-chronos-digest=""'),
+    '首页不再重复堆叠项目日志入口；入口留在全景溯源工具栏与命令面板'
+  );
 
   const chromeSrc = readFileSync(
     new URL('../src/components/graph/graphCanvasChrome.tsx', import.meta.url),

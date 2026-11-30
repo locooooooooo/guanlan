@@ -178,11 +178,11 @@ export function GraphTopBar({ ctx }: { ctx: GraphCanvasCtx }) {
               type="button"
               data-open-chronos-digest=""
               onClick={onOpenChronosDigest}
-              title="打开「司辰手记」查看今日 / 近 7 日沉淀简报并一键复制 Markdown"
+              title="打开「项目日志」查看今日 / 近 7 日沉淀简报并一键复制 Markdown"
               className="glx-pill-tactile inline-flex items-center gap-1 h-[var(--ctl-h)] px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap text-[color:var(--cv-lav-ink)] bg-[color:color-mix(in_srgb,var(--cv-lav)_12%,transparent)] hover:bg-[color:color-mix(in_srgb,var(--cv-lav)_20%,transparent)] border border-[color:color-mix(in_srgb,var(--cv-lav)_34%,transparent)] cursor-pointer"
             >
               <BookMarked className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>司辰手记</span>
+              <span>项目日志</span>
             </button>
           )}
         </div>

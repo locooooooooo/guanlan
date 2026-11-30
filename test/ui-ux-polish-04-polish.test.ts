@@ -38,7 +38,6 @@ function renderHome(overrides: Record<string, unknown> = {}): string {
       events: [],
       decisions: [],
       onOpenDoc: noop,
-      onOpenPackageBoard: noop,
       onOpenPanorama: noop,
       ...overrides,
     })
@@ -73,8 +72,8 @@ test('交错入场节奏：首页区块 --glx-stagger 递进（0,1,2，晨报/�
   const staggers = [...html.matchAll(/--glx-stagger:(\d+)/g)].map((m) => Number(m[1]));
   assert.deepEqual(
     staggers,
-    [0, 1, 2],
-    '问候头/三卡/阶段健康度 依序递进，无并列拍'
+    [0, 1],
+    '问候头/三卡 依序递进，无并列拍（阶段分布只在阶段仓库出现）'
   );
   assert.ok(html.includes('glx-hero-reveal'), '区块入场复用既有 glx-hero-reveal 预设');
 });
@@ -418,7 +417,7 @@ function headerBaseProps() {
   };
 }
 
-test('顶栏减负分组 SSR：核心行动组（检索·未决决策·批阅）/ 静默工具组（同步·证据篮·?·设置）+ 右区唯一发丝隔线', () => {
+test('顶栏减负分组 SSR：核心行动组（检索·待办·交棒）/ 静默工具组（同步·主题·设置）+ 右区唯一发丝隔线', () => {
   const html = renderToStaticMarkup(
     createElement(TopHeader, {
       ...headerBaseProps(),
@@ -449,15 +448,14 @@ test('顶栏减负分组 SSR：核心行动组（检索·未决决策·批阅）
   assert.ok(primaryChunk.includes('aria-label="搜索文件、内容或编号"'), '检索框在核心行动组');
   assert.ok(primaryChunk.includes('⌘K'), '检索 ⌘K 快捷键提示在核心行动组');
   assert.ok(primaryChunk.includes('未决决策'), '未决决策雷达在核心行动组');
-  assert.ok(primaryChunk.includes('data-topheader-review-board') && primaryChunk.includes('批阅'), '批阅在核心行动组');
+  assert.ok(primaryChunk.includes('data-topheader-handoff') && primaryChunk.includes('交棒'), '交棒（含证据篮角标）在核心行动组');
+  assert.ok(!primaryChunk.includes('data-topheader-review-board'), '批阅不再常驻单列按钮，收进待办面板');
 
   const utilityChunk = html.slice(idxDivider);
   assert.ok(utilityChunk.includes('已同步'), '同步状态微点在静默工具组');
-  assert.ok(utilityChunk.includes('证据篮'), '证据篮在静默工具组');
-  assert.ok(utilityChunk.includes('aria-label="帮助"'), '? 帮助在静默工具组');
+  assert.ok(!utilityChunk.includes('aria-label="帮助"'), '帮助收进命令面板与 ? 键，不再占顶栏');
   assert.ok(utilityChunk.includes('项目设置'), '设置在静默工具组');
-  assert.ok(!utilityChunk.includes('data-topheader-review-board'), '批阅绝不落静默组');
-  assert.ok(!primaryChunk.includes('证据篮'), '证据篮绝不落核心组');
+  assert.ok(!utilityChunk.includes('data-topheader-handoff'), '交棒绝不落静默组');
 });
 
 test('顶栏分组源码契约：library 筛选随检索同簇；遥测胶囊整块搬迁不拆；徽标脉冲接线原样', () => {

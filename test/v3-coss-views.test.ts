@@ -301,7 +301,6 @@ test('TaskPackageGallery / HomeView 结构与防穿帮验收', () => {
       events: [],
       decisions: [],
       onOpenDoc: () => {},
-      onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })
   );
@@ -793,7 +792,6 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
       events: [],
       decisions: [],
       onOpenDoc: () => {},
-      onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
     })
   );

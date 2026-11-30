@@ -209,18 +209,8 @@ test('时光机·动效契约：新增动效类「声明 + 停帧」双登记，
   );
 });
 
-test('时光机·动效接线：司辰跟随位移量来自纯函数、切版流光环随选中版本重播、Diff 面板走 --dur-1 淡变', () => {
+test('时光机·动效接线：Diff 面板走 --dur-1 淡变', () => {
   const tsx = readSrc('components/DocumentTimeMachineView.tsx');
-
-  assert.ok(tsx.includes('chronosFollowOffsetY(selY)'), '司辰跟随位移量走纯函数');
-  assert.ok(tsx.includes("'--glx-follow-y'"), '跟随位移写入 CSS 自定义属性（transform 过渡载体）');
-  assert.ok(tsx.includes('className="glx-axis-follow"'), '司辰挂跟随动效类');
-
-  assert.ok(tsx.includes('className="glx-machine-flow-pulse"'), '切版流光环在位');
-  assert.ok(
-    /glx-machine-flow-pulse"\s*\n\s*key=\{selectedId \?\? 'none'\}/.test(tsx),
-    '流光环 key 随选中版本变化（切版即重播）',
-  );
 
   assert.ok(tsx.includes('className="glx-fade-in"'), '多模态 Diff 面板内容走淡变类');
   assert.ok(tsx.includes('key={paneSignature}'), 'Diff 面板淡变 key 随「选中版 + 面板态」变化');

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Brain, ChevronDown, Scale, Zap } from 'lucide-react';
+import { ArrowRight, Brain, ChevronDown, PlusCircle, Scale, Zap } from 'lucide-react';
 import type {
   BriefMemoryEntry,
   BriefPendingDecision,
@@ -329,6 +329,7 @@ function MemoryCard(props: {
   entries: BriefMemoryEntry[];
   ruleWall: MemoryRuleWall;
   memoryHint?: string | null;
+  pendingDecisionId?: string | null;
   onOpenDecision: (decisionId: string) => void;
   onOpenDoc: (fileId: string) => void;
 }) {
@@ -396,6 +397,18 @@ function MemoryCard(props: {
           >
             {props.memoryHint}
           </p>
+        )}
+        {props.principleCount === 0 && props.entries.length === 0 && props.pendingDecisionId && (
+          <button
+            type="button"
+            data-memory-seed-cta=""
+            onClick={() => props.onOpenDecision(props.pendingDecisionId as string)}
+            title="拍板时勾选「同步写入项目长期记忆」，观澜会在根目录创建 AGENTS.md 并沉淀第一条铁律"
+            className="mt-auto inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[color:color-mix(in_srgb,var(--sem-memory)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--sem-memory)_10%,transparent)] px-3 py-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--sem-memory-ink)] hover:bg-[color:color-mix(in_srgb,var(--sem-memory)_16%,transparent)] motion-safe:transition-colors"
+          >
+            <PlusCircle className="size-3.5 shrink-0" />
+            <span>去拍板，沉淀第一条长期记忆</span>
+          </button>
         )}
         {props.entries.map((entry) => (
           <button
@@ -477,6 +490,7 @@ export const HomeBriefCards: React.FC<{
         entries={props.memoryEntries}
         ruleWall={props.ruleWall}
         memoryHint={props.memoryHint}
+        pendingDecisionId={props.pending[0]?.decisionId ?? null}
         onOpenDecision={props.onOpenDecision}
         onOpenDoc={props.onOpenDoc}
       />

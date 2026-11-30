@@ -231,17 +231,12 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
           })
         }
             onOpenDoc={openDocFromCalendar}
-            onOpenPackageBoard={() => {
-              setActiveTab('library');
-              setLibraryMode('overview');
-            }}
             onOpenPanorama={() => {
               setActiveTab('panorama');
               setPanoramaMode('canvas');
             }}
-            onOpenChronosDigest={() => ctx.setIsChronosDigestOpen(true)}
-            onCopyHandoff={ctx.handleCopyHandoff}
             onPreviewFile={openQuickPreview}
+            hasInitiatives={(stateOverview?.initiatives.length ?? 0) > 0}
           />
         </main>
       )}
@@ -396,11 +391,11 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
                 type="button"
                 data-open-chronos-digest=""
                 onClick={() => ctx.setIsChronosDigestOpen(true)}
-                title="打开「司辰手记」查看今日 / 近 7 日沉淀简报并一键复制 Markdown"
+                title="打开「项目日志」查看今日 / 近 7 日沉淀简报并一键复制 Markdown"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/90 px-2.5 py-0.5 font-sans text-[11px] font-medium whitespace-nowrap text-[color:var(--accent-iris-deep)] hover:border-[color:var(--accent-iris)]"
               >
                 <BookMarked className="size-3" aria-hidden="true" />
-                <span>司辰手记</span>
+                <span>项目日志</span>
               </button>
             </span>
           </div>
@@ -456,11 +451,11 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
                 type="button"
                 data-open-chronos-digest=""
                 onClick={() => ctx.setIsChronosDigestOpen(true)}
-                title="打开「司辰手记」查看今日 / 近 7 日沉淀简报并一键复制 Markdown"
+                title="打开「项目日志」查看今日 / 近 7 日沉淀简报并一键复制 Markdown"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/90 px-2.5 py-0.5 font-sans text-[11px] font-medium whitespace-nowrap text-[color:var(--accent-iris-deep)] hover:border-[color:var(--accent-iris)]"
               >
                 <BookMarked className="size-3" aria-hidden="true" />
-                <span>司辰手记</span>
+                <span>项目日志</span>
               </button>
             </span>
           </div>

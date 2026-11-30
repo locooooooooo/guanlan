@@ -100,7 +100,7 @@ export const ChronosDigestDrawer: React.FC<ChronosDigestDrawerProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="司辰手记 · 沉淀简报与可溯源导出"
+      aria-label="项目日志 · 沉淀简报与可溯源导出"
       data-esc-layer="open"
       data-chronos-digest-drawer="open"
       className="glx-backdrop-in fixed inset-0 z-50 flex justify-end bg-[color:var(--ink-anchor)]/38 dark:bg-black/62 p-2 sm:p-3 backdrop-blur-sm"
@@ -120,7 +120,7 @@ export const ChronosDigestDrawer: React.FC<ChronosDigestDrawerProps> = ({
             </span>
             <div className="min-w-0">
               <h2 className="font-serif-claude text-[17px] leading-[1.35] font-semibold tracking-[-0.01em] text-foreground truncate">
-                司辰手记 · 时光沉淀简报
+                项目日志 · 时光沉淀简报
               </h2>
               <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                 {spanText} · 基于真实事件、版本链与本地语义摘要生成
@@ -151,7 +151,7 @@ export const ChronosDigestDrawer: React.FC<ChronosDigestDrawerProps> = ({
                 近 7 日
               </SegmentedControlItem>
             </SegmentedControl>
-            <IconButton label="关闭司辰手记" onClick={onClose} className="cursor-pointer">
+            <IconButton label="关闭项目日志" onClick={onClose} className="cursor-pointer">
               <X />
             </IconButton>
           </div>

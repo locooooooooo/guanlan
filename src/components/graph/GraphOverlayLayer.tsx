@@ -317,7 +317,7 @@ export function GraphChronosDropBubble({ ctx }: { ctx: GraphCanvasCtx }) {
             className="inline-flex items-center gap-1 text-[color:var(--cv-lav-ink)] hover:underline cursor-pointer"
           >
             <BookMarked className="w-3 h-3" aria-hidden="true" />
-            <span>查看司辰手记</span>
+            <span>查看项目日志</span>
           </button>
         )}
       </div>

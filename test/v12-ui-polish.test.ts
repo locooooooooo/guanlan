@@ -649,7 +649,8 @@ test('Polish-06 · 全局视图去噪：清零 SVG/PDF/MD 工程黑话与 covera
   assert.ok(!calmHeaderHtml.includes('>20272<'), '顶栏全景溯源 Tab 不再常驻超大事件数');
   assert.ok(!calmHeaderHtml.includes('>5588<'), '顶栏知识资产库 Tab 不再重复展示总文档数');
   assert.ok(calmHeaderHtml.includes('class="sr-only">已同步</span>'), '常态已同步收拢为静默图标（语义保留给读屏）');
-  assert.ok(calmHeaderHtml.includes('class="sr-only">证据篮</span>'), '空证据篮收拢为静默图标，有收集项时再展文字与角标');
+  assert.ok(calmHeaderHtml.includes('data-topheader-handoff'), '交棒入口合并证据篮入口');
+  assert.ok(!calmHeaderHtml.includes('data-context-basket-badge'), '空证据篮不在角标位造 0');
   assert.ok(!calmHeaderHtml.includes('data-island-ring'), '顶栏阅读抽屉入口收拢为单图标，不再渲染三枚彩色圆环');
 
   const htmlRev: Revision = {

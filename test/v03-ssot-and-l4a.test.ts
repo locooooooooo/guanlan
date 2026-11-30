@@ -66,7 +66,6 @@ test('HomeView counts pending decisions from the same considered list as its car
       events: [],
       decisions: twoItems,
       onOpenDoc: () => {},
-      onOpenPackageBoard: () => {},
       onOpenPanorama: () => {},
       onOpenDecision: () => {},
     }),
