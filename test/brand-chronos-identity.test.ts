@@ -216,9 +216,25 @@ test('窗口标题、元数据、安装包描述、中英文 README 与 1024px �
 
   const tauri = JSON.parse(
     readFileSync(resolve(repoRoot, 'native/crates/guanlan-desktop/tauri.conf.json'), 'utf8')
-  ) as { bundle: { shortDescription: string; longDescription: string } };
+  ) as {
+    bundle: {
+      shortDescription: string;
+      longDescription: string;
+      windows: { nsis: { installerIcon?: string; uninstallerIcon?: string } };
+    };
+  };
   assert.equal(tauri.bundle.shortDescription, BRAND_SHORT_DESCRIPTION);
   assert.equal(tauri.bundle.longDescription, BRAND_LONG_DESCRIPTION);
+  assert.equal(
+    tauri.bundle.windows.nsis.installerIcon,
+    'icons/icon.ico',
+    'NSIS 安装器图标必须显式指向品牌图标，否则退回 NSIS 默认的地球图标'
+  );
+  assert.equal(
+    tauri.bundle.windows.nsis.uninstallerIcon,
+    'icons/icon.ico',
+    'NSIS 卸载器图标必须显式指向品牌图标'
+  );
 
   const readme = readFileSync(resolve(repoRoot, 'README.md'), 'utf8');
   const readmeEn = readFileSync(resolve(repoRoot, 'README.en.md'), 'utf8');

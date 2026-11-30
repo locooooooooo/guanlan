@@ -47,6 +47,8 @@
 - **被跳过的对拍不算跑过。** 身份向量夹具不在 git 里，缺文件时那个测试打印 `[skip]` 就返回。来源：`domain/vectors_fixture_test.rs`。
 - **品牌徽曾有四份独立拷贝，换图标要一次换完。** 同一枚「司辰翼漏银匣徽」过去分别活在 `gen-icon.mjs`（→ `app-icon.png` → `icons/**`）、`BrandMark.tsx`、`public/guanlan-logo.svg` 与 `index.html` 的内联 favicon 里，互相没有引用；只改桌面源图会留下一新一旧两套母题。现在徽标已收敛为**位图单一来源**：设计原稿 `public/assets/guanlan-logo-source.png` → `gen-icon.mjs` 裁剪/圆角/缩放出 `public/guanlan-logo.png`（界面与 favicon）与 `app-icon.png`（桌面源图）→ `tauri icon` 出 `icons/**`。改徽标的顺序是「换原稿 → 跑 `gen-icon.mjs` → 跑 `tauri icon`」，不要手改任何中间产物。测试只锁像素探针与来源存在性，锁不住几何漂移，改完要在 16–128px 明暗底对照图上逐格目检。来源：`test/brand-chronos-identity.test.ts`。
 - **3D 渲染稿当徽标，小尺寸是它最弱的一档。** 粉调 3D 稿在 28px（顶栏 sm）及以上读得出「粉块 + 金沙漏」，缩到 16px 的浏览器标签页就糊成粉白方块：这类原稿的信息密度是给 256px 以上看的，缩放解决不了。要么让设计另出一版小尺寸简化稿，要么明说 favicon 辨识度下降，别假装缩放就够了。来源：`public/assets/guanlan-logo-source.png`（1254px 稿）、16/28/32/48/64/128px 明暗底对照目检。
+- **换了 exe 的图标，Windows 还会继续显示旧的。** 图标按「路径」缓存在 `%LOCALAPPDATA%\Microsoft\Windows\Explorer\iconcache_*.db` 里，只替换 exe 不会让它失效；任务栏、桌面、开始菜单都会继续画旧标，看起来像「没换」。验证方法是直接从 exe 里抽图标：`ExtractAssociatedIcon(exe)` 拿到的是磁盘上的真实资源，与屏幕上显示的不一致就说明是缓存。修复顺序：结束 `explorer.exe` → 删除 `iconcache_*.db` → 重启 `explorer.exe` → `ie4uinit.exe -show`。来源：本次换标后任务栏仍显示旧曜石徽，抽出的 exe 图标已是粉标，清缓存后一致。
+- **`setup.exe` 的图标不是应用的图标，要单独配。** `bundle.icon` 只影响应用 exe 与运行期图标；NSIS 安装器与卸载器各有一项独立配置，不写就退回 NSIS 自带的「地球 + 下载箭头」。`bundle.windows.nsis.installerIcon` 与 `uninstallerIcon` 都要指向 `icons/icon.ico`。MSI 在 Tauri 里没有对应配置项，仍是通用图标。来源：`native/crates/guanlan-desktop/tauri.conf.json`、`dist-release/Guanlan_1.2.4_x64-setup.exe` 抽出的 256px 图标。
 
 ## 并发与状态
 
