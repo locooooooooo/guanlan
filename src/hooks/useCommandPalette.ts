@@ -36,6 +36,13 @@ export interface UseCommandPaletteOptions {
   recentWorkspaces: string[];
   mountedWorkspaces?: MountedWorkspaceDto[];
   multiProjectCount?: number;
+  pendingDecisions?: Array<{
+    decisionId: string;
+    question: string;
+    fileId: string;
+    fileTitle: string;
+    filePath: string;
+  }>;
   enabled?: boolean;
 }
 
@@ -59,6 +66,7 @@ export function useCommandPalette(options: UseCommandPaletteOptions): UseCommand
     recentWorkspaces,
     mountedWorkspaces,
     multiProjectCount = 0,
+    pendingDecisions,
     enabled = true,
   } = options;
   const [isOpen, setIsOpen] = useState(false);
@@ -175,10 +183,11 @@ export function useCommandPalette(options: UseCommandPaletteOptions): UseCommand
             initiatives,
             artifacts,
             recentWorkspaces,
+            pendingDecisions,
             limit: RESULT_LIMIT,
           })
         : EMPTY_PALETTE_ITEMS,
-    [isOpen, parsed, files, readingStates, serverItems, crossItems, initiatives, artifacts, recentWorkspaces]
+    [isOpen, parsed, files, readingStates, serverItems, crossItems, initiatives, artifacts, recentWorkspaces, pendingDecisions]
   );
 
   return { isOpen, open, close, toggle, query, setQuery, items, searching };

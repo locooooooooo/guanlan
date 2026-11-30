@@ -1692,6 +1692,33 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   }, [files, filters.folder, filters.quickScope, folderActivity, unreadFileIds]);
   const [systemGroupOpen, setSystemGroupOpen] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!activeFileId) return;
+    const active = files.find((file) => file.file_id === activeFileId);
+    if (!active) return;
+    const folders = active.relative_path.replace(/\\/g, '/').split('/').slice(0, -1);
+    if (folders.length > 0) {
+      setExpandedFolders((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        let path = '';
+        for (const folder of folders) {
+          path = path ? `${path}/${folder}` : folder;
+          if (!next.has(path)) {
+            next.add(path);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-sidebar-file="${activeFileId}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeFileId, files]);
   const [treeQuickFilter, setTreeQuickFilter] = useState('');
   const [treeSortMode, setTreeSortMode] = useState<SidebarTreeSortMode>('name');
   const emphasizeFolderUnread = filters.quickScope === 'unread' || treeSortMode === 'unread';

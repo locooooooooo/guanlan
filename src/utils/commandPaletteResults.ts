@@ -41,6 +41,7 @@ export interface PaletteItem {
   projectId?: string;
   projectName?: string;
   actionId?: 'jump-today' | 'open-basket' | 'locate-root' | 'switch-workspace' | 'mount-workspace';
+  decisionId?: string;
   payload?: string;
   score: number;
 }
@@ -231,10 +232,41 @@ export function assemblePaletteResults(input: {
   artifacts: ArtifactStateView[];
   recentWorkspaces: string[];
   limit: number;
+  pendingDecisions?: Array<{
+    decisionId: string;
+    question: string;
+    fileId: string;
+    fileTitle: string;
+    filePath: string;
+  }>;
 }): PaletteItem[] {
   const { query, files, readingStates, serverItems, crossItems = [], limit } = input;
   if (!query.keyword && !query.types.length && !query.pendingDecisionOnly && !query.dateFrom && !query.initiativeQuery) {
-    return [...recentViewedItems(files, readingStates, 20), ...builtinActions(input.recentWorkspaces)];
+    const pendingByFile = new Map<string, number>();
+    for (const artifact of input.artifacts) {
+      pendingByFile.set(
+        artifact.file_id,
+        (artifact.pending_p0 ?? 0) + (artifact.pending_p1 ?? 0)
+      );
+    }
+    const pendingItems: PaletteItem[] = (input.pendingDecisions ?? [])
+      .slice(0, 3)
+      .map((decision) => ({
+        kind: 'file',
+        key: `pending:${decision.decisionId}`,
+        title: decision.question,
+        subtitle: `待拍板 · ${decision.fileTitle}`,
+        fileId: decision.fileId,
+        relativePath: decision.filePath,
+        decisionId: decision.decisionId,
+        pendingDecisions: 1,
+        score: 1000,
+      }));
+    const recent = recentViewedItems(files, readingStates, 6).map((item) => ({
+      ...item,
+      pendingDecisions: pendingByFile.get(item.fileId ?? '') ?? 0,
+    }));
+    return [...pendingItems, ...recent, ...builtinActions(input.recentWorkspaces)];
   }
 
   let whitelist: Set<string> | null = null;

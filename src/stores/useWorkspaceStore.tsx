@@ -655,6 +655,21 @@ export function useWorkspaceStore() {
       desktopSession?.recentWorkspaces?.map((w) => w.root).filter((r): r is string => Boolean(r)) ?? [],
     mountedWorkspaces: mountedWs.mounts,
     multiProjectCount,
+    pendingDecisions: decisions
+      .filter((decision) => isUnresolvedDecision(decision))
+      .slice(0, 3)
+      .map((decision) => {
+        const evidence = decision.evidences[0];
+        const file = evidence ? files.find((f) => f.file_id === evidence.file_id) : undefined;
+        return {
+          decisionId: decision.decision_id,
+          question: decision.question,
+          fileId: evidence?.file_id ?? '',
+          fileTitle: file?.title ?? evidence?.relative_path ?? '',
+          filePath: evidence?.relative_path ?? '',
+        };
+      })
+      .filter((item) => item.fileId),
   });
   const { isOpen: isPaletteOpen, close: closePalette } = palette;
   const [isMountPanelOpen, setMountPanelOpen] = useState(false);
@@ -4585,6 +4600,13 @@ export function useWorkspaceStore() {
   });
 
   const handlePaletteOpenFile = (item: PaletteItem) => {
+    if (item.decisionId) {
+      const decision = decisions.find((d) => d.decision_id === item.decisionId);
+      if (decision) {
+        handleOpenDecisionReference(decision.decision_id);
+        return;
+      }
+    }
     if (!item.fileId) return;
     if (item.projectId && item.projectId !== multiProjects.activeProjectId) {
       void multiProjects.handleActivateProject(item.projectId, {
