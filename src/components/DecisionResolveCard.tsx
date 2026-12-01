@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, ChevronDown } from 'lucide-react';
 import type { StatementDetailDTO } from '../services/apiTypes';
 import {
   loadDecisionIdentityMemory,
@@ -54,6 +54,30 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
   const [identityExpanded, setIdentityExpanded] = useState<boolean>(() => !confirmer.trim());
   const [note, setNote] = useState<string>('');
   const [settledChoice, setSettledChoice] = useState<string | null>(null);
+  const [choicePopOpen, setChoicePopOpen] = useState(false);
+  const choicePopRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!choicePopOpen) return;
+    const handleDocMouseDown = (e: MouseEvent) => {
+      if (choicePopRef.current && !choicePopRef.current.contains(e.target as Node)) {
+        setChoicePopOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setChoicePopOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocMouseDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleDocMouseDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [choicePopOpen]);
 
   const listId = useMemo(() => `decision-identity-${block.line}`, [block.line]);
   const customMode = choice === CUSTOM_OPTION;
@@ -143,7 +167,7 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
         </div>
       ) : (
       <>
-      <div className="flex flex-wrap items-center gap-2 mb-2">
+      <div className="relative flex flex-wrap items-center gap-2 mb-2">
         <span className={labelClass}>决定</span>
         {!customMode ? (
           presetOptions.length > 0 && presetOptions.length <= 4 ? (
@@ -184,23 +208,89 @@ const DecisionResolveCard: React.FC<DecisionResolveCardProps> = ({
               })}
             </div>
           ) : (
-            <select
-              value={choice}
-              onChange={(e) => setChoice(e.target.value)}
-              data-decision-choice={block.line}
-              aria-label="拍板决定（预设选项）"
-              className={`${inputClass} min-w-[14em]`}
-            >
-              <option value="" disabled>
-                选择决定…
-              </option>
-              {presetOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-              <option value={CUSTOM_OPTION}>自定义…</option>
-            </select>
+            <div ref={choicePopRef} className="relative min-w-0">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={choicePopOpen}
+                data-decision-choice={block.line}
+                aria-label="拍板决定（预设选项）"
+                onClick={() => setChoicePopOpen((v) => !v)}
+                className={`flex max-w-full min-w-[14em] cursor-pointer items-center justify-between gap-2 rounded border px-2 py-1 text-left text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] ${cardBorder} motion-safe:transition-colors hover:border-[color:var(--stage-ink-decision)]`}
+              >
+                <span
+                  className={`min-w-0 flex-1 truncate ${
+                    choice ? 'text-[color:var(--ink-strong)]' : 'text-[color:var(--ink-soft)]'
+                  }`}
+                >
+                  {choice || `选择决定（共 ${presetOptions.length} 项）…`}
+                </span>
+                <ChevronDown
+                  className={`size-3.5 shrink-0 text-[color:var(--ink-soft)] motion-safe:transition-transform ${choicePopOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {choicePopOpen && (
+                <div
+                  role="listbox"
+                  aria-label="拍板决定（预设选项）"
+                  data-decision-choice-pop=""
+                  className="glx-popover-in absolute left-0 top-[calc(100%+4px)] z-30 max-h-[280px] w-[min(26rem,calc(100vw-4rem))] overflow-y-auto rounded-[12px] border border-border/80 bg-popover p-1.5 shadow-[var(--glass-shadow-pop)]"
+                >
+                  {presetOptions.map((opt, i) => {
+                    const selected = choice === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        data-decision-option={i + 1}
+                        onClick={() => {
+                          setChoice(opt);
+                          setChoicePopOpen(false);
+                        }}
+                        className={`flex w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] motion-safe:transition-colors ${
+                          selected
+                            ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] text-[color:var(--stage-ink-decision-text)]'
+                            : 'text-[color:var(--ink-strong)] hover:bg-accent/70'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`inline-flex size-4 shrink-0 items-center justify-center rounded-full border font-mono text-[10px] ${
+                            selected
+                              ? 'border-[color:var(--stage-ink-decision)] bg-[color:var(--stage-ink-decision)] text-white'
+                              : 'border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] text-[color:var(--ink-soft)]'
+                          }`}
+                        >
+                          {i + 1}
+                        </span>
+                        <span className="min-w-0 flex-1">{opt}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    data-decision-option="custom"
+                    onClick={() => {
+                      setChoice(CUSTOM_OPTION);
+                      setChoicePopOpen(false);
+                    }}
+                    className="mt-0.5 flex w-full cursor-pointer items-center gap-2 rounded-[8px] border-t border-[color:var(--glass-hairline)] px-2 pt-2 text-left text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] font-mono text-[10px] text-[color:var(--ink-soft)]"
+                    >
+                      ✎
+                    </span>
+                    自定义…
+                  </button>
+                </div>
+              )}
+            </div>
           )
         ) : (
           <input

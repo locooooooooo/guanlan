@@ -313,3 +313,20 @@ export function dailyTrackCountsLine(day: Pick<
   return `迭代 ${day.iterationEventCount} · 拍板 ${day.decisionEventCount} · 记忆 ${day.memoryEventCount}`;
 }
 
+/** 两个活跃日之间超过这个自然日数时，脉络流插入空缺折叠标签。 */
+export const DAILY_REVIEW_GAP_THRESHOLD_DAYS = 3;
+
+/**
+ * 相邻两个日键之间的空缺自然日数（不含两端活跃日本身）；任一键不是
+ * YYYY-MM-DD（周视图等）或次序颠倒时返回 null，调用方不画空缺标签。
+ */
+export function dayGapBetween(newerKey: string, olderKey: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newerKey) || !/^\d{4}-\d{2}-\d{2}$/.test(olderKey)) {
+    return null;
+  }
+  const newerMs = Date.parse(`${newerKey}T00:00:00Z`);
+  const olderMs = Date.parse(`${olderKey}T00:00:00Z`);
+  if (!Number.isFinite(newerMs) || !Number.isFinite(olderMs) || newerMs <= olderMs) return null;
+  return Math.round((newerMs - olderMs) / 86_400_000) - 1;
+}
+

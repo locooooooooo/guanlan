@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -294,8 +295,13 @@ describe('AgentContextDrawer 服务端逐字节同源与四档粒度 UI', () => 
     assert.ok(html.includes('338 字符'));
     assert.ok(html.includes('data-context-redacted-notice'));
     assert.ok(html.includes('拦截并隐藏 2 处疑似密钥'));
-    assert.ok(html.includes('data-mcp-host-option="zcode"'));
-    assert.ok(html.includes('data-mcp-host-option="claude_code"'));
-    assert.ok(html.includes('data-mcp-host-option="cursor"'));
+    assert.ok(html.includes('data-mcp-status-dot'), 'MCP 状态收拢为右上角状态点（默认收起面板）');
+    const drawerSrc = readFileSync(
+      new URL('../src/components/modals/AgentContextDrawer.tsx', import.meta.url),
+      'utf8'
+    );
+    assert.ok(drawerSrc.includes('data-mcp-status-panel'), '状态点展开的 MCP 配置面板锚点');
+    assert.ok(drawerSrc.includes('data-mcp-host-option={host.id}'), '三宿主选项由 MCP_HOST_TARGETS 统一渲染');
+    assert.ok(drawerSrc.includes('selectedHostMeta.label'), '一键写入目标宿主能力保留');
   });
 });

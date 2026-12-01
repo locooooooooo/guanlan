@@ -335,6 +335,7 @@ interface TimeTrailCardProps {
   onOpenTimeline?: () => void;
   canJumpMachine: boolean;
   onJumpMachine?: () => void;
+  collapsible?: { open: boolean; onToggle: () => void };
 }
 
 function shortTrailHeadline(model: TimeTrailModel): string {
@@ -353,17 +354,35 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
   onOpenTimeline,
   canJumpMachine,
   onJumpMachine,
+  collapsible,
 }) => {
+  const chevron = collapsible ? (
+    <button
+      type="button"
+      aria-expanded={collapsible.open}
+      aria-label={collapsible.open ? '收起时光轨迹' : '展开时光轨迹'}
+      onClick={collapsible.onToggle}
+      className="shrink-0 cursor-pointer rounded-[var(--r-ctl)] p-0.5 text-[color:var(--ink-faint)] hover:text-[color:var(--ink-strong)]"
+    >
+      <ChevronDown
+        className={`size-3.5 motion-safe:transition-transform ${collapsible.open ? 'rotate-180' : ''}`}
+      />
+    </button>
+  ) : null;
   if (model.boundary === 'empty') {
     return (
       <section className="space-y-2" data-inspector-time-trail="" data-trail-boundary="empty">
         <div className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] flex items-center gap-1.5 whitespace-nowrap">
           <History className="w-3.5 h-3.5 text-[color:var(--accent-iris)] shrink-0" />
           <span>时光轨迹</span>
+          <span className="flex-1" />
+          {chevron}
         </div>
-        <div className="depth-2-card p-3.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
-          该文档暂无版本记录。
-        </div>
+        {(!collapsible || collapsible.open) && (
+          <div className="depth-2-card p-3.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
+            该文档暂无版本记录。
+          </div>
+        )}
       </section>
     );
   }
@@ -383,11 +402,14 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
             <History className="w-3.5 h-3.5 text-[color:var(--accent-iris)] shrink-0" />
             <span>时光轨迹</span>
           </span>
-          <span
-            className="font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)] shrink-0 whitespace-nowrap"
-            title={model.headline}
-          >
-            {shortTrailHeadline(model)}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              className="font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)] shrink-0 whitespace-nowrap"
+              title={model.headline}
+            >
+              {shortTrailHeadline(model)}
+            </span>
+            {chevron}
           </span>
         </div>
         {unreadLabel && (
@@ -400,6 +422,7 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
         )}
       </div>
 
+      {(!collapsible || collapsible.open) && (
       <div className="depth-2-card p-3">
         <div className="relative pl-5 space-y-1" data-trail-chain="">
           <span
@@ -588,6 +611,7 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
           </div>
         )}
       </div>
+      )}
     </section>
   );
 };
@@ -637,6 +661,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [noteInput, setNoteInput] = useState(readingState?.personalNote || '');
   const [metaExpanded, setMetaExpanded] = useState<boolean>(false);
   const [refsOpen, setRefsOpen] = useState<{ out: boolean; in: boolean }>({ out: true, in: true });
+  const [sectionsOpen, setSectionsOpen] = useState<{ trail: boolean; refs: boolean; decisions: boolean }>(
+    { trail: true, refs: true, decisions: true }
+  );
+  const toggleInspectorSection = (key: 'trail' | 'refs' | 'decisions') =>
+    setSectionsOpen((prev) => ({ ...prev, [key]: !prev[key] }));
   const refPreviewHandle = useMemo(() => PreviewCardCreateHandle<PeerRefPreviewPayload>(), []);
   const [trailExpanded, setTrailExpanded] = useState<Record<string, boolean>>({});
 
@@ -893,7 +922,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       aria-label="所选对象详情检查器"
       className="w-80 shrink-0 bg-[color:var(--glass-bg)] backdrop-blur-xl border-l border-border text-[color:var(--ink-strong)] flex flex-col h-full overflow-hidden select-none"
     >
-      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+      <div className="glx-inspector-scroll flex-1 overflow-y-auto p-4 space-y-5">
         <details className="group rounded-[var(--r-block)] border border-border/70 bg-card/60 px-3 py-2" data-inspector-candidates="">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] [&::-webkit-details-marker]:hidden">
             <span>候选事项</span>
@@ -1102,16 +1131,27 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           }
           canJumpMachine={canJumpMachine}
           onJumpMachine={canJumpMachine ? onViewRelationsGraph : undefined}
+          collapsible={{ open: sectionsOpen.trail, onToggle: () => toggleInspectorSection('trail') }}
         />
 
         <section className="space-y-2" data-inspector-references="">
-          <div className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleInspectorSection('refs')}
+            aria-expanded={sectionsOpen.refs}
+            data-inspector-section-toggle="refs"
+            className="w-full flex items-center gap-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] cursor-pointer"
+          >
             <Link2 className="w-3.5 h-3.5 text-[color:var(--accent-iris)]" />
-            <span>
+            <span className="flex-1 min-w-0 text-left">
               引用与反向引用（{peerDocCount} 篇对端 ·{' '}
               {outgoingEdges.length + incomingEdges.length} 处）
             </span>
-          </div>
+            <ChevronDown
+              className={`size-3.5 shrink-0 motion-safe:transition-transform ${sectionsOpen.refs ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {sectionsOpen.refs && (
 
           <div className="depth-2-card p-3 space-y-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)]">
             {outgoingPeerGroups.length > 0 && (
@@ -1236,14 +1276,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <div className="text-[color:var(--ink-soft)]">暂无引用与反引用</div>
             )}
           </div>
+          )}
         </section>
 
         <section className="space-y-2" data-inspector-decisions="">
-          <div className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleInspectorSection('decisions')}
+            aria-expanded={sectionsOpen.decisions}
+            data-inspector-section-toggle="decisions"
+            className="w-full flex items-center gap-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] cursor-pointer"
+          >
             <Scale className="w-3.5 h-3.5 text-[color:var(--stage-ink-decision)]" />
-            <span>决策与归属（{linkedDecisions.length}）</span>
-          </div>
-
+            <span className="flex-1 min-w-0 text-left">决策与归属（{linkedDecisions.length}）</span>
+            <ChevronDown
+              className={`size-3.5 shrink-0 motion-safe:transition-transform ${sectionsOpen.decisions ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {sectionsOpen.decisions && (
           <div className="depth-2-card p-3 space-y-2.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)]">
             {linkedDecisions.length === 0 ? (
               <div className="text-[color:var(--ink-soft)]">暂无直接关联的显式决策卡</div>
@@ -1287,6 +1337,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             )}
           </div>
+          )}
         </section>
 
         <details className="group">

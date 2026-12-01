@@ -572,7 +572,10 @@ test('DailyReviewStream 每日脉络：按日摘要条折叠 + 展开三轨卡 +
   assert.ok(html.includes('data-review-day-bar'), '摘要条按钮化（折叠/展开）');
   assert.ok(html.includes('data-review-day-starmap="2026-11-23"'), '保留「在星图定位此日」直跳入口');
   assert.ok(html.includes('迭代 1 · 拍板 0 · 记忆 0'), '三计数真实口径');
-  assert.ok(html.includes('spec.md 更新了核心架构章节') === false, '收起态不铺开卡面（先摘要后原文）');
+  assert.ok(
+    html.includes('spec.md 更新了核心架构章节'),
+    '最近活跃日（唯一日即最新日）默认展开三轨卡；更早的日仍收起'
+  );
 
   const emptyStream = buildDailyReviewStream({ events: [], decisions: [], files: [] });
   const emptyHtml = renderToStaticMarkup(

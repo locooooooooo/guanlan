@@ -1,5 +1,5 @@
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { FileTimelineDrawer } from '../FileTimelineDrawer';
 import {
   AgentContextDrawer,
@@ -60,6 +60,14 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
     desktopBridgeAvailable, desktopSession,
   } = ctx;
 
+  const currentRevisionByFileId = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const file of files) {
+      if (file.current_revision_id) map[file.file_id] = file.current_revision_id;
+    }
+    return map;
+  }, [files]);
+
   return (
     <>
 
@@ -100,6 +108,7 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
           setContextPointers((prev) => prev.filter((_, i) => i !== idx))
         }
         onClearPointers={() => setContextPointers([])}
+        currentRevisionByFileId={currentRevisionByFileId}
         workspaceRoot={config.rootPath}
         focusFileId={focusedContextFileId}
         initiative={activeInitiative}

@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronDown, Scale, Zap } from 'lucide-react';
 import type { DailyReviewDay, DailyReviewUnit } from '../utils/dailyReview';
-import { dailyTrackCountsLine } from '../utils/dailyReview';
+import {
+  DAILY_REVIEW_GAP_THRESHOLD_DAYS,
+  dailyTrackCountsLine,
+  dayGapBetween,
+} from '../utils/dailyReview';
 import { STAGE_ACCENT } from '../utils/taskPackages';
 import { Button } from './ui/primitives';
 
@@ -38,7 +42,8 @@ function TrackCountChip(props: {
  * 每日脉络（L2 叙事层）：收起态每天一条横向摘要条（日期 · 当日主题词 ·
  * 迭代/拍板/记忆三计数），展开后按「迭代包 / 人类决策 / 记忆演进」
  * 三类语义卡纵向铺开，卡面不超过两行；证据一律走「查看证据」滑出原文。
- * defaultExpandedKeys 供 SSR 锚定与深链指定初始展开日，此后由用户自行折叠。
+ * defaultExpandedKeys 供 SSR 锚定与深链指定初始展开日；未指定时默认展开
+ * 最近活跃日（days[0]，按修订时间降序），其余日仍收起。
  */
 export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
   days,
@@ -53,8 +58,15 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
   onJumpToStarMap,
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set(defaultExpandedKeys ?? [])
+    () => new Set(defaultExpandedKeys ?? (days[0] ? [days[0].key] : []))
   );
+  const autoExpandedRef = useRef(false);
+  useEffect(() => {
+    if (autoExpandedRef.current || days.length === 0) return;
+    autoExpandedRef.current = true;
+    if (defaultExpandedKeys && defaultExpandedKeys.length > 0) return;
+    setExpandedKeys((prev) => (prev.size > 0 ? prev : new Set([days[0].key])));
+  }, [days, defaultExpandedKeys]);
   const toggleDay = (key: string) => {
     setExpandedKeys((prev) => {
       const next = new Set(prev);
@@ -83,11 +95,29 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-2.5 px-4 pb-16 pt-5 sm:px-6">
-      {days.map((day) => {
+      {days.map((day, dayIdx) => {
         const expanded = expandedKeys.has(day.key);
+        const gapDays =
+          dayIdx > 0 && unit === 'day'
+            ? dayGapBetween(days[dayIdx - 1].key, day.key)
+            : null;
         return (
+          <React.Fragment key={day.key}>
+            {gapDays !== null && gapDays > DAILY_REVIEW_GAP_THRESHOLD_DAYS && (
+              <div
+                role="separator"
+                aria-label={`两个活跃日之间空缺 ${gapDays} 天`}
+                data-review-gap={gapDays}
+                className="flex items-center gap-3 py-1"
+              >
+                <span aria-hidden="true" className="h-px flex-1 bg-[color:var(--glass-hairline)]" />
+                <span className="whitespace-nowrap text-[10.5px] leading-none text-[color:var(--ink-faint)]">
+                  空缺 {gapDays} 天
+                </span>
+                <span aria-hidden="true" className="h-px flex-1 bg-[color:var(--glass-hairline)]" />
+              </div>
+            )}
           <section
-            key={day.key}
             data-review-day={day.key}
             className="overflow-hidden rounded-xl bg-card shadow-[var(--depth-2-shadow)]"
           >
@@ -285,6 +315,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
               </div>
             )}
           </section>
+          </React.Fragment>
         );
       })}
 

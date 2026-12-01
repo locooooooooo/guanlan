@@ -79,6 +79,7 @@ export interface AgentContextDrawerProps {
   pointers: EvidencePointer[];
   onRemovePointer: (index: number) => void;
   onClearPointers: () => void;
+  currentRevisionByFileId?: Record<string, string>;
   workspaceRoot: string;
   focusFileId?: string | null;
   initiative?: { id: string; name: string; stage: string } | null;
@@ -129,6 +130,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   pointers,
   onRemovePointer,
   onClearPointers,
+  currentRevisionByFileId,
   workspaceRoot,
   focusFileId,
   initiative,
@@ -162,6 +164,30 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   );
   const [serverSyncing, setServerSyncing] = useState(false);
   const [mcpStatus, setMcpStatus] = useState<'checking' | 'ok' | 'down'>('checking');
+  const [mcpPanelOpen, setMcpPanelOpen] = useState(false);
+  const mcpPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !mcpPanelOpen) return;
+    const handleDocMouseDown = (e: MouseEvent) => {
+      if (mcpPanelRef.current && !mcpPanelRef.current.contains(e.target as Node)) {
+        setMcpPanelOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setMcpPanelOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocMouseDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleDocMouseDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isOpen, mcpPanelOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -412,7 +438,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
         className="glx-drawer-in bg-popover/95 dark:bg-popover/95 backdrop-blur-2xl w-full max-w-xl h-full flex flex-col overflow-hidden rounded-2xl border border-border/85 text-foreground"
         style={{ boxShadow: 'var(--glass-shadow-pop)' }}
       >
-        <div className="px-6 py-4 bg-card/85 backdrop-blur-md border-b border-border/80 flex items-center justify-between">
+        <div className="relative px-6 py-4 bg-card/85 backdrop-blur-md border-b border-border/80 flex items-center justify-between">
           <div>
             <h2 className="font-serif-claude text-[17px] leading-[1.35] font-semibold tracking-[-0.01em] text-foreground">
               交棒给智能体
@@ -421,107 +447,148 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
               按当前路由自动组装上下文包，复制或经 MCP 直连回写。
             </p>
           </div>
-          <IconButton label="关闭上下文抽屉" onClick={onClose} className="cursor-pointer">
-            <X />
-          </IconButton>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-mcp-status-dot=""
+              aria-expanded={mcpPanelOpen}
+              aria-label={`MCP 直连状态：${
+                mcpStatus === 'ok'
+                  ? '本地服务已就绪'
+                  : mcpStatus === 'checking'
+                    ? '正在探测'
+                    : '本地服务未就绪'
+              } · 点击展开 MCP 配置`}
+              title={
+                mcpStatus === 'ok'
+                  ? '本地服务已就绪 · MCP 可直连回写（点击展开配置）'
+                  : mcpStatus === 'checking'
+                    ? '正在探测本地服务…'
+                    : '本地服务未就绪——复制/阅读照常，MCP 回写待启动（点击展开配置）'
+              }
+              onClick={() => setMcpPanelOpen((v) => !v)}
+              className="relative inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border/70 hover:bg-accent/60 motion-safe:transition-colors"
+            >
+              <span
+                aria-hidden="true"
+                className={`size-2 rounded-full ${
+                  mcpStatus === 'ok'
+                    ? 'bg-[color:var(--stage-ink-deliver)] shadow-[0_0_6px_color-mix(in_srgb,var(--stage-ink-deliver)_60%,transparent)]'
+                    : mcpStatus === 'checking'
+                      ? 'bg-[color:var(--ink-soft)] animate-pulse'
+                      : 'bg-[color:var(--stage-ink-decision)]'
+                }`}
+              />
+            </button>
+            <IconButton label="关闭上下文抽屉" onClick={onClose} className="cursor-pointer">
+              <X />
+            </IconButton>
+          </div>
+          {mcpPanelOpen && (
+            <div
+              ref={mcpPanelRef}
+              role="region"
+              aria-label="MCP 直连配置"
+              data-mcp-status-panel=""
+              className="glass-pop glx-popover-in absolute right-4 top-[calc(100%-6px)] z-20 w-[min(30rem,calc(100%-32px))] rounded-[16px] border border-border/80 bg-popover p-3.5 space-y-2 shadow-[var(--glass-shadow-pop)]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)]">
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      mcpStatus === 'ok'
+                        ? 'bg-[color:var(--stage-ink-deliver)]'
+                        : mcpStatus === 'checking'
+                          ? 'bg-[color:var(--ink-soft)] animate-pulse'
+                          : 'bg-[color:var(--stage-ink-decision)]'
+                    }`}
+                  />
+                  {mcpStatus === 'ok' ? (
+                    <span className="text-[color:var(--stage-ink-deliver-text)]">本地服务已就绪</span>
+                  ) : mcpStatus === 'checking' ? (
+                    <span className="text-[color:var(--ink-soft)]">正在探测本地服务…</span>
+                  ) : (
+                    <span className="text-[color:var(--stage-ink-decision-text)]">
+                      本地服务未就绪——复制/阅读照常，MCP 回写待启动
+                    </span>
+                  )}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button variant="secondary" size="sm" onClick={handleCopyMcpJson} className="cursor-pointer">
+                    {mcpJsonCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>mcp.json 已复制</span>
+                      </>
+                    ) : (
+                      <>
+                        <ClipboardCopy className="w-3.5 h-3.5" />
+                        <span>一键复制 mcp.json 配置</span>
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={hostConfigBusy}
+                    onClick={() => void handleWriteHostMcpConfig()}
+                    data-mcp-host-write={selectedHost}
+                    className="cursor-pointer"
+                    title={`无损合并写入 ${selectedHostMeta.targetPath}（仅含本地回环 GUANLAN_ENDPOINT，绝不写入本机密钥）`}
+                  >
+                    <span>
+                      {hostConfigBusy
+                        ? '配置中…'
+                        : `自动配置 ${selectedHostMeta.label}`}
+                    </span>
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5" data-mcp-host-selector="">
+                <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
+                  目标宿主
+                </span>
+                {MCP_HOST_TARGETS.map((host) => (
+                  <button
+                    key={host.id}
+                    type="button"
+                    aria-pressed={selectedHost === host.id}
+                    data-mcp-host-option={host.id}
+                    onClick={() => {
+                      setSelectedHost(host.id);
+                      setHostConfigNotice(null);
+                    }}
+                    className={`cursor-pointer rounded-full border px-2 py-px text-[length:var(--text-micro)] leading-[var(--lh-micro)] transition-colors ${
+                      selectedHost === host.id
+                        ? 'border-[color:var(--accent-iris)] text-[color:var(--accent-iris-deep)] bg-[color:color-mix(in_srgb,var(--accent-iris)_10%,transparent)]'
+                        : 'border-[color:var(--glass-hairline)] text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
+                    }`}
+                    title={host.description}
+                  >
+                    {host.label} ({host.targetPath})
+                  </button>
+                ))}
+              </div>
+              {hostConfigNotice && (
+                <div
+                  data-mcp-host-notice=""
+                  className={`text-[length:var(--text-micro)] leading-[var(--lh-micro)] rounded-[8px] px-2.5 py-1.5 ${
+                    hostConfigNotice.ok
+                      ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-deliver)_10%,transparent)] text-[color:var(--stage-ink-deliver-text)]'
+                      : 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] text-[color:var(--stage-ink-decision-text)]'
+                  }`}
+                >
+                  {hostConfigNotice.message}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <ScrollArea scrollFade className="flex-1 min-h-0">
         <div className="p-6 space-y-4">
           {decisionChangeNote && <DecisionChangeNoteCard note={decisionChangeNote} />}
-
-          <div className="rounded-[var(--r-block)] border border-border/80 bg-card/75 px-3 py-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)]">
-                <span
-                  aria-hidden="true"
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    mcpStatus === 'ok'
-                      ? 'bg-[color:var(--stage-ink-deliver)]'
-                      : mcpStatus === 'checking'
-                        ? 'bg-[color:var(--ink-soft)] animate-pulse'
-                        : 'bg-[color:var(--stage-ink-decision)]'
-                  }`}
-                />
-                {mcpStatus === 'ok' ? (
-                  <span className="text-[color:var(--stage-ink-deliver-text)]">本地服务已就绪</span>
-                ) : mcpStatus === 'checking' ? (
-                  <span className="text-[color:var(--ink-soft)]">正在探测本地服务…</span>
-                ) : (
-                  <span className="text-[color:var(--stage-ink-decision-text)]">
-                    本地服务未就绪——复制/阅读照常，MCP 回写待启动
-                  </span>
-                )}
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button variant="secondary" size="sm" onClick={handleCopyMcpJson} className="cursor-pointer">
-                  {mcpJsonCopied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>mcp.json 已复制</span>
-                    </>
-                  ) : (
-                    <>
-                      <ClipboardCopy className="w-3.5 h-3.5" />
-                      <span>一键复制 mcp.json 配置</span>
-                    </>
-                  )}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={hostConfigBusy}
-                  onClick={() => void handleWriteHostMcpConfig()}
-                  data-mcp-host-write={selectedHost}
-                  className="cursor-pointer"
-                  title={`无损合并写入 ${selectedHostMeta.targetPath}（仅含本地回环 GUANLAN_ENDPOINT，绝不写入本机密钥）`}
-                >
-                  <span>
-                    {hostConfigBusy
-                      ? '配置中…'
-                      : `自动配置 ${selectedHostMeta.label}`}
-                  </span>
-                </Button>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5" data-mcp-host-selector="">
-              <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
-                目标宿主
-              </span>
-              {MCP_HOST_TARGETS.map((host) => (
-                <button
-                  key={host.id}
-                  type="button"
-                  aria-pressed={selectedHost === host.id}
-                  data-mcp-host-option={host.id}
-                  onClick={() => {
-                    setSelectedHost(host.id);
-                    setHostConfigNotice(null);
-                  }}
-                  className={`cursor-pointer rounded-full border px-2 py-px text-[length:var(--text-micro)] leading-[var(--lh-micro)] transition-colors ${
-                    selectedHost === host.id
-                      ? 'border-[color:var(--accent-iris)] text-[color:var(--accent-iris-deep)] bg-[color:color-mix(in_srgb,var(--accent-iris)_10%,transparent)]'
-                      : 'border-[color:var(--glass-hairline)] text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
-                  }`}
-                  title={host.description}
-                >
-                  {host.label} ({host.targetPath})
-                </button>
-              ))}
-            </div>
-            {hostConfigNotice && (
-              <div
-                data-mcp-host-notice=""
-                className={`text-[length:var(--text-micro)] leading-[var(--lh-micro)] rounded-[8px] px-2.5 py-1.5 ${
-                  hostConfigNotice.ok
-                    ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-deliver)_10%,transparent)] text-[color:var(--stage-ink-deliver-text)]'
-                    : 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] text-[color:var(--stage-ink-decision-text)]'
-                }`}
-              >
-                {hostConfigNotice.message}
-              </div>
-            )}
-          </div>
 
           {redactedSecretsCount > 0 && (
             <div
@@ -623,9 +690,10 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                 size="sm"
                 onClick={onClearPointers}
                 className="cursor-pointer"
+                title="移除证据篮里的全部本轮片段（不影响工作区文件）"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>清空清单</span>
+                <span>清空本轮已交棒片段</span>
               </Button>
             )}
           </div>
@@ -655,6 +723,23 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                       <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-medium px-2 py-0.5 rounded-[var(--r-pill)] bg-[color:color-mix(in_srgb,var(--accent-iris)_10%,transparent)] text-[color:var(--accent-iris-ink)] shrink-0">
                         {EVIDENCE_KIND_LABEL[p.evidence_kind]}
                       </span>
+                      {(() => {
+                        const currentRev = currentRevisionByFileId?.[p.file_id];
+                        const drifted =
+                          Boolean(currentRev) &&
+                          Boolean(p.revision_id) &&
+                          currentRev !== p.revision_id;
+                        if (!drifted) return null;
+                        return (
+                          <span
+                            data-pointer-drifted=""
+                            className="shrink-0 rounded-full border border-[color:color-mix(in_srgb,var(--stage-ink-decision)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] px-2 py-0.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-medium text-[color:var(--stage-ink-decision-text)]"
+                            title="篮内片段指向旧版本：该文件在入篮后出现了新版本，交棒前建议重收或改为元数据粒度"
+                          >
+                            基线已漂移
+                          </span>
+                        );
+                      })()}
                       <span
                         className="shrink-0 rounded-[var(--r-ctl)] bg-[color:var(--depth-1-bg)] px-1.5 py-0.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-medium text-[color:var(--ink-soft)]"
                         title={`任务包：${taskPackageOf(p.relative_path).name}`}
