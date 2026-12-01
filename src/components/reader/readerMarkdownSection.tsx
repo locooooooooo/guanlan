@@ -160,6 +160,16 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
     next.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const jumpToNextChangedBlock = () => {
+    const root = markdownScrollRef.current;
+    if (!root) return;
+    const blocks = Array.from(root.querySelectorAll<HTMLElement>('[data-changed-block]'));
+    if (blocks.length === 0) return;
+    const anchorTop = root.getBoundingClientRect().top + 120;
+    const next = blocks.find((block) => block.getBoundingClientRect().top > anchorTop) ?? blocks[0];
+    next.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const jumpToSection = (section: { title: string; startLine: number }) => {
     setActiveSectionId(section.title);
     onMarkReadHere(activeFile.file_id, currentRev.revision_id, section.title);
@@ -313,6 +323,24 @@ export function ReaderMarkdownSection({ ctx }: { ctx: ReaderCtx }) {
             >
               <Scale className="size-3.5 shrink-0" aria-hidden="true" />
               <span>⚖ {pendingDecisionBlocks.length} 处待拍板 · 下一处 ↓</span>
+            </button>
+          </div>
+        )}
+        {changedLines.size > 0 && (
+          <div className="sticky top-0 z-10 mx-auto mb-2 flex max-w-[820px] justify-end" style={{ top: pendingDecisionBlocks.length > 0 ? '2.5rem' : '0' }}>
+            <button
+              type="button"
+              data-reader-changed-jump=""
+              onClick={jumpToNextChangedBlock}
+              title="滚到下一处青蓝增量段落（到末尾回到第一处）"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium shadow-sm backdrop-blur transition-colors ${
+                paperLightMode
+                  ? 'border-[#CFE5DD] bg-[#F0FAF7]/95 text-[color:var(--sem-iteration-ink)] hover:bg-[#E0F2ED]'
+                  : 'border-white/[0.08] bg-[#122020]/95 text-[color:var(--sem-iteration)] hover:bg-[#1A3030]'
+              }`}
+            >
+              <span aria-hidden="true">✦</span>
+              <span>{changedLines.size} 处新改动 · 定位 ↓</span>
             </button>
           </div>
         )}
