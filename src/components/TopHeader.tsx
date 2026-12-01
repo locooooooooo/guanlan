@@ -646,7 +646,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   </div>
 
                   {managedProjects.length > 0 && (
-                    <div className="space-y-1 pt-1.5 border-t border-[color:var(--glass-hairline)]">
+                    <div className="space-y-1 pt-1.5">
                       <div className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-medium text-[color:var(--ink-soft)]">
                         已管理项目（{managedProjects.length}）
                       </div>
@@ -1001,7 +1001,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   role="region"
                   aria-label="搜索结果列表"
                   data-esc-layer="open"
-                  className="glass-pop glx-popover-in absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-24px))] rounded-[var(--r-card)] max-h-96 overflow-y-auto z-50 divide-y divide-[color:var(--glass-hairline)]"
+                  className="glass-pop glx-popover-in absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-24px))] rounded-[var(--r-card)] max-h-96 overflow-y-auto z-50"
                 >
                   <div className="px-3.5 py-2 bg-muted/60 flex items-center justify-between gap-2 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
                     <span className="truncate">

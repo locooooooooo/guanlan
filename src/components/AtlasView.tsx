@@ -418,7 +418,7 @@ const FileCard = React.memo(function FileCard({
       )}
       {file.format === 'svg' ? (
         <>
-          <span className="flex h-[62px] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#26243D]/10 bg-[#FAF9F5]">
+          <span className="flex h-[62px] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[color:var(--glass-hairline)] bg-[#FAF9F5] dark:border-white/[0.14]">
             {item.dataUri ? (
               <img
                 src={item.dataUri}
@@ -429,7 +429,7 @@ const FileCard = React.memo(function FileCard({
                 className="w-full h-full object-contain p-1"
               />
             ) : (
-              <span className="font-mono text-[length:var(--text-micro)] text-[var(--ink-soft)]">
+              <span className="font-mono text-[length:var(--text-micro)] text-[#5A5779]">
                 无内联预览
               </span>
             )}

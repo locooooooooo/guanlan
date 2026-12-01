@@ -1311,15 +1311,15 @@ export function CalendarBoardView({
             <div className="flex min-h-full flex-col">
               <div
                 data-cal-sticky-header=""
-                className="sticky top-0 z-20 flex bg-[color:var(--glass-page-base)] border-b border-[#26243D]/10"
+                className="sticky top-0 z-20 flex bg-[color:var(--glass-page-base)] border-b border-[color:var(--glass-hairline)]"
                 style={{ height: CALENDAR_STICKY_HEADER_H }}
               >
-                <div className="w-40 shrink-0 border-r border-[#26243D]/10 px-3 flex items-center">
+                <div className="w-40 shrink-0 border-r border-[color:var(--glass-hairline)] px-3 flex items-center">
                   <span className="font-mono text-[length:var(--text-micro)] tracking-[0.18em] text-[color:var(--ink-soft)]">目录</span>
                 </div>
                 <div className="relative flex-1">
                   {hasOlder && (
-                    <div className="absolute inset-y-0 left-0 flex w-[68px] flex-col items-center justify-center border-r border-[#26243D]/10 bg-[#26243D]/[0.04]">
+                    <div className="absolute inset-y-0 left-0 flex w-[68px] flex-col items-center justify-center border-r border-[color:var(--glass-hairline)] bg-[color:color-mix(in_srgb,var(--ink-strong)_4%,transparent)]">
                       {olderAllCount > 0 ? (
                         <button
                           type="button"
@@ -1364,7 +1364,7 @@ export function CalendarBoardView({
                         className="absolute inset-y-0"
                         style={{ left: axisLeft, right: axisRight }}
                       >
-                        <div className="absolute inset-y-0 w-px bg-[#26243D]/10" style={{ left: `${startPct}%` }} />
+                        <div className="absolute inset-y-0 w-px bg-[color:var(--glass-hairline)]" style={{ left: `${startPct}%` }} />
                         {!todayNearStart && !nearBeam(startPct) && (
                           <span
                             className="absolute top-1/2 -translate-y-1/2 pl-1.5 whitespace-nowrap leading-none font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)]"
@@ -1378,7 +1378,7 @@ export function CalendarBoardView({
                           const tooCloseToToday = todayPct !== null && Math.abs(t.pct - todayPct) < 13;
                           return (
                             <Fragment key={t.label}>
-                              <div className="absolute inset-y-0 w-px bg-[#26243D]/14" style={{ left: `${t.pct}%` }} />
+                              <div className="absolute inset-y-0 w-px bg-[color:var(--glass-hairline)]" style={{ left: `${t.pct}%` }} />
                               {!tooCloseToEnds && !tooCloseToToday && !nearBeam(t.pct) && (
                                 <span
                                   className="absolute top-1/2 -translate-y-1/2 pl-1.5 whitespace-nowrap leading-none font-mono text-[length:var(--text-micro)] font-semibold tabular-nums text-[color:var(--ink-strong)]"
@@ -1407,7 +1407,7 @@ export function CalendarBoardView({
                               </span>
                             );
                           })}
-                        <div className="absolute inset-y-0 w-px bg-[#26243D]/10" style={{ left: `${endPct}%` }} />
+                        <div className="absolute inset-y-0 w-px bg-[color:var(--glass-hairline)]" style={{ left: `${endPct}%` }} />
                         {!todayNearEnd && !nearBeam(endPct) && (
                           <span
                             className="absolute top-1/2 -translate-y-1/2 pr-1.5 whitespace-nowrap leading-none font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)]"
@@ -1474,7 +1474,7 @@ export function CalendarBoardView({
                     );
                   })()}
                   {hasUndated && (
-                    <div className="absolute inset-y-0 right-0 w-[68px] border-l border-[#26243D]/10 bg-[#26243D]/[0.03] flex items-center justify-center">
+                    <div className="absolute inset-y-0 right-0 w-[68px] border-l border-[color:var(--glass-hairline)] bg-[color:color-mix(in_srgb,var(--ink-strong)_3%,transparent)] flex items-center justify-center">
                       <span className="whitespace-nowrap leading-none font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)]">待考</span>
                     </div>
                   )}
@@ -1483,7 +1483,7 @@ export function CalendarBoardView({
 
               <div
                 key={`${windowDays}-${activeFoldersOnly ? 'a' : 'all'}`}
-                className="relative flex-1 divide-y divide-[#26243D]/[0.06]"
+                className="relative flex-1 divide-y divide-[color:var(--glass-hairline)]"
                 onMouseLeave={() => setHoveredDate(null)}
               >
                 {(activeBeamPct !== null || gapSlots.length > 0) && (
@@ -1553,7 +1553,7 @@ export function CalendarBoardView({
                   >
                     <div
                       title={`${displayFolder} · 已纳入 ${row.datedCount} / ${row.total} 份`}
-                      className="relative w-40 shrink-0 border-r border-[#26243D]/10 px-3 flex items-center justify-between gap-2"
+                      className="relative w-40 shrink-0 border-r border-[color:var(--glass-hairline)] px-3 flex items-center justify-between gap-2"
                     >
                       <span
                         aria-hidden="true"
@@ -1568,7 +1568,7 @@ export function CalendarBoardView({
                     </div>
                     <div className="relative flex-1">
                       {hasOlder && (
-                        <div className="absolute inset-y-0 left-0 flex w-[68px] items-center justify-center border-r border-[#26243D]/10 bg-[#26243D]/[0.03]">
+                        <div className="absolute inset-y-0 left-0 flex w-[68px] items-center justify-center border-r border-[color:var(--glass-hairline)] bg-[color:color-mix(in_srgb,var(--ink-strong)_3%,transparent)]">
                           {row.older.length > 0 && (
                             <button
                               type="button"
@@ -1598,7 +1598,7 @@ export function CalendarBoardView({
                           <div
                             key={`w${i}`}
                             data-cal-week=""
-                            className="absolute inset-y-0 w-px bg-[#26243D]/[0.07]"
+                            className="absolute inset-y-0 w-px bg-[color:var(--glass-hairline)]"
                             style={{ left: `${pct}%` }}
                           />
                         ))}
@@ -1784,7 +1784,7 @@ export function CalendarBoardView({
                         })}
                       </div>
                       {hasUndated && (
-                        <div className="absolute inset-y-0 right-0 w-[68px] border-l border-[#26243D]/10 bg-[#26243D]/[0.04]">
+                        <div className="absolute inset-y-0 right-0 w-[68px] border-l border-[color:var(--glass-hairline)] bg-[color:color-mix(in_srgb,var(--ink-strong)_4%,transparent)]">
                           {row.undated.map((f, j) => (
                             <span
                               key={f.file_id}
@@ -1865,13 +1865,13 @@ export function CalendarBoardView({
                       className="flex h-12 items-stretch bg-[color:var(--glass-page-base)] transition-colors hover:bg-[color:color-mix(in_srgb,var(--accent-iris)_5%,var(--glass-page-base))]"
                       style={{ scrollMarginTop: CALENDAR_ROW_SCROLL_MARGIN }}
                     >
-                      <div className="w-40 shrink-0 border-r border-[#26243D]/10 px-3 flex flex-col justify-center gap-0.5">
+                      <div className="w-40 shrink-0 border-r border-[color:var(--glass-hairline)] px-3 flex flex-col justify-center gap-0.5">
                         <span className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium text-[color:var(--ink-strong)]">事件刻度</span>
                         <span className="font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)]">{events.length} 条</span>
                       </div>
                       <div className="relative flex-1">
                         {hasOlder && (
-                          <div className="absolute inset-y-0 left-0 flex w-[68px] items-center justify-center border-r border-[#26243D]/10 bg-[#26243D]/[0.03]">
+                          <div className="absolute inset-y-0 left-0 flex w-[68px] items-center justify-center border-r border-[color:var(--glass-hairline)] bg-[color:color-mix(in_srgb,var(--ink-strong)_3%,transparent)]">
                             {olderEventCount > 0 && (
                               <span
                                 title={`窗口前（历史/更早）另有 ${olderEventCount} 条事件，不在主轴绘制`}
@@ -1888,7 +1888,7 @@ export function CalendarBoardView({
                             <div
                               key={`ew${i}`}
                               data-cal-week=""
-                              className="absolute inset-y-0 w-px bg-[#26243D]/[0.07]"
+                              className="absolute inset-y-0 w-px bg-[color:var(--glass-hairline)]"
                               style={{ left: `${pct}%` }}
                             />
                           ))}
@@ -1937,7 +1937,7 @@ export function CalendarBoardView({
                           })}
                         </div>
                         {hasUndated && (
-                          <div className="absolute inset-y-0 right-0 w-[68px] border-l border-[#26243D]/10 bg-[#26243D]/[0.04]" />
+                          <div className="absolute inset-y-0 right-0 w-[68px] border-l border-[color:var(--glass-hairline)] bg-[color:color-mix(in_srgb,var(--ink-strong)_4%,transparent)]" />
                         )}
                       </div>
                     </div>
@@ -2226,7 +2226,7 @@ export function OlderSlotList({
   const latestDate = groups[0]?.[0] ?? null;
   const inner = (
     <>
-      <div className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-[#26243D]/10 bg-popover/95 backdrop-blur-md px-3 py-2">
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-[color:var(--glass-hairline)] bg-popover/95 backdrop-blur-md px-3 py-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="whitespace-nowrap font-mono text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium tabular-nums text-[color:var(--ink-strong)]">
             {groups.length} 天 · {total} 份
@@ -2378,7 +2378,7 @@ export function SlotDayList({
   }, [items]);
   const inner = (
     <>
-      <div className="shrink-0 flex items-start justify-between gap-2 border-b border-[#26243D]/10 bg-popover/95 backdrop-blur-md px-3 py-2">
+      <div className="shrink-0 flex items-start justify-between gap-2 border-b border-[color:var(--glass-hairline)] bg-popover/95 backdrop-blur-md px-3 py-2">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="whitespace-nowrap font-mono text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium tabular-nums text-[color:var(--ink-strong)]">
               {date} · {items.length} 份

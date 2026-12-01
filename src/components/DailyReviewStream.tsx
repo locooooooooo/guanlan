@@ -191,7 +191,7 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                   day.decisions.length === 0 &&
                   day.memory.length === 0 && (
                     <p className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]">
-                      当日仅有静默目录或黑名单文件的变动，无复盘条目。
+                      当日仅有静默目录或噪音文件的变动，无复盘条目。
                     </p>
                   )}
 

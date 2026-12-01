@@ -422,7 +422,21 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
         )}
       </div>
 
-      {(!collapsible || collapsible.open) && (
+      {(!collapsible || collapsible.open) && (model.boundary === 'single' ? (
+        <div className="depth-2-card p-3.5 space-y-1.5" data-trail-archive="single">
+          <div className="flex items-center justify-between gap-2">
+            <span className="px-1.5 py-0.5 rounded-[var(--r-ctl)] bg-muted/80 border border-border/70 font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)] shrink-0">
+              {model.nodes[0]?.label ?? `v${model.totalVersions}`}
+            </span>
+            <span className="font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)] shrink-0">
+              {model.nodes[0]?.observedLabel ?? ''}
+            </span>
+          </div>
+          <p className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]">
+            {model.headline}
+          </p>
+        </div>
+      ) : (
       <div className="depth-2-card p-3">
         <div className="relative pl-5 space-y-1" data-trail-chain="">
           <span
@@ -587,11 +601,6 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
             )}
           </div>
         )}
-        {model.boundary === 'single' && (
-          <div className="mt-2 pt-2 border-t border-[color:var(--glass-hairline)] font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)]">
-            {model.headline}
-          </div>
-        )}
         {model.boundary === 'evicted' && (
           <div className="mt-2 pt-2 border-t border-[color:var(--glass-hairline)] font-mono text-[length:var(--text-micro)] text-[color:var(--stage-ink-decision-text)]">
             {model.headline}
@@ -611,7 +620,7 @@ const TimeTrailCard: React.FC<TimeTrailCardProps> = ({
           </div>
         )}
       </div>
-      )}
+      ))}
     </section>
   );
 };

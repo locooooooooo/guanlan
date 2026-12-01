@@ -3733,7 +3733,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     onBatchTrashFiles(ids);
                   }}
                   title="将选中文件批量移入系统回收站"
-                  className="px-2 py-1 rounded-[7px] text-[11px] flex items-center gap-1 text-[color:var(--btn-danger-ink)] hover:bg-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="px-2 py-1 rounded-[7px] text-[11px] flex items-center gap-1 text-[color:var(--btn-danger-ink)] hover:bg-accent disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>回收站</span>

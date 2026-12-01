@@ -360,7 +360,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
           data-esc-layer="open"
           className="glass-pop glx-popover-in absolute right-0 top-full mt-2 w-[392px] max-h-[70vh] overflow-y-auto rounded-[16px] z-50 p-3.5 space-y-2.5"
         >
-          <div className="flex items-baseline justify-between gap-2 px-1 pb-1.5 border-b border-[#26243D]/10">
+          <div className="flex items-baseline justify-between gap-2 px-1 pb-1.5">
             <span className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--ink-strong)]">
               未决决策 {unresolvedCountLabel}
             </span>
@@ -424,7 +424,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
                 </div>
               )}
 
-              <div className="pt-1 border-t border-[#26243D]/10 space-y-1">
+              <div className="pt-1.5 space-y-1">
                 <Disclosure title="已定案（已确认/已否决/已搁置/已取代）" count={decided.length}>
                   {decided.length === 0 ? (
                     <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无已定案决策。</p>

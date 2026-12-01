@@ -22,7 +22,7 @@ const SIGNAL_LABELS: Array<{ bit: number; label: string }> = [
 ];
 
 /**
- * 候选事项编织面板（独立组件）。
+ * 关联事项候选面板（独立组件）。
  * 多信号候选簇：每条关联悬浮显示命中规则的证据胶囊（非黑盒）；采纳 / 否决 / 单成员剔除
  * 全部经用户显式操作（202 任务），绝不移动磁盘文件、绝不擅自改动正式事项归属。
  */
@@ -89,7 +89,7 @@ export const InitiativeCandidatePanel: React.FC<InitiativeCandidatePanelProps> =
     return (
       <div className="flex items-center gap-2 px-3 py-2 text-[length:var(--text-micro)] text-[color:var(--ink-soft)]">
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-        <span>正在编织候选事项…</span>
+        <span>正在汇总关联事项…</span>
       </div>
     );
   }
@@ -113,7 +113,7 @@ export const InitiativeCandidatePanel: React.FC<InitiativeCandidatePanelProps> =
       <div className="flex items-center justify-between px-1">
         <div className="flex items-center gap-1.5 text-[length:var(--text-micro)] font-semibold text-[color:var(--ink-soft)]">
           <Sparkles className="w-3.5 h-3.5 text-[color:var(--accent-iris)]" />
-          编织候选（{active.length}）
+          关联事项候选（{active.length}）
         </div>
         <button
           type="button"

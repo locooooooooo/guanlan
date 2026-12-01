@@ -944,7 +944,7 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement |
           <aside
             data-command-palette-preview="true"
             aria-label="命中预览"
-            className="hidden max-h-[52vh] flex-col overflow-y-auto overscroll-contain border-t border-border/80 bg-muted/20 px-3.5 py-3 lg:flex lg:w-[40%] lg:border-l lg:border-t-0"
+            className="hidden max-h-[52vh] flex-col overflow-y-auto overscroll-contain bg-muted/20 px-3.5 py-3 lg:flex lg:w-[40%]"
           >
             {preview && selectedItem ? (
               <PreviewPane

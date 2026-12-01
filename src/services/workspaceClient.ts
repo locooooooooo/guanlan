@@ -755,7 +755,7 @@ export async function fetchRevisionOffice(
   );
 }
 
-/** 候选事项列表（多信号编织，含理由胶囊） */
+/** 关联事项候选列表（多信号汇总，含理由胶囊） */
 export async function fetchInitiativeCandidates(
   signal?: AbortSignal
 ): Promise<ApiResult<import('./apiTypes').InitiativeCandidatesResponse>> {
