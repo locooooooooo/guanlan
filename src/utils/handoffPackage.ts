@@ -1,4 +1,6 @@
 import type { DecisionAssertion, TimelineEvent } from '../types/guanlan';
+import { compareBlockedImpact } from './decisionLists';
+import { isUnresolvedDecision } from './stateProjection';
 import { cleanDisplayText } from './displayText';
 import { sanitizeContextText } from './contextSanitizer';
 import { WRITEBACK_PROTOCOL_TEXT } from './agentContextExport';
@@ -143,13 +145,8 @@ export function handoffBlockerDecisions(
   decisions: readonly DecisionAssertion[]
 ): DecisionAssertion[] {
   return decisions
-    .filter((d) => !d.isCandidateOnly && (d.status === '待确认' || d.status === '来源不一致'))
-    .slice()
-    .sort(
-      (a, b) =>
-        b.impactBlocked.length - a.impactBlocked.length ||
-        a.code.localeCompare(b.code, 'zh-Hans-CN')
-    )
+    .filter(isUnresolvedDecision)
+    .sort(compareBlockedImpact)
     .slice(0, HANDOFF_BLOCKER_CAP);
 }
 

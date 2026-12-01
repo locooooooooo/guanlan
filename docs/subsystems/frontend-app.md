@@ -43,7 +43,13 @@
 
 ### 首页
 
-`HomeView` 是单项目「今日观澜」简报页（[`src/components/HomeView.tsx`](../../src/components/HomeView.tsx)）：居中单栏画布，从上到下是一句话晨报（`buildMorningBriefLine`，[`src/utils/homeBrief.ts`](../../src/utils/homeBrief.ts)）、三张递进主卡（`HomeBriefCards`：待你拍板 / 智能体每日迭代 / 项目长期记忆，语义色取 `--sem-*` 令牌）与阶段分布细行（`buildStageFlowModel`）。待拍板计数与晨报口径都来自同一份已考虑决策列表（`unresolvedDecisionCount`），不消费服务端全库未决总数。**阶段分布只在仓库真的带五阶段专项时出现**：服务端 `state-overview.initiatives` 为空，或没有任何非「待分类」包时，整条细行不挂载；「决策」槽同时标出未决事项数（`data-home-stage-pending`），把「文档份数」与「待拍板口径」分开写。记忆卡在 0 条现行原则且无可展示记忆时，若有待拍板事项就给一枚「去拍板，沉淀第一条长期记忆」按钮，直达拍板表单（勾选同步写入即走既有 `apply_memory_inscription` 建 AGENTS.md），不在前端另造写路径。首页标题行不再堆叠快捷按钮；项目日志、全景溯源与任务包看板的入口留在顶栏页签、全景工具栏与命令面板。多项目不做同屏平铺：切换统一走顶栏 `TopHeader` 下拉。全局目录侧栏默认收起（`sidebarTree.loadSidebarShellPrefs` 的回退默认；用户显式展开过则尊重既有偏好），按需从侧栏开关呼出。首页不再渲染事件走势、态势驾驶舱、任务包橱窗与近期待阅；`homeInsights.ts` 里的走势/驾驶舱模型保留纯函数与测试，供后续视图复用。
+`HomeView` 展示当前项目的晨报、待拍板事项、智能体工作回合和项目长期记忆。主卡随屏宽切换单栏或双栏，三组内容全空时收成一行状态。阶段分布独立于主卡，仅在项目有专项且有已分类文档时出现。「决策」槽分别显示文档数和未决事项数。首页隐藏全局目录侧栏，顶栏下拉可以切换项目。[首页装配](../../src/components/HomeView.tsx) · [主卡布局](../../src/components/HomeBriefCards.tsx)
+
+待拍板卡与晨报共用 `unresolvedDecisionCount` 的已加载口径。顶栏决策雷达收起时只计算同一计数，服务端总数更大时显示 `N+`。展开后只计算选中的优先级、文档或批阅视图，已定案与状态未知的行在展开该组时排序并渲染。[决策雷达](../../src/components/DecisionRadar.tsx) · [列表分组与排序](../../src/utils/decisionLists.ts)
+
+用户复制交棒任务单时记录目标文件版本，任一目标文件换版后首页显示「去核对」入口。工作回合的时间边界、引用合并和标题来源见[前端规则](frontend-rules.md#工作回合聚合与批阅锚点)。
+
+记忆卡暂无现行原则和记忆条目时，若还有待拍板事项，可从卡片进入拍板表单。用户在表单中勾选同步长期记忆后，由拍板回写任务更新或创建记忆载体。[工作区写入](workspace-writes.md)
 
 ### 阅读器
 

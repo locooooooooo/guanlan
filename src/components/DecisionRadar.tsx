@@ -4,7 +4,6 @@ import type { DecisionAssertion, DecisionSourceEvidence } from '../types/guanlan
 import { formatOfficeAnchorLabel, pickPrimaryOfficeEvidence } from '../utils/officeAnchor';
 import { formatPdfAnchorLabel, pickPrimaryPdfEvidence } from '../utils/pdfAnchor';
 import {
-  DECIDED_DECISION_STATUSES,
   DECISION_STATUS_CONFIRMED,
   DECISION_STATUS_CONFLICT,
   DECISION_STATUS_PENDING,
@@ -14,6 +13,7 @@ import {
   unresolvedDecisionCount,
 } from '../utils/stateProjection';
 import { cleanDisplayText } from '../utils/displayText';
+import { buildDecisionRadarView, compareBlockedImpact, type RadarViewMode } from '../utils/decisionLists';
 import QuickResolveForm from './QuickResolveForm';
 
 interface DecisionRadarProps {
@@ -33,8 +33,6 @@ interface DecisionRadarProps {
   reviewBoardAttentionCount?: number;
 }
 
-type RadarViewMode = 'priority' | 'doc' | 'review';
-
 const RADAR_VIEW_OPTIONS: readonly { id: RadarViewMode; label: string; hint: string }[] = [
   { id: 'priority', label: '按优先级', hint: '冲突与未决在前，阻塞面大的排上面' },
   { id: 'doc', label: '按文档', hint: '同一份证据原文里的决策归到一组' },
@@ -51,16 +49,14 @@ const STATUS_TEXT_COLORS: Record<string, string> = {
   '未知': 'text-[color:var(--ink-soft)]',
 };
 
-const byBlocked = (a: DecisionAssertion, b: DecisionAssertion) =>
-  b.impactBlocked.length - a.impactBlocked.length ||
-  a.code.localeCompare(b.code, 'zh-Hans-CN');
-
-const Disclosure: React.FC<{ title: string; count: number; children: React.ReactNode }> = ({
-  title,
-  count,
-  children,
-}) => {
+const Disclosure: React.FC<{
+  title: string;
+  items: DecisionAssertion[];
+  emptyText: string;
+  renderRow: (decision: DecisionAssertion) => React.ReactNode;
+}> = ({ title, items, emptyText, renderRow }) => {
   const [open, setOpen] = useState(false);
+  const sorted = useMemo(() => open ? [...items].sort(compareBlockedImpact) : [], [open, items]);
   return (
     <div>
       <button
@@ -75,9 +71,15 @@ const Disclosure: React.FC<{ title: string; count: number; children: React.React
           />
           <span>{title}</span>
         </span>
-        <span className="font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)]">{count}</span>
+        <span className="font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)]">{items.length}</span>
       </button>
-      {open && <div className="mt-1 space-y-1">{children}</div>}
+      {open && (
+        <div className="mt-1 space-y-1">
+          {sorted.length > 0 ? sorted.map(renderRow) : (
+            <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">{emptyText}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -119,56 +121,16 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
     };
   }, [open]);
 
-  const considered = useMemo(
-    () => decisions.filter((d) => !d.isCandidateOnly),
-    [decisions]
+  const loadedUnresolvedCount = useMemo(() => unresolvedDecisionCount(decisions), [decisions]);
+  const view = useMemo(
+    () => open ? buildDecisionRadarView(decisions, viewMode) : null,
+    [open, decisions, viewMode]
   );
-  const conflicts = useMemo(
-    () => considered.filter((d) => d.status === DECISION_STATUS_CONFLICT).sort(byBlocked),
-    [considered]
-  );
-  const pending = useMemo(
-    () => considered.filter((d) => d.status === DECISION_STATUS_PENDING).sort(byBlocked),
-    [considered]
-  );
-  const decided = useMemo(
-    () => considered.filter((d) => DECIDED_DECISION_STATUSES.includes(d.status)).sort(byBlocked),
-    [considered]
-  );
-  const unknown = useMemo(
-    () =>
-      considered
-        .filter(
-          (d) =>
-            !DECIDED_DECISION_STATUSES.includes(d.status) &&
-            d.status !== DECISION_STATUS_PENDING &&
-            d.status !== DECISION_STATUS_CONFLICT
-        )
-        .sort(byBlocked),
-    [considered]
-  );
-  const loadedUnresolvedCount = unresolvedDecisionCount(considered);
   const countIsLowerBound =
     typeof unresolvedTotal === 'number' && unresolvedTotal > loadedUnresolvedCount;
   const unresolvedCountLabel = countIsLowerBound
     ? `${loadedUnresolvedCount}+`
     : `${loadedUnresolvedCount}`;
-  const reviewQueue = useMemo(() => [...conflicts, ...pending], [conflicts, pending]);
-  const docGroups = useMemo(() => {
-    const groups = new Map<string, DecisionAssertion[]>();
-    for (const dec of considered) {
-      const key = dec.evidences[0]?.relative_path ?? '';
-      const bucket = groups.get(key);
-      if (bucket) bucket.push(dec);
-      else groups.set(key, [dec]);
-    }
-    for (const bucket of groups.values()) bucket.sort(byBlocked);
-    return [...groups.entries()].sort((a, b) => {
-      if (a[0] === '' !== (b[0] === '')) return a[0] === '' ? 1 : -1;
-      return a[0].localeCompare(b[0], 'zh-Hans-CN');
-    });
-  }, [considered]);
-
   const renderRow = (dec: DecisionAssertion) => {
     const firstEvidence = dec.evidences[0];
     const officeEvidence = pickPrimaryOfficeEvidence(dec);
@@ -353,7 +315,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
         />
       </button>
 
-      {open && (
+      {view && (
         <div
           role="region"
           aria-label="未决决策面板"
@@ -390,9 +352,9 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
                 }`}
               >
                 {option.label}
-                {option.id === 'review' && reviewQueue.length > 0 && (
+                {option.id === 'review' && loadedUnresolvedCount > 0 && (
                   <span className="ml-1 font-mono tabular-nums text-[10px] text-[color:var(--stage-ink-decision-text)]">
-                    {reviewQueue.length}
+                    {loadedUnresolvedCount}
                   </span>
                 )}
               </button>
@@ -405,52 +367,50 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
             </p>
           )}
 
-          {viewMode === 'priority' && (
+          {view.mode === 'priority' && (
             <>
-              {conflicts.length > 0 && (
+              {view.conflicts.length > 0 && (
                 <div className="space-y-2">
                   <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-anomaly-text)]">
                     {`冲突 · ${DECISION_STATUS_CONFLICT}`}
                   </div>
-                  {conflicts.map(renderRow)}
+                  {view.conflicts.map(renderRow)}
                 </div>
               )}
-              {pending.length > 0 && (
+              {view.pending.length > 0 && (
                 <div className="space-y-2">
                   <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-decision-text)]">
                     {DECISION_STATUS_PENDING}
                   </div>
-                  {pending.map(renderRow)}
+                  {view.pending.map(renderRow)}
                 </div>
               )}
 
               <div className="pt-1.5 space-y-1">
-                <Disclosure title="已定案（已确认/已否决/已搁置/已取代）" count={decided.length}>
-                  {decided.length === 0 ? (
-                    <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无已定案决策。</p>
-                  ) : (
-                    decided.map(renderRow)
-                  )}
-                </Disclosure>
-                <Disclosure title="状态未知（待核对）" count={unknown.length}>
-                  {unknown.length === 0 ? (
-                    <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无待核对决策。</p>
-                  ) : (
-                    unknown.map(renderRow)
-                  )}
-                </Disclosure>
+                <Disclosure
+                  title="已定案（已确认/已否决/已搁置/已取代）"
+                  items={view.decided}
+                  emptyText="暂无已定案决策。"
+                  renderRow={renderRow}
+                />
+                <Disclosure
+                  title="状态未知（待核对）"
+                  items={view.unknown}
+                  emptyText="暂无待核对决策。"
+                  renderRow={renderRow}
+                />
               </div>
             </>
           )}
 
-          {viewMode === 'doc' && (
+          {view.mode === 'doc' && (
             <>
-              {docGroups.length === 0 && (
+              {view.groups.length === 0 && (
                 <p className="px-1 py-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
                   当前没有可归组的决策。
                 </p>
               )}
-              {docGroups.map(([groupPath, items]) => {
+              {view.groups.map(([groupPath, items]) => {
                 const groupName = groupPath
                   ? groupPath.split(/[\\/]/).pop() || groupPath
                   : '无证据锚点';
@@ -469,14 +429,14 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
             </>
           )}
 
-          {viewMode === 'review' && (
+          {view.mode === 'review' && (
             <>
-              {reviewQueue.length > 0 && (
+              {loadedUnresolvedCount > 0 && (
                 <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
                   按阻塞面排序 · 行内「拍板」可原位定案
                 </p>
               )}
-              {reviewQueue.map(renderRow)}
+              {view.items.map(renderRow)}
             </>
           )}
 

@@ -8,11 +8,8 @@ import { cleanDisplayText } from './displayText';
 import { basenameOf, isToolNoisePath } from './documentIdentity';
 import { extractCoreSummary, taskPackageOf } from './taskPackages';
 import { localDay } from './timeFormat';
-import {
-  DECISION_STATUS_CONFIRMED,
-  DECISION_STATUS_CONFLICT,
-  DECISION_STATUS_PENDING,
-} from './stateProjection';
+import { DECISION_STATUS_CONFIRMED } from './stateProjection';
+import { unresolvedByPriority } from './decisionLists';
 
 export type ChronosReplayUnit = 'day' | 'week';
 export type ChronosReplaySpeed = 1 | 2;
@@ -469,19 +466,7 @@ export function buildChronosDigest(
     .map(toDecisionEntry)
     .slice(0, 12);
 
-  const pendingDecisions = realDecisions
-    .filter(
-      (d) => d.status === DECISION_STATUS_CONFLICT || d.status === DECISION_STATUS_PENDING
-    )
-    .sort(
-      (a, b) =>
-        (a.status === DECISION_STATUS_CONFLICT ? 0 : 1) -
-          (b.status === DECISION_STATUS_CONFLICT ? 0 : 1) ||
-        b.impactBlocked.length - a.impactBlocked.length ||
-        a.code.localeCompare(b.code, 'zh-Hans-CN')
-    )
-    .map(toDecisionEntry)
-    .slice(0, 12);
+  const pendingDecisions = unresolvedByPriority(decisions).slice(0, 12).map(toDecisionEntry);
 
   const partial = {
     range,

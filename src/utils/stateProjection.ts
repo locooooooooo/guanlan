@@ -445,7 +445,11 @@ export function isUnresolvedDecision(d: {
 export function unresolvedDecisionCount<T extends { status: string; isCandidateOnly?: boolean | null }>(
   decisions: readonly T[]
 ): number {
-  return decisions.filter(isUnresolvedDecision).length;
+  let count = 0;
+  for (const decision of decisions) {
+    if (isUnresolvedDecision(decision)) count += 1;
+  }
+  return count;
 }
 
 

@@ -1,12 +1,11 @@
 import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
 import { cleanDisplayText, displayLabelWithFallback } from './displayText';
 import { semanticRoleOfPath } from './assetRoles';
+import { unresolvedByPriority } from './decisionLists';
 import { localDay } from './timeFormat';
 import {
   DECIDED_DECISION_STATUSES,
   DECISION_STATUS_CONFIRMED,
-  DECISION_STATUS_CONFLICT,
-  DECISION_STATUS_PENDING,
 } from './stateProjection';
 
 const MEMORY_EVENT_KINDS = new Set(['appeared', 'modified', 'discovered', 'workspace_baseline']);
@@ -30,17 +29,7 @@ export function buildBriefPendingDecisions(
   decisions: readonly DecisionAssertion[],
   limit = 2
 ): BriefPendingDecision[] {
-  const considered = decisions.filter((d) => !d.isCandidateOnly);
-  const byBlocked = (a: DecisionAssertion, b: DecisionAssertion) =>
-    b.impactBlocked.length - a.impactBlocked.length ||
-    a.code.localeCompare(b.code, 'zh-Hans-CN');
-  const conflicts = considered
-    .filter((d) => d.status === DECISION_STATUS_CONFLICT)
-    .sort(byBlocked);
-  const pending = considered
-    .filter((d) => d.status === DECISION_STATUS_PENDING)
-    .sort(byBlocked);
-  return [...conflicts, ...pending].slice(0, limit).map((d) => {
+  return unresolvedByPriority(decisions).slice(0, limit).map((d) => {
     const primary = d.evidences[0];
     const evidenceName = primary?.relative_path?.split('/').pop() ?? null;
     return {

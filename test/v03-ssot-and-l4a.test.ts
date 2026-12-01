@@ -6,6 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DecisionRadar } from '../src/components/DecisionRadar';
 import HomeView from '../src/components/HomeView';
+import { buildDecisionRadarView } from '../src/utils/decisionLists';
 import type { DecisionAssertion } from '../src/types/guanlan';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -56,6 +57,49 @@ test('DecisionRadar pill count matches the dropdown list it renders; server tota
     }),
   );
   assert.ok(zeroHtml.includes('>决策<') && zeroHtml.includes('>0<'), '未决为 0 时仍展示「决策」可见按钮标签');
+});
+
+test('收起的决策雷达只读徽标所需的状态，跳过证据与阻塞明细', () => {
+  let detailReads = 0;
+  const decisions = [1, 2, 3].map((idx) => ({
+    ...makePendingDecision(idx),
+    isCandidateOnly: idx === 3,
+    get evidences() { detailReads += 1; return []; },
+    get impactBlocked() { detailReads += 1; return []; },
+  }));
+  const html = renderToStaticMarkup(React.createElement(DecisionRadar, {
+    decisions,
+    unresolvedTotal: 8,
+    onOpenDecision: () => {},
+  }));
+  assert.match(html, /aria-label="未决决策 2\+"/);
+  assert.equal(detailReads, 0, '关闭的雷达不应分组证据或按阻塞数排序');
+});
+
+test('雷达三种视图排除候选，保留冲突优先、证据文档及无锚点组', () => {
+  const decisions = [1, 2, 3, 4, 5].map(makePendingDecision);
+  const [pending, conflict, decided, unknown, candidate] = decisions;
+  pending.impactBlocked.push('第二个模块');
+  conflict.status = '来源不一致';
+  decided.status = '已确认';
+  unknown.status = '未知';
+  candidate.isCandidateOnly = true;
+  for (const decision of [conflict, pending]) {
+    decision.evidences = [{
+      source_id: decision.decision_id, file_id: 'f1', revision_id: 'r1', relative_path: '议题.md',
+      lineStart: 1, lineEnd: 1, observed_at: '2026-11-28T09:00:00+08:00',
+      claimedStatus: decision.status, exactQuote: decision.question, note: '',
+    }];
+  }
+  assert.deepEqual(buildDecisionRadarView(decisions, 'priority'), {
+    mode: 'priority', conflicts: [conflict], pending: [pending], decided: [decided], unknown: [unknown],
+  });
+  assert.deepEqual(buildDecisionRadarView(decisions, 'doc'), {
+    mode: 'doc', groups: [['议题.md', [pending, conflict]], ['', [decided, unknown]]],
+  });
+  assert.deepEqual(buildDecisionRadarView(decisions, 'review'), {
+    mode: 'review', items: [conflict, pending],
+  });
 });
 
 test('HomeView counts pending decisions from the same considered list as its card; server total stays off the home surface', () => {
