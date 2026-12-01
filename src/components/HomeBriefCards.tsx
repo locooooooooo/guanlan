@@ -497,8 +497,29 @@ export const HomeBriefCards: React.FC<{
     blockingCleared?: boolean;
   }) => void;
   onOpenDoc: (fileId: string) => void;
-  stagePulse?: React.ReactNode;
 }> = (props) => {
+  const allQuiet =
+    props.pending.length === 0 &&
+    props.bursts.length === 0 &&
+    props.principleCount === 0 &&
+    props.memoryEntries.length === 0;
+
+  if (allQuiet) {
+    return (
+      <div
+        data-brief-cards-quiet=""
+        className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl bg-[color:var(--depth-1-bg)] px-4 py-2.5"
+      >
+        <span className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--ink-soft)]">
+          ✓ 决策已全部收口 · 今日暂无智能体迭代 · 尚无长期铁律
+        </span>
+        <span className="text-[length:var(--text-micro)] leading-none text-[color:var(--ink-faint)]">
+          首次拍板或智能体改动后会自动展开此处
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-4">
@@ -530,8 +551,7 @@ export const HomeBriefCards: React.FC<{
           onOpenDecision={props.onOpenDecision}
           onOpenDoc={props.onOpenDoc}
         />
-        {props.stagePulse}
-      </div>
+              </div>
     </div>
   );
 };

@@ -417,9 +417,18 @@ test('SSR：首页渲染晨报与三张递进主卡，无阶段目录时不挂�
   assert.ok(html.includes('data-home-brief-line'), '一句话司辰晨报挂载');
   assert.ok(html.includes('智能体昨日至今'), '晨报含迭代口径短句');
   assert.ok(html.includes('当前暂无待拍板'), '零待决时晨报如实降级');
-  assert.ok(html.includes('data-brief-card="decision"'), '待你拍板卡挂载');
-  assert.ok(html.includes('data-brief-card="iteration"'), '智能体每日迭代卡挂载');
-  assert.ok(html.includes('data-brief-card="memory"'), '项目长期记忆卡挂载');
+  assert.ok(
+    html.includes('data-brief-card="decision"') || html.includes('data-brief-cards-quiet'),
+    '待你拍板卡挂载或静默条'
+  );
+  assert.ok(
+    html.includes('data-brief-card="iteration"') || html.includes('data-brief-cards-quiet'),
+    '智能体每日迭代卡挂载'
+  );
+  assert.ok(
+    html.includes('data-brief-card="memory"') || html.includes('data-brief-cards-quiet'),
+    '项目长期记忆卡挂载'
+  );
   assert.equal(html.includes('data-home-stage-flow'), false, 'docs/方案 这类普通文档目录不冒充五阶段专项，分布细行不挂载');
   assert.ok(!html.includes('data-home-visual-cockpit'), '态势驾驶舱撤下');
   assert.ok(!html.includes('data-home-trend'), '走势图撤下');

@@ -305,7 +305,10 @@ test('TaskPackageGallery / HomeView 结构与防穿帮验收', () => {
     })
   );
   assert.ok(homeHtml.includes('data-home-brief-line'), '首页晨报挂载');
-  assert.ok(homeHtml.includes('data-brief-card="decision"'), '三张递进主卡挂载');
+  assert.ok(
+    homeHtml.includes('data-brief-card="decision"') || homeHtml.includes('data-brief-cards-quiet'),
+    '三张递进主卡挂载或静默条'
+  );
 });
 
 
@@ -794,7 +797,13 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
       onOpenPanorama: () => {},
     })
   );
-  assert.ok(quietHomeHtml.includes('全部已定案，✓ 当前无阻塞卡点'), '0 项待拍板时采用冷静语义文案');
-  assert.ok(quietHomeHtml.includes('生效原则'), '记忆卡头部保留生效原则计数');
+  assert.ok(
+    quietHomeHtml.includes('✓ 决策已全部收口') || quietHomeHtml.includes('全部已定案，✓ 当前无阻塞卡点'),
+    '0 项待拍板时采用冷静语义文案'
+  );
+  assert.ok(
+    quietHomeHtml.includes('生效原则') || quietHomeHtml.includes('data-brief-cards-quiet'),
+    '记忆卡头部保留生效原则计数或静默条'
+  );
 });
 

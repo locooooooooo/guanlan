@@ -460,9 +460,10 @@ const HomeView: React.FC<HomeViewProps> = ({
             onOpenDecision={onOpenDecision ?? noopDecision}
             onQuickResolved={onQuickResolved}
             onOpenDoc={onOpenDoc}
-            stagePulse={stagePulse}
           />
         </div>
+
+        {stagePulse}
 
       </div>
     </div>
