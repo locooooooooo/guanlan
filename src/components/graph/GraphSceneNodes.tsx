@@ -20,6 +20,8 @@ import {
   FANOUT_HEADER_BUTTON_W,
   FANOUT_HEADER_CAPSULE_H,
   FANOUT_HEADER_TEXT_LEFT,
+  GRAPH_FOCUS_DIM_OPACITY,
+  GRAPH_HOVER_CARD_W,
   LANE_COLORS,
   LANE_OFFSETS,
   milestoneY,
@@ -72,6 +74,7 @@ export function GraphSceneNodes({ ctx }: { ctx: GraphCanvasCtx }) {
     hoveredCanvasNodeId,
     selectedCanvasNodeId,
     setSelectedCanvasNodeId,
+    oneHopFileIds,
     nodePositions,
     activeTimeSlice,
     onOpenDayInTimeline,
@@ -300,6 +303,8 @@ export function GraphSceneNodes({ ctx }: { ctx: GraphCanvasCtx }) {
             (src.date !== undefined && src.date === scene.activeDate);
           const isHovered = hoveredCanvasNodeId === src.id;
           const inTimeSlice = isNodeInActiveTimeSlice(src.timeBucket);
+          const focusDimmed =
+            oneHopFileIds != null && (!src.fileId || !oneHopFileIds.has(src.fileId));
           const laneDotColor =
             src.badge === 'MD'
               ? LANE_COLORS.md
@@ -308,6 +313,9 @@ export function GraphSceneNodes({ ctx }: { ctx: GraphCanvasCtx }) {
                 : src.badge === 'PDF'
                   ? LANE_COLORS.pdf
                   : LANE_COLORS.unknown;
+          const hoverWiden = isHovered && src.fileId != null && src.date === undefined;
+          const cardW = hoverWiden ? GRAPH_HOVER_CARD_W : DATE_CARD_W;
+          const cardX = hoverWiden ? pos.x - (GRAPH_HOVER_CARD_W - DATE_CARD_W) : pos.x;
 
           return (
             <g
@@ -315,8 +323,8 @@ export function GraphSceneNodes({ ctx }: { ctx: GraphCanvasCtx }) {
               className="d3-draggable-node cursor-grab active:cursor-grabbing"
               data-node-id={src.id}
               data-testid={`graph-node-${src.id}`}
-              transform={`translate(${pos.x}, ${pos.y})`}
-              opacity={inTimeSlice ? 1 : 0.45}
+              transform={`translate(${cardX}, ${pos.y})`}
+              opacity={focusDimmed ? GRAPH_FOCUS_DIM_OPACITY : inTimeSlice ? 1 : 0.45}
               onMouseEnter={() => {
                 if (src.fileId) handleNodeMouseEnter(src.fileId, src.id);
               }}
@@ -356,7 +364,7 @@ export function GraphSceneNodes({ ctx }: { ctx: GraphCanvasCtx }) {
                   transformOrigin: 'right center',
                 }}
               >
-                <foreignObject width={DATE_CARD_W} height={DATE_CARD_H}>
+                <foreignObject width={cardW} height={DATE_CARD_H}>
                   <button
                     type="button"
                     title={src.fullMetaTooltip ?? `${src.label} · ${src.tokOrMeta}`}

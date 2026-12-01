@@ -33,6 +33,14 @@ interface DecisionRadarProps {
   reviewBoardAttentionCount?: number;
 }
 
+type RadarViewMode = 'priority' | 'doc' | 'review';
+
+const RADAR_VIEW_OPTIONS: readonly { id: RadarViewMode; label: string; hint: string }[] = [
+  { id: 'priority', label: '按优先级', hint: '冲突与未决在前，阻塞面大的排上面' },
+  { id: 'doc', label: '按文档', hint: '同一份证据原文里的决策归到一组' },
+  { id: 'review', label: '批阅', hint: '只看未决项，逐条拍板' },
+];
+
 const STATUS_TEXT_COLORS: Record<string, string> = {
   [DECISION_STATUS_PENDING]: 'text-[color:var(--stage-ink-decision-text)]',
   [DECISION_STATUS_CONFLICT]: 'text-[color:var(--stage-ink-anomaly-text)]',
@@ -84,6 +92,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
   reviewBoardAttentionCount = 0,
 }) => {
   const [open, setOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<RadarViewMode>('priority');
   const [quickResolveLine, setQuickResolveLine] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -144,6 +153,21 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
   const unresolvedCountLabel = countIsLowerBound
     ? `${loadedUnresolvedCount}+`
     : `${loadedUnresolvedCount}`;
+  const reviewQueue = useMemo(() => [...conflicts, ...pending], [conflicts, pending]);
+  const docGroups = useMemo(() => {
+    const groups = new Map<string, DecisionAssertion[]>();
+    for (const dec of considered) {
+      const key = dec.evidences[0]?.relative_path ?? '';
+      const bucket = groups.get(key);
+      if (bucket) bucket.push(dec);
+      else groups.set(key, [dec]);
+    }
+    for (const bucket of groups.values()) bucket.sort(byBlocked);
+    return [...groups.entries()].sort((a, b) => {
+      if (a[0] === '' !== (b[0] === '')) return a[0] === '' ? 1 : -1;
+      return a[0].localeCompare(b[0], 'zh-Hans-CN');
+    });
+  }, [considered]);
 
   const renderRow = (dec: DecisionAssertion) => {
     const firstEvidence = dec.evidences[0];
@@ -345,45 +369,116 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
             </span>
           </div>
 
-          {loadedUnresolvedCount === 0 && (
+          <div
+            role="tablist"
+            aria-label="决策清单视图"
+            data-radar-view={viewMode}
+            className="flex items-center gap-0.5 rounded-full border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)] p-0.5"
+          >
+            {RADAR_VIEW_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={viewMode === option.id}
+                title={option.hint}
+                onClick={() => setViewMode(option.id)}
+                className={`flex-1 cursor-pointer whitespace-nowrap rounded-full px-2 py-1 text-[11px] leading-none font-medium motion-safe:transition-colors ${
+                  viewMode === option.id
+                    ? 'bg-card text-[color:var(--ink-strong)] shadow-[0_1px_3px_rgba(38,36,61,0.10)]'
+                    : 'text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
+                }`}
+              >
+                {option.label}
+                {option.id === 'review' && reviewQueue.length > 0 && (
+                  <span className="ml-1 font-mono tabular-nums text-[10px] text-[color:var(--stage-ink-decision-text)]">
+                    {reviewQueue.length}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {viewMode !== 'doc' && loadedUnresolvedCount === 0 && (
             <p className="px-1 py-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
               当前没有未决决策。
             </p>
           )}
 
-          {conflicts.length > 0 && (
-            <div className="space-y-2">
-              <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-anomaly-text)]">
-                {`冲突 · ${DECISION_STATUS_CONFLICT}`}
+          {viewMode === 'priority' && (
+            <>
+              {conflicts.length > 0 && (
+                <div className="space-y-2">
+                  <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-anomaly-text)]">
+                    {`冲突 · ${DECISION_STATUS_CONFLICT}`}
+                  </div>
+                  {conflicts.map(renderRow)}
+                </div>
+              )}
+              {pending.length > 0 && (
+                <div className="space-y-2">
+                  <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-decision-text)]">
+                    {DECISION_STATUS_PENDING}
+                  </div>
+                  {pending.map(renderRow)}
+                </div>
+              )}
+
+              <div className="pt-1 border-t border-[#26243D]/10 space-y-1">
+                <Disclosure title="已定案（已确认/已否决/已搁置/已取代）" count={decided.length}>
+                  {decided.length === 0 ? (
+                    <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无已定案决策。</p>
+                  ) : (
+                    decided.map(renderRow)
+                  )}
+                </Disclosure>
+                <Disclosure title="状态未知（待核对）" count={unknown.length}>
+                  {unknown.length === 0 ? (
+                    <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无待核对决策。</p>
+                  ) : (
+                    unknown.map(renderRow)
+                  )}
+                </Disclosure>
               </div>
-              {conflicts.map(renderRow)}
-            </div>
-          )}
-          {pending.length > 0 && (
-            <div className="space-y-2">
-              <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-decision-text)]">
-                {DECISION_STATUS_PENDING}
-              </div>
-              {pending.map(renderRow)}
-            </div>
+            </>
           )}
 
-          <div className="pt-1 border-t border-[#26243D]/10 space-y-1">
-            <Disclosure title="已定案（已确认/已否决/已搁置/已取代）" count={decided.length}>
-              {decided.length === 0 ? (
-                <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无已定案决策。</p>
-              ) : (
-                decided.map(renderRow)
+          {viewMode === 'doc' && (
+            <>
+              {docGroups.length === 0 && (
+                <p className="px-1 py-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
+                  当前没有可归组的决策。
+                </p>
               )}
-            </Disclosure>
-            <Disclosure title="状态未知（待核对）" count={unknown.length}>
-              {unknown.length === 0 ? (
-                <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">暂无待核对决策。</p>
-              ) : (
-                unknown.map(renderRow)
+              {docGroups.map(([groupPath, items]) => {
+                const groupName = groupPath
+                  ? groupPath.split(/[\\/]/).pop() || groupPath
+                  : '无证据锚点';
+                return (
+                  <div key={groupPath || '(no-evidence)'} className="space-y-2">
+                    <div
+                      className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--ink-soft)]"
+                      title={groupPath || '这些决策尚未解析到可定位的证据文件'}
+                    >
+                      {`${groupName} · ${items.length}`}
+                    </div>
+                    {items.map(renderRow)}
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {viewMode === 'review' && (
+            <>
+              {reviewQueue.length > 0 && (
+                <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
+                  按阻塞面排序 · 行内「拍板」可原位定案
+                </p>
               )}
-            </Disclosure>
-          </div>
+              {reviewQueue.map(renderRow)}
+            </>
+          )}
 
           {onOpenReviewBoard && (
             <button

@@ -169,9 +169,15 @@ import { rememberReviewActivity } from '../utils/reviewAnchor';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
 import {
   buildHandoffMarkdown,
+  handoffBlockerDecisions,
   handoffBlockersFrom,
   handoffConfirmedSince,
 } from '../utils/handoffPackage';
+import {
+  collectHandbackTargetIds,
+  handbackTargetRevisions,
+  type HandbackRecord,
+} from '../utils/handbackCheck';
 import { loadAnnotationStore, annotationsOfVersion } from '../utils/readerAnnotations';
 import { memoryCarriersOf, buildMemoryRuleWall } from '../utils/memoryRules';
 import {
@@ -627,6 +633,7 @@ export function useWorkspaceStore() {
   const [silentMergingEvents, setSilentMergingEvents] = useState<boolean>(false);
   const [decisionRadarSignal, setDecisionRadarSignal] = useState<number>(0);
   const [contextPointers, setContextPointers] = useState<EvidencePointer[]>([]);
+  const [handbackRecord, setHandbackRecord] = useState<HandbackRecord | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
   const paletteFileLite = useMemo<PaletteFileLite[]>(
@@ -2667,12 +2674,15 @@ export function useWorkspaceStore() {
       : null;
 
     const annotationStore = loadAnnotationStore();
+    const correctionFileIds: string[] = [];
     const corrections = files.flatMap((file) => {
       const rev = file.revisions.find((r) => r.revision_id === file.current_revision_id);
       if (!rev?.content_sha256) return [];
-      return annotationsOfVersion(annotationStore, file.file_id, rev.content_sha256).filter(
+      const notes = annotationsOfVersion(annotationStore, file.file_id, rev.content_sha256).filter(
         (a) => !a.converted && a.note.trim().length > 0
       );
+      if (notes.length > 0) correctionFileIds.push(file.file_id);
+      return notes;
     });
 
     const carriers = memoryCarriersOf(files);
@@ -2694,10 +2704,12 @@ export function useWorkspaceStore() {
         .map((rule) => ({ path: rule.path, line: rule.line, text: rule.text })),
     ];
 
+    const confirmedSince = handoffConfirmedSince(decisions, anchorIso);
+    const blockerDecisions = handoffBlockerDecisions(decisions);
     const markdown = buildHandoffMarkdown({
       workspaceRoot: config.rootPath,
       anchorLabel,
-      confirmedDecisions: handoffConfirmedSince(decisions, anchorIso),
+      confirmedDecisions: confirmedSince,
       corrections,
       memoryRefs,
       blockers: handoffBlockersFrom(decisions),
@@ -2706,6 +2718,12 @@ export function useWorkspaceStore() {
     });
     const copied = await copyTextWithDesktopFallback(markdown);
     if (copied.ok) {
+      const targetIds = collectHandbackTargetIds(confirmedSince, blockerDecisions, correctionFileIds);
+      setHandbackRecord({
+        handedAtMs: Date.now(),
+        targetFileRevisions: handbackTargetRevisions(files, targetIds),
+        blockerIds: blockerDecisions.map((d) => d.decision_id),
+      });
       toastManager.add({
         title: '交棒包已复制',
         description: '增量任务单已进剪贴板，可直接粘贴给任意编程智能体。',
@@ -2713,6 +2731,8 @@ export function useWorkspaceStore() {
     }
     return copied.ok;
   };
+
+  const handleDismissHandback = () => setHandbackRecord(null);
 
   const handleMarkFullyRead = (fileId: string, revisionId: string) => {
     if (readingWorkspaceIdRef.current) {
@@ -4884,6 +4904,7 @@ export function useWorkspaceStore() {
     decisionChangeNote, setDecisionChangeNote, decisionChangeToast, setDecisionChangeToast,
     pushDecisionChangeNote,
     handleDecisionResolved, handleBlockingCleared, handleCopyHandoff,
+    handbackRecord, handleDismissHandback,
     handleAddEvidencePointer, handleAddDecisionReceiptToBasket, handleApplyContextPreset,
     publishFiles, mergeEventsPage, ensureFileDetail, ensureRevisionContent,
     loadMoreEvents, refreshEvents, silentMergeNewEvents, silentMergingEvents, toggleUndatedEvents, toggleEventOrder,

@@ -27,6 +27,7 @@ import {
 import { formatLocalClock, localDay } from '../../utils/timeFormat';
 import { formatByteSize } from '../../utils/formatMeta';
 import { effectiveMotionDurationMs } from '../../utils/keyboardShortcuts';
+import { oneHopConnectedFileIds } from '../../utils/graphOneHop';
 import {
   buildSpatialNavCards,
   useCanvasSpatialNav,
@@ -1704,6 +1705,12 @@ export function useGraphCanvasController({
     });
   };
 
+  const hoverFocusFileId = activeDraggingNodeId ? null : hoveredPreviewAnchor?.fileId ?? null;
+  const oneHopFileIds = useMemo(
+    () => (hoverFocusFileId ? oneHopConnectedFileIds(relations, hoverFocusFileId) : null),
+    [relations, hoverFocusFileId]
+  );
+
   const handleNodeMouseLeave = () => {
     setHoveredCanvasNodeId(null);
     setHoveredPreviewAnchor(null);
@@ -1928,6 +1935,7 @@ export function useGraphCanvasController({
     hoveredCanvasNodeId,
     setHoveredCanvasNodeId,
     hoveredPreviewAnchor,
+    oneHopFileIds,
     isFanOutCollapsed,
     setIsFanOutCollapsed,
     canvasLayoutMode,

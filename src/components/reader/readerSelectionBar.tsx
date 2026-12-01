@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCheck, Gavel, ShieldAlert } from 'lucide-react';
+import { CheckCheck, CheckCircle2, Gavel, ShieldAlert } from 'lucide-react';
 import {
   SELECTION_ACTIONS,
   buildSelectionIntent,
@@ -28,6 +28,10 @@ const ACTION_ICON: Record<SelectionAction, React.ReactNode> = {
   read_here: <CheckCheck className="size-3" aria-hidden="true" />,
 };
 
+const BAR_FLOAT_GAP_PX = 44;
+const BAR_BELOW_GAP_PX = 10;
+const BASKET_FEEDBACK_MS = 1600;
+
 /** 从当前选区反推所在源行（优先 data-event-source-line 祖先，退化为 null）。 */
 export function selectionFactsFromDom(selection: Selection | null): SelectionFacts | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -46,7 +50,8 @@ export function selectionFactsFromDom(selection: Selection | null): SelectionFac
 /**
  * 纸面划词浮条：选区落定后浮出三个极简动作（转为待拍板分歧 / 纠偏并记入
  * 铁律 / 标记已读到这里）。动作意图由 buildSelectionIntent 纯函数裁决，
- * 写文件的那一个在桌面桥缺席时诚实禁用；浮条本身零副作用。
+ * 写文件的那一个在桌面桥缺席时诚实禁用；浮条本身零副作用。选区贴近视口
+ * 顶部时翻转到选区下方；入篮动作以「✓ 已加入交棒证据」短驻反馈代替无声消失。
  */
 export const ReaderSelectionBar: React.FC<ReaderSelectionBarProps> = ({
   fileId,
@@ -57,37 +62,66 @@ export const ReaderSelectionBar: React.FC<ReaderSelectionBarProps> = ({
   paperLightMode,
 }) => {
   const [facts, setFacts] = useState<SelectionFacts | null>(null);
-  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const [position, setPosition] = useState<{ x: number; y: number; bottom: number } | null>(null);
+  const [basketConfirmed, setBasketConfirmed] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const confirmTimerRef = useRef<number | null>(null);
 
-  const handleMouseUp = useCallback((event: MouseEvent) => {
-    if (rootRef.current?.contains(event.target as Node)) return;
-    const next = selectionFactsFromDom(window.getSelection());
-    if (!next) {
-      setFacts(null);
-      setPosition(null);
-      return;
+  const clearBasketFeedback = useCallback(() => {
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
     }
-    const sel = window.getSelection();
-    const rect = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null;
-    setFacts(next);
-    setPosition(rect ? { x: rect.left + rect.width / 2, y: rect.top } : { x: 160, y: 160 });
+    setBasketConfirmed(false);
   }, []);
+
+  const dismissBar = useCallback(() => {
+    clearBasketFeedback();
+    setFacts(null);
+    setPosition(null);
+  }, [clearBasketFeedback]);
+
+  const handleMouseUp = useCallback(
+    (event: MouseEvent) => {
+      if (rootRef.current?.contains(event.target as Node)) return;
+      clearBasketFeedback();
+      const next = selectionFactsFromDom(window.getSelection());
+      if (!next) {
+        setFacts(null);
+        setPosition(null);
+        return;
+      }
+      const sel = window.getSelection();
+      const rect = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null;
+      setFacts(next);
+      setPosition(
+        rect
+          ? { x: rect.left + rect.width / 2, y: rect.top, bottom: rect.bottom }
+          : { x: 160, y: 160, bottom: 176 }
+      );
+    },
+    [clearBasketFeedback]
+  );
 
   useEffect(() => {
     document.addEventListener('mouseup', handleMouseUp);
     const onScroll = () => {
-      setFacts(null);
-      setPosition(null);
+      dismissBar();
     };
     document.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mouseup', handleMouseUp);
       document.removeEventListener('scroll', onScroll, true);
+      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
     };
-  }, [handleMouseUp]);
+  }, [handleMouseUp, dismissBar]);
 
   if (!facts || !position) return null;
+
+  const flipBelow = position.y - BAR_FLOAT_GAP_PX < 12;
+  const barTop = flipBelow
+    ? Math.max(12, position.bottom + BAR_BELOW_GAP_PX)
+    : position.y - BAR_FLOAT_GAP_PX;
 
   const intents = SELECTION_ACTIONS.map((meta) =>
     buildSelectionIntent({
@@ -101,6 +135,30 @@ export const ReaderSelectionBar: React.FC<ReaderSelectionBarProps> = ({
     })
   );
 
+  if (basketConfirmed) {
+    return (
+      <div
+        ref={rootRef}
+        role="status"
+        data-selection-bar-confirmed="correction"
+        className={`fixed z-40 flex items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-lg glx-popover-in ${
+          paperLightMode
+            ? 'border-[#DED8CB] bg-[#FFFDF8] text-[#3A342B]'
+            : 'border-white/[0.12] bg-[#1B1E28] text-[#F3F4F8]'
+        }`}
+        style={{ left: Math.max(12, position.x - 90), top: barTop }}
+      >
+        <CheckCircle2
+          className="size-3.5 shrink-0 text-[color:var(--sem-memory,#5B8A72)]"
+          aria-hidden="true"
+        />
+        <span className="whitespace-nowrap text-[11px] leading-none font-medium">
+          已加入交棒证据
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={rootRef}
@@ -112,7 +170,7 @@ export const ReaderSelectionBar: React.FC<ReaderSelectionBarProps> = ({
           ? 'border-[#DED8CB] bg-[#FFFDF8] text-[#3A342B]'
           : 'border-white/[0.12] bg-[#1B1E28] text-[#F3F4F8]'
       }`}
-      style={{ left: Math.max(12, position.x - 150), top: Math.max(12, position.y - 44) }}
+      style={{ left: Math.max(12, position.x - 150), top: barTop }}
     >
       {SELECTION_ACTIONS.map((meta, index) => {
         const intent = intents[index];
@@ -127,9 +185,20 @@ export const ReaderSelectionBar: React.FC<ReaderSelectionBarProps> = ({
             onClick={() => {
               if (!intent) return;
               onIntent(intent);
-              setFacts(null);
-              setPosition(null);
               window.getSelection()?.removeAllRanges();
+              if (intent.action === 'correction') {
+                setBasketConfirmed(true);
+                if (confirmTimerRef.current !== null)
+                  window.clearTimeout(confirmTimerRef.current);
+                confirmTimerRef.current = window.setTimeout(() => {
+                  confirmTimerRef.current = null;
+                  setBasketConfirmed(false);
+                  setFacts(null);
+                  setPosition(null);
+                }, BASKET_FEEDBACK_MS);
+                return;
+              }
+              dismissBar();
             }}
             className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] leading-none font-medium motion-safe:transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
               paperLightMode

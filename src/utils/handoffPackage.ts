@@ -138,13 +138,10 @@ function truncateExcerpt(text: string): string {
   return `${chars.slice(0, HANDOFF_EXCERPT_MAX - 1).join('')}…`;
 }
 
-/**
- * 从事件与账本确定性挑出阻塞卡点：未决决策按阻塞面降序，带证据路径与
- * 首条证据所在行（供智能体定位原文），压到上限。
- */
-export function handoffBlockersFrom(
+/** 阻塞卡点的决策选取（与 handoffBlockersFrom 同一排序与上限，先取决策本体）。 */
+export function handoffBlockerDecisions(
   decisions: readonly DecisionAssertion[]
-): HandoffBlocker[] {
+): DecisionAssertion[] {
   return decisions
     .filter((d) => !d.isCandidateOnly && (d.status === '待确认' || d.status === '来源不一致'))
     .slice()
@@ -153,15 +150,24 @@ export function handoffBlockersFrom(
         b.impactBlocked.length - a.impactBlocked.length ||
         a.code.localeCompare(b.code, 'zh-Hans-CN')
     )
-    .slice(0, HANDOFF_BLOCKER_CAP)
-    .map((d) => ({
-      code: d.code,
-      text: d.question,
-      fileRef: d.evidences[0]
-        ? `${d.evidences[0].relative_path}#L${d.evidences[0].lineStart}`
-        : null,
-      excerpt: d.evidences[0]?.exactQuote ?? d.conflictExplanation ?? null,
-    }));
+    .slice(0, HANDOFF_BLOCKER_CAP);
+}
+
+/**
+ * 从事件与账本确定性挑出阻塞卡点：未决决策按阻塞面降序，带证据路径与
+ * 首条证据所在行（供智能体定位原文），压到上限。
+ */
+export function handoffBlockersFrom(
+  decisions: readonly DecisionAssertion[]
+): HandoffBlocker[] {
+  return handoffBlockerDecisions(decisions).map((d) => ({
+    code: d.code,
+    text: d.question,
+    fileRef: d.evidences[0]
+      ? `${d.evidences[0].relative_path}#L${d.evidences[0].lineStart}`
+      : null,
+    excerpt: d.evidences[0]?.exactQuote ?? d.conflictExplanation ?? null,
+  }));
 }
 
 /** 上次批阅锚点之后确认的决策（锚点缺失时取全部已确认）。 */

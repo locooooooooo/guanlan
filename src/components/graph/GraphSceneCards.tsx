@@ -20,6 +20,7 @@ import {
   FANOUT_HEADER_BUTTON_W,
   FANOUT_HEADER_CAPSULE_H,
   FANOUT_HEADER_TEXT_LEFT,
+  GRAPH_FOCUS_DIM_OPACITY,
   LANE_COLORS,
   LANE_OFFSETS,
   milestoneY,
@@ -70,6 +71,7 @@ export function GraphSceneCards({ ctx }: { ctx: GraphCanvasCtx }) {
     hoveredCanvasNodeId,
     selectedCanvasNodeId,
     setSelectedCanvasNodeId,
+    oneHopFileIds,
     nodePositions,
     activeTimeSlice,
     onOpenDayInTimeline,
@@ -129,6 +131,8 @@ export function GraphSceneCards({ ctx }: { ctx: GraphCanvasCtx }) {
           const spotlightDimmed = spotlightDim(card.fileId);
           const spotlightCurrent = Boolean(card.fileId && card.fileId === spotlightCurrentFileId);
           const inTimeSlice = isNodeInActiveTimeSlice(card.timeBucket);
+          const focusDimmed =
+            oneHopFileIds != null && (!card.fileId || !oneHopFileIds.has(card.fileId));
           const artifactState = artifactStateOf(stateIndex, card.fileId);
           const stageBadgeText = artifactState
             ? DOC_STATE_LABEL[artifactState.state]
@@ -158,7 +162,7 @@ export function GraphSceneCards({ ctx }: { ctx: GraphCanvasCtx }) {
               data-node-id={card.id}
               data-testid={`graph-node-${card.id}`}
               transform={`translate(${pos.x}, ${pos.y})`}
-              opacity={inTimeSlice ? 1 : 0.3}
+              opacity={focusDimmed ? GRAPH_FOCUS_DIM_OPACITY : inTimeSlice ? 1 : 0.3}
               onMouseEnter={() => {
                 if (card.fileId) handleNodeMouseEnter(card.fileId, card.id);
               }}

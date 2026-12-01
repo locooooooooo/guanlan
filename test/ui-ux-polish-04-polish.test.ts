@@ -67,13 +67,13 @@ test('接线（源码级）：首页晨报与三卡接线，首页不消费服�
 });
 
 
-test('交错入场节奏：首页区块 --glx-stagger 递进（0,1,2，晨报/三卡/阶段健康度）', () => {
+test('交错入场节奏：首页区块 --glx-stagger 递进（无回棒条时 0,2，晨报/三卡）', () => {
   const html = renderHome();
   const staggers = [...html.matchAll(/--glx-stagger:(\d+)/g)].map((m) => Number(m[1]));
   assert.deepEqual(
     staggers,
-    [0, 1],
-    '问候头/三卡 依序递进，无并列拍（阶段分布只在阶段仓库出现）'
+    [0, 2],
+    '问候头/三卡 依序递进，无并列拍（回棒核对条与阶段分布出现时各自取下一拍）'
   );
   assert.ok(html.includes('glx-hero-reveal'), '区块入场复用既有 glx-hero-reveal 预设');
 });

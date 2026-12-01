@@ -9,6 +9,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
   Cog,
   Eye,
   EyeOff,
@@ -1795,6 +1796,26 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         : isSmartViewScope(filters.quickScope)
           ? '当前智能视图暂无匹配文档'
           : '当前项目暂无目录或文件';
+  const treeEmptyClearable = quickFilterActive || sidebarFiltersActive;
+  const emptyTreeClear = treeEmptyClearable ? (
+    <button
+      type="button"
+      data-empty-tree-clear-filters=""
+      onClick={() => {
+        if (quickFilterActive) setTreeQuickFilter('');
+        else handleClearAllFilters();
+      }}
+      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[color:var(--glass-hairline)] bg-card/85 px-2 py-0.5 text-[10.5px] leading-none font-medium text-[color:var(--ink-soft)] hover:text-[color:var(--accent-iris-ink)] hover:border-[color:var(--chip-active-border)] motion-safe:transition-colors"
+      title={
+        quickFilterActive
+          ? '清空目录快筛，恢复完整目录'
+          : '一键清空目录/状态/角色/主题全部筛选组合（清空后 5 秒内可撤销回退）'
+      }
+    >
+      <RotateCcw className="w-2.5 h-2.5 shrink-0" />
+      <span>清空筛选</span>
+    </button>
+  ) : null;
 
   const findFolderNode = (nodes: FolderNode[], targetPath: string): FolderNode | null => {
     for (const n of nodes) {
@@ -2709,6 +2730,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </span>
           </span>
           <div className="flex items-center gap-0.5 shrink-0">
+            {expandedFolders.size > 0 && !batchMode && (
+              <button
+                type="button"
+                data-collapse-all-folders=""
+                onClick={() => setExpandedFolders(new Set())}
+                title="全部收起：收合所有已展开的目录层级（打开文件时仍会自动展开所在路径）"
+                aria-label="全部收起目录"
+                className="w-5 h-5 rounded-[6px] flex items-center justify-center text-[color:var(--ink-soft)] hover:bg-accent hover:text-[color:var(--ink-strong)] cursor-pointer transition-colors"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+              </button>
+            )}
             {desktopSystemSupported && onImportIntoFolder && !batchMode && (
               <button
                 type="button"
@@ -3244,6 +3277,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           {displayBusinessNodes.length === 0 && displayRootFiles.length === 0 && displaySystemNodes.length === 0 && !inlineCreate && (
                             <div className="px-3 py-2 text-[11px] text-[color:var(--ink-faint)]">
                               {emptyTreeLabel}
+                              {emptyTreeClear && <div className="mt-1.5">{emptyTreeClear}</div>}
                             </div>
                           )}
 
@@ -3478,6 +3512,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       : filters.quickScope === 'all'
                         ? '当前工作区暂无目录或文件'
                         : emptyTreeLabel}
+                    {emptyTreeClear && (
+                      <div className="mt-2 flex justify-center">{emptyTreeClear}</div>
+                    )}
                   </div>
                 )
               )}

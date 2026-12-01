@@ -36,6 +36,10 @@ export const TRUNK_META_TEXT_Y = 10;
 export const DATE_CARD_W = 120;
 /** 日期汇总卡高（px） */
 export const DATE_CARD_H = 50;
+/** 悬停聚焦时节点标签放宽到的宽度（px）：120px 日期卡悬停时左扩到它，右缘不动 */
+export const GRAPH_HOVER_CARD_W = 240;
+/** 悬停 1-Hop 聚焦时非直连节点的压暗透明度 */
+export const GRAPH_FOCUS_DIM_OPACITY = 0.22;
 /** 日期卡右缘 ↔ 主干中心线的水平安全距离下限（px，铁律） */
 export const DATE_CARD_TRUNK_MIN_GAP = 120;
 /** 日期卡右缘 ↔ 司辰立绘包围盒左缘的最小水平间隙（px）：>0 即「文字永不压立绘」 */

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Hourglass, Orbit, RotateCw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Hourglass, Orbit, Reply, RotateCw, X } from 'lucide-react';
 import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
@@ -13,6 +13,7 @@ import {
   countEffectivePrinciples,
 } from '../utils/homeBrief';
 import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
+import { handbackChangedFiles, type HandbackRecord } from '../utils/handbackCheck';
 import { loadReviewAnchor } from '../utils/reviewAnchor';
 import { buildMemoryRuleWall, memoryCarriersOf } from '../utils/memoryRules';
 import { buildColdStartPulse, memoryEmptyHint } from '../utils/coldStart';
@@ -45,6 +46,8 @@ interface HomeViewProps {
     blockingCleared?: boolean;
   }) => void;
   onPreviewFile?: (fileId: string) => void;
+  handbackRecord?: HandbackRecord | null;
+  onDismissHandback?: () => void;
   hasInitiatives?: boolean;
   dataSource?: 'loading' | 'real' | 'error';
   dataError?: string | null;
@@ -85,6 +88,8 @@ const HomeView: React.FC<HomeViewProps> = ({
   onOpenDecision,
   onQuickResolved,
   onPreviewFile,
+  handbackRecord = null,
+  onDismissHandback,
   hasInitiatives = false,
   dataSource = 'real',
   dataError = null,
@@ -295,6 +300,55 @@ const HomeView: React.FC<HomeViewProps> = ({
     () => stageFlow.nodes.filter((node) => node.stage !== '待分类' && node.docCount > 0),
     [stageFlow]
   );
+  const handbackChanged = useMemo(
+    () => handbackChangedFiles(handbackRecord, files),
+    [handbackRecord, files]
+  );
+  const handbackBar =
+    handbackChanged.length > 0 ? (
+      <div
+        role="status"
+        data-handback-check-bar=""
+        className="glx-hero-reveal flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[color:color-mix(in_srgb,var(--sem-iteration)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--sem-iteration)_9%,transparent)] px-4 py-2.5"
+        style={{ '--glx-stagger': 1 } as React.CSSProperties}
+      >
+        <span
+          aria-hidden="true"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--r-ctl)]"
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--sem-iteration) 16%, transparent)',
+            color: 'var(--sem-iteration-ink)',
+          }}
+        >
+          <Reply className="size-3.5" />
+        </span>
+        <span className="min-w-0 flex-1 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--ink-strong)]">
+          智能体已回棒：交棒的 {handbackChanged.length} 份目标文件有了新版本，值得核对
+        </span>
+        <button
+          type="button"
+          data-handback-check-open=""
+          onClick={() => {
+            onOpenDoc(handbackChanged[0].file_id);
+            onDismissHandback?.();
+          }}
+          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[color:color-mix(in_srgb,var(--sem-iteration)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--sem-iteration)_14%,transparent)] px-3 py-1 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--sem-iteration-ink)] hover:opacity-90 motion-safe:transition-opacity"
+        >
+          去核对第一份
+          <ArrowRight className="size-3" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-handback-check-dismiss=""
+          aria-label="收起回棒核对条"
+          title="收起回棒核对条"
+          onClick={() => onDismissHandback?.()}
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[color:var(--ink-soft)] hover:bg-accent hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    ) : null;
 
   if (dataSource === 'error' && files.length === 0) {
     return (
@@ -349,7 +403,7 @@ const HomeView: React.FC<HomeViewProps> = ({
         data-home-stage-flow=""
         title="按目录名归类各阶段文档份数；未绑定五阶段专项的仓库不显示这条分布"
         className="glx-hero-reveal"
-        style={{ '--glx-stagger': 2 } as React.CSSProperties}
+        style={{ '--glx-stagger': 3 } as React.CSSProperties}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-[color:var(--depth-1-bg)] px-4 py-3 shadow-[var(--depth-2-shadow)]">
           {stageFlow.nodes.map((node) => (
@@ -456,7 +510,9 @@ const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </header>
 
-        <div className="glx-hero-reveal" style={{ '--glx-stagger': 1 } as React.CSSProperties}>
+        {handbackBar}
+
+        <div className="glx-hero-reveal" style={{ '--glx-stagger': 2 } as React.CSSProperties}>
           <HomeBriefCards
             pending={pendingDecisions}
             resolved={resolvedTimeline}

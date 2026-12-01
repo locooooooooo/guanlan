@@ -236,6 +236,8 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               setPanoramaMode('canvas');
             }}
             onPreviewFile={openQuickPreview}
+            handbackRecord={ctx.handbackRecord}
+            onDismissHandback={ctx.handleDismissHandback}
             hasInitiatives={(stateOverview?.initiatives.length ?? 0) > 0}
           />
         </main>
