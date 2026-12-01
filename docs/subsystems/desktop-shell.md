@@ -12,7 +12,7 @@
 | 注入桥 | `build_init_script` 在页面脚本之前注入 `window.__GUANLAN_API__`、`window.__GUANLAN_BOOT__` 与 `SAVE_BRIDGE_JS`。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
 | 原生系统操作 | 资源管理器定位、默认程序打开、剪贴板、外部文件导入。 | [`guanlan-desktop/src/system_bridge.rs`](../../native/crates/guanlan-desktop/src/system_bridge.rs) |
 | 原生对话框 | Windows 上直接调 COM `IFileOpenDialog` 选文件夹与文件。 | [`guanlan-desktop/src/folder_picker.rs`](../../native/crates/guanlan-desktop/src/folder_picker.rs) |
-| 右键菜单 | 安装后注册「用观澜打开此文件夹」；运行时可由设置开关。 | [`guanlan-desktop/installer/windows-context-menu.nsh`](../../native/crates/guanlan-desktop/installer/windows-context-menu.nsh)、[`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
+| 资源管理器 | 两种安装包都提供文件的「打开方式」候选项与「使用观澜打开」菜单。NSIS 还注册文件夹菜单。 | [NSIS 钩子](../../native/crates/guanlan-desktop/installer/windows-context-menu.nsh)、[MSI 注册项](../../native/crates/guanlan-desktop/installer/windows-file-associations.wxs) |
 | 应用配置 | 窗口、图标、安装包目标、WebView2 引导方式。 | [`guanlan-desktop/tauri.conf.json`](../../native/crates/guanlan-desktop/tauri.conf.json) |
 | 发布配置 | 只多加一项：把 `binaries/guanlan` 作为 sidecar 打进安装包。 | [`guanlan-desktop/tauri.release.conf.json`](../../native/crates/guanlan-desktop/tauri.release.conf.json) |
 
@@ -20,12 +20,18 @@
 
 ### 启动
 
-1. 命令行带 `--register-context-menu` 或 `--unregister-context-menu` 时只做这一件事就退出。
+1. 单独传入 `--register-context-menu` 或 `--unregister-context-menu` 时注册或移除当前用户的文件夹菜单并退出。传入文件时转入单文件阅读窗口。
 2. `default_config_path` 定位 `desktop.json`：`GUANLAN_DESKTOP_CONFIG` 显式指定，否则 `%LOCALAPPDATA%\Guanlan\desktop.json`。
 3. 解析启动工作区，优先级是：命令行目录（`--open`、`--workspace`、`--root` 或位置参数）> `GUANLAN_WORKSPACE_ROOT` > `desktop.json` 里仍然存在的 `lastRoot`。都没有就是**零配置首启**，由前端渲染引导，没有任何硬编码的默认目录。
 4. 注册全局热键，默认 `alt+k`（`DEFAULT_HOTKEY`），`desktop.json` 的 `hotkey` 可覆盖。配置非法时回退默认并告警；注册失败只告警，不阻断启动。
 5. `switch_to` 接入启动工作区，把结果作为初始状态。
 6. 创建主窗口 `main`，1440×900，最小 960×600，把初始化脚本注入页面。
+
+### 从资源管理器打开文件
+
+双击已选观澜为默认应用的文件、选择「打开方式 → 观澜」或「使用观澜打开」都会把同一份文件交给桌面壳。文件命令带引号传递完整路径。`parse_open_target` 也接收位置参数与 `--open`。每次打开文件时，[单文件窗口](../../native/crates/guanlan-desktop/src/file_viewer.rs) 直接显示磁盘上的当前内容，已有工作台可以继续使用原项目。此路径独立于工作区配置、索引服务与全局热键。
+
+窗口只提供无路径参数的 `read_opened_file` 命令，目标由启动时的文件路径固定。文本限 4 MiB，PDF 与图片限 32 MiB。类型不支持、文件消失、读取失败或超限都会显示原因。具体格式见 `mime_type`，两种安装包的格式清单由桌面测试核对。[前端阅读行为](frontend-app.md#单文件阅读)
 
 ### 切换工作区
 
@@ -66,10 +72,10 @@
 - **保存回写是乐观并发的。** 磁盘内容与阅读时的原文不一致就返回 `CONFLICT`，不落任何字节，见[工作区写入](workspace-writes.md)。
 - **外部文件导入只写工作区内部**，禁止导入到隐藏的点目录，同名冲突自动改名。
 - **`desktop.json` 读不到或解析失败时按空配置起步**，不阻断启动。旧格式只有 `lastRoot` 一个键，向后兼容。
-- **Tauri 的能力清单是空的**（`capabilities.json` 为 `{}`）。网页没有被授予任何 Tauri ACL 权限，所有原生访问都经上面这 15 个命令。**更新器也走这条路**：`tauri-plugin-updater` 只在 Rust 侧注册，网页不调用插件的命令，所以不需要 `updater:default` 权限。
+- **Tauri 的能力清单是空的**（`capabilities.json` 为 `{}`）。工作台原生访问经上面这 15 个命令，单文件窗口单独注册读取命令。**更新器也走工作台的桥**：`tauri-plugin-updater` 只在 Rust 侧注册，网页不调用插件的命令，所以不需要 `updater:default` 权限。
 - **更新只在用户点「设置 → 关于观澜 → 检查更新」时发生**，没有启动时检查、没有后台轮询。`tauri.conf.json` 里有更新器公钥，`endpoints` 为空：生产包在更新源定下来之前显示「未配置更新源」，不联网。演练用的回环更新源由构建脚本的 `--updater-test-endpoint` 临时叠加，不写进仓库里的发布配置。签名私钥在仓库外，见[构建与发布](release-pipeline.md#自动更新)。
 - **`security.csp` 是 `null`**，没有配置内容安全策略。
-- **右键菜单只由 NSIS 安装包注册。** MSI 安装后没有「用观澜打开此文件夹」，需要在设置里手动打开。菜单项写在 `HKCU` 下，免管理员提权，卸载时清除。
+- **文件关联**通过 `OpenWithProgids` 添加观澜候选，用 `SystemFileAssociations` 注册支持格式的独立菜单。NSIS 写入当前用户（HKCU），MSI 写入整机（HKLM），卸载按各自的安装范围移除观澜项。默认应用由用户在系统中选择。文件夹菜单沿用当前用户的注册方式。
 - release 构建不弹控制台窗口，debug 构建保留终端以便看 stderr。
 
 ## 验证

@@ -130,37 +130,35 @@ pub fn write_config_at(path: Option<&Path>, config: &DesktopConfig) {
     }
 }
 
-/// 从命令行参数解析初始打开目录（承接 Windows 资源管理器右键「用观澜打开此文件夹」）。
-/// 支持两种形式：`guanlan-desktop --open "<目录>"` 或位置参数 `guanlan-desktop "<目录>"`。
-pub fn parse_cli_startup_dir(args: &[String]) -> Option<String> {
-    let mut idx = 0;
-    while idx < args.len() {
-        let arg = args[idx].trim();
-        if arg == "--open" || arg == "--workspace" || arg == "--root" {
-            if let Some(next) = args.get(idx + 1) {
-                let candidate = next.trim();
-                if !candidate.is_empty() && Path::new(candidate).is_dir() {
-                    return Some(candidate.to_owned());
-                }
-            }
-            idx += 2;
-            continue;
-        }
-        if !arg.starts_with('-') && !arg.is_empty() && Path::new(arg).is_dir() {
-            return Some(arg.to_owned());
-        }
-        idx += 1;
-    }
-    None
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenTarget {
+    Workspace(String),
+    File(PathBuf),
 }
 
-/// 解析启动工作区（优先级：命令行右键/位置目录 > `GUANLAN_WORKSPACE_ROOT` > `desktop.json` 中仍然存在的 `lastRoot`）。
-/// 不再使用硬编码缺省目录——无配置时返回 `None`，触发零配置首启引导。
-pub fn resolve_startup_root_with_args(path: Option<&Path>, cli_args: &[String]) -> Option<String> {
-    if let Some(cli_dir) = parse_cli_startup_dir(cli_args) {
-        return Some(cli_dir);
+pub fn parse_open_target(args: &[String]) -> Option<OpenTarget> {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let path = match arg.as_str() {
+            "--open-file" => return args.next().map(|p| OpenTarget::File(PathBuf::from(p))),
+            "--workspace" | "--root" => {
+                let dir = args.next()?;
+                if Path::new(dir).is_dir() {
+                    return Some(OpenTarget::Workspace(dir.clone()));
+                }
+                continue;
+            }
+            "--open" => args.next()?,
+            other if other.starts_with('-') || other.is_empty() => continue,
+            _ => arg,
+        };
+        return Some(if Path::new(path).is_dir() {
+            OpenTarget::Workspace(path.clone())
+        } else {
+            OpenTarget::File(PathBuf::from(path))
+        });
     }
-    resolve_startup_root(path)
+    None
 }
 
 /// 解析启动工作区：仅认 `GUANLAN_WORKSPACE_ROOT` 环境变量或 `desktop.json` 中仍然存在的 `lastRoot`。
@@ -275,6 +273,34 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn explorer_opens_the_selected_file_even_when_a_workspace_exists() {
+        let dir = TempDir::new("open-file");
+        let file = dir.0.join("会议 纪要 (1).MD");
+        std::fs::write(&file, "# 今日纪要").unwrap();
+        let name = file.to_str().unwrap().to_owned();
+        for args in [
+            vec![name.clone()],
+            vec!["--open-file".into(), name.clone()],
+            vec!["--open".into(), name.clone()],
+        ] {
+            assert_eq!(
+                parse_open_target(&args),
+                Some(OpenTarget::File(file.clone()))
+            );
+        }
+        for flag in ["--root", "--workspace"] {
+            assert_eq!(parse_open_target(&[flag.into(), name.clone()]), None);
+            let root = dir.0.to_str().unwrap().to_owned();
+            assert_eq!(
+                parse_open_target(&[flag.into(), root.clone()]),
+                Some(OpenTarget::Workspace(root))
+            );
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(parse_open_target(&[name]), Some(OpenTarget::File(file)));
     }
 
     #[test]

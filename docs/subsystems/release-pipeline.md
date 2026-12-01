@@ -58,7 +58,7 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 - `nsis/Guanlan_<版本>_x64-setup.exe`
 - `msi/Guanlan_<版本>_x64_zh-CN.msi`
 
-`--check-only` 只做配置校验：两个配置文件与右键菜单钩子存在、`bundle.targets` 同时含 `nsis` 与 `msi`、挂了安装钩子、release 配置里有 `externalBin` 的 `binaries/guanlan`、`tauri.conf.json` 里有更新器公钥、图标齐备、钩子源码含六个关键指令。`--stage-only` 走完前两步就停。
+`--check-only` 核验两个打包目标、NSIS 菜单钩子、MSI 文件关联组件、release 配置中的 CLI sidecar、更新器公钥与图标。`--stage-only` 走完前两步就停。
 
 安装包**没有代码签名**；应用内更新已经实现，但生产更新源还没有配置，见下文「自动更新」。`tauri.conf.json` 的 `bundle.windows.webviewInstallMode` 是 `embedBootstrapper`。图标源图由 `gen-icon.mjs` 从品牌原稿 `public/assets/guanlan-logo-source.png` 处理生成，再经 `tauri icon` 产出全套尺寸。安装器的安装与卸载图标由 `bundle.windows.nsis.installerIcon` 与 `uninstallerIcon` 显式指向 `icons/icon.ico`；这两项不配，`setup.exe` 会退回 NSIS 自带的默认图标。MSI 没有对应的图标配置项，资源管理器里显示 Windows Installer 的通用图标。
 
@@ -168,7 +168,7 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 ## 约束
 
 - 安装包只支持 Windows x64。`GUANLAN_TARGET_TRIPLE` 可以改 sidecar 的名字，但产物文件名里的 `x64` 是写死的。
-- 右键菜单只由 NSIS 安装包注册，见[桌面壳](desktop-shell.md)。
+- NSIS 与 MSI 都注册文件的「打开方式」及「使用观澜打开」，NSIS 另注册文件夹菜单。[桌面壳](desktop-shell.md#从资源管理器打开文件)
 - release 构建不要为了体积或几个百分点的性能去开 LTO，除非先确认那个崩溃已经不存在。
 - 产物的文件名同时写在三个地方：`build-windows-installer.mjs`（安装包）、`release.yml`（暂存时的改名）、`release-preflight.mjs` 的 `expectedAssetNames`（核对）。改名要三处一起改，`test/release-preflight.test.ts` 钉着预检那一处。
 

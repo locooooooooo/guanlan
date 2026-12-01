@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define OpenCommand='"[INSTALLDIR]guanlan-desktop.exe" --open-file "%1"' ?>
+  <?define FileIcon='"[INSTALLDIR]guanlan-desktop.exe",0' ?>
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="GuanlanFileAssociations" Guid="41AD336A-B554-4ABC-9020-958B92CC1167" Win64="yes">
+        <RegistryKey Root="HKLM" Key="Software\Classes\Guanlan.Document">
+          <RegistryValue Type="string" Value="观澜文档" KeyPath="yes" />
+          <RegistryValue Key="Application" Name="ApplicationName" Type="string" Value="观澜" />
+          <RegistryValue Key="DefaultIcon" Type="string" Value="$(var.FileIcon)" />
+          <RegistryValue Key="shell\open\command" Type="string" Value="$(var.OpenCommand)" />
+        </RegistryKey>
+        <?foreach Ext in md;markdown;txt;log;json;csv;yaml;yml;toml;pdf;svg;png;jpg;jpeg;webp;gif ?>
+          <RegistryValue Root="HKLM" Key="Software\Classes\.$(var.Ext)\OpenWithProgids" Name="Guanlan.Document" Type="string" Value="" />
+          <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Ext)\shell\GuanlanOpen">
+            <RegistryValue Type="string" Value="使用观澜打开" />
+            <RegistryValue Name="Icon" Type="string" Value="$(var.FileIcon)" />
+            <RegistryValue Key="command" Type="string" Value="$(var.OpenCommand)" />
+          </RegistryKey>
+        <?endforeach?>
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

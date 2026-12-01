@@ -41,7 +41,9 @@
         "installerHooks": "./installer/windows-context-menu.nsh"
       },
       "wix": {
-        "language": "zh-CN"
+        "language": "zh-CN",
+        "fragmentPaths": ["installer/windows-file-associations.wxs"],
+        "componentRefs": ["GuanlanFileAssociations"]
       }
     }
   }

@@ -115,7 +115,14 @@ export type NativeDragDropEvent =
   | { kind: 'drop'; paths: string[]; x: number; y: number }
   | { kind: 'leave' };
 
+export interface DesktopOpenedFile {
+  name: string;
+  mimeType: string | null;
+  read: () => Promise<ArrayBuffer>;
+}
+
 interface GuanlanDesktopGlobals {
+  __GUANLAN_OPENED_FILE__?: DesktopOpenedFile;
   __GUANLAN_DESKTOP__?: boolean;
   __GUANLAN_BOOT__?: DesktopSessionState;
   __GUANLAN_WORKSPACE_BRIDGE__?: DesktopWorkspaceBridge;
@@ -125,6 +132,10 @@ interface GuanlanDesktopGlobals {
 
 function globals(): GuanlanDesktopGlobals {
   return (typeof window !== 'undefined' ? window : {}) as unknown as GuanlanDesktopGlobals;
+}
+
+export function getDesktopOpenedFile(): DesktopOpenedFile | null {
+  return globals().__GUANLAN_OPENED_FILE__ ?? null;
 }
 
 function parseBridgeError(err: unknown): { code: string; message: string } {

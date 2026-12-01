@@ -82,12 +82,13 @@ MCP stdio 代理，见下文[MCP 接入](#mcp-接入)。
 ## 桌面壳
 
 ```sh
-guanlan-desktop [<目录> | --open <目录>]
+guanlan-desktop [<目录或文件> | --open <目录或文件>]
+guanlan-desktop --open-file "<文件>"
 guanlan-desktop --register-context-menu
 guanlan-desktop --unregister-context-menu
 ```
 
-`--workspace` 与 `--root` 是 `--open` 的别名。启动工作区的优先级是命令行目录、`GUANLAN_WORKSPACE_ROOT`、`desktop.json` 里仍存在的 `lastRoot`。两个右键菜单参数只做那一件事就退出，改动的是当前用户（`HKCU`）的注册表。
+`--workspace` 与 `--root` 接受目录。启动工作区的优先级是命令行目录、`GUANLAN_WORKSPACE_ROOT`、`desktop.json` 里仍存在的 `lastRoot`。文件路径直接打开独立阅读窗口。两个右键菜单参数只管理当前用户（HKCU）的文件夹菜单，文件的「打开方式」与「使用观澜打开」由安装包注册。[桌面壳](subsystems/desktop-shell.md#从资源管理器打开文件)
 
 ## 退出码
 

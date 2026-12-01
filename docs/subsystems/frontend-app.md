@@ -33,6 +33,10 @@
 4. 最后是抽屉与弹窗栈 `AppModalsStack`。
 5. 切换聚焦项目期间，额外渲染 `ProjectSwitchTransition`（见下）。
 
+### 单文件阅读
+
+桌面壳传入单文件时，`App` 挂载 [OpenedFileReader](../../src/components/OpenedFileReader.tsx)。Markdown 复用工作台的块解析与排版，支持切换原文，文中的图片引用显示替代文字。超过 256 Ki 个 UTF-16 码元或 4000 行的 Markdown 全文按原文显示。文本支持 UTF-8 和带 BOM 的 UTF-16。图片在窗口内缩放，PDF 使用 WebView 的文档查看器。读取失败与空文件各自有明确提示。[桌面启动入口](desktop-shell.md#从资源管理器打开文件)
+
 ### 资产库概览
 
 资产库概览是**两栏**：可收起的左侧目录树（`GlobalDirectorySidebar`）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——在目录树打开底噪开关或使用搜索仍可找到它们），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件物理操作（定位目录、复制路径、重命名、移动、回收站）只在阅读器标题栏的 ⋯ 菜单（`FileSystemActionBar`）与右键菜单 `FileContextMenu` 里出现，右栏不再重复一排按钮，写入护栏不变。目录树行只在行内 `title` 给出完整路径与轻量元信息，不再挂悬停详情大卡。

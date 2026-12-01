@@ -65,16 +65,19 @@ function MarkdownImage({
 }: {
   alt: string;
   src: string;
-  activeFile: FileRecord;
-  files: FileRecord[];
+  activeFile?: FileRecord;
+  files?: FileRecord[];
   block?: boolean;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const resolved = useMemo(
-    () => resolveMarkdownImage(src, activeFile, files),
+    () => activeFile && files ? resolveMarkdownImage(src, activeFile, files) : null,
     [src, activeFile, files]
   );
+  if (!resolved) {
+    return <span title={src} className="text-[color:var(--ink-soft)]">[图片：{alt || src}]</span>;
+  }
   if (resolved.missing || failed) {
     return (
       <span
@@ -268,30 +271,15 @@ interface ReaderRenderInputs {
   setDecisionFillValue: (slotKey: string, value: string) => void;
 }
 
-export function useReaderRender({
-  paperLightMode,
-  sourceLine,
-  flashSourceLine,
-  annotationsByLine,
-  onAnnotateBlock,
-  onOpenAnnotations,
-  showLineNumbers,
-  activeSectionId,
-  activeFile,
-  workspaceFiles,
-  currentRev,
-  receiptState,
-  receiptStorageKey,
-  decisionFormItems,
-  markdownLinkIndex,
-  markdownScrollRef,
-  onNavigateLinkedFile,
-  onMarkReadHere,
-  readingState,
-  handleAddSectionToContext,
-  toggleDecisionCheck,
-  setDecisionFillValue,
-}: ReaderRenderInputs) {
+export function useReaderRender(
+  inputs: ReaderRenderInputs | Pick<ReaderRenderInputs, 'paperLightMode' | 'markdownLinkIndex'>
+) {
+  const { paperLightMode, markdownLinkIndex } = inputs;
+  const workspace = 'activeFile' in inputs ? inputs : undefined;
+  const {
+    sourceLine, flashSourceLine, showLineNumbers, activeSectionId, activeFile, workspaceFiles,
+    receiptState, receiptStorageKey, decisionFormItems, readingState,
+  } = workspace ?? {};
 
 
 
@@ -340,7 +328,7 @@ export function useReaderRender({
             files={workspaceFiles}
           />
         );
-      } else if (part.target) {
+      } else if (part.target && workspace) {
         const targetFile = part.target;
         const anchorTag = part.officeAnchor
           ? formatOfficeAnchorLabel(part.officeAnchor)
@@ -352,13 +340,13 @@ export function useReaderRender({
             key={part.key}
             type="button"
             onClick={() =>
-              onNavigateLinkedFile(
+              workspace.onNavigateLinkedFile(
                 targetFile.file_id,
                 {
-                  fileId: activeFile.file_id,
-                  revisionId: currentRev.revision_id,
+                  fileId: workspace.activeFile.file_id,
+                  revisionId: workspace.currentRev.revision_id,
                   sectionId: sectionHint || activeSectionId || '正文段落',
-                  title: activeFile.title,
+                  title: workspace.activeFile.title,
                 },
                 part.officeAnchor,
                 part.pdfAnchor
@@ -404,7 +392,8 @@ export function useReaderRender({
     node: React.ReactNode,
     excerptForCopy?: string
   ) => {
-    const lineAnnotations = annotationsByLine.get(lineNum);
+    if (!workspace) return <React.Fragment key={lineNum}>{node}</React.Fragment>;
+    const lineAnnotations = workspace.annotationsByLine.get(lineNum);
     const isAnchorLine = lineNum === sourceLine;
     return (
       <div
@@ -435,7 +424,7 @@ export function useReaderRender({
         {lineAnnotations && (
           <button
             type="button"
-            onClick={onOpenAnnotations}
+            onClick={workspace.onOpenAnnotations}
             data-block-annotation-badge={lineAnnotations.length}
             title={`本行有 ${lineAnnotations.length} 条本地批注，点击打开批注清单`}
             className="shrink-0 self-center flex items-center gap-0.5 text-[length:var(--text-micro)] font-sans px-1.5 py-0.5 rounded-[var(--r-ctl)] text-[#7A5130] dark:text-[#E5A96A] bg-[#FBF3E4] dark:bg-[#3A322A] opacity-90 hover:opacity-100 transition-opacity"
@@ -447,7 +436,7 @@ export function useReaderRender({
           <>
             <button
               type="button"
-              onClick={() => onAnnotateBlock(lineNum, excerptForCopy)}
+              onClick={() => workspace.onAnnotateBlock(lineNum, excerptForCopy)}
               className={`opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-opacity text-[length:var(--text-micro)] font-sans px-2 py-0.5 rounded-[var(--r-ctl)] shrink-0 ${
                 paperLightMode
                   ? 'bg-[#EFE4D5] text-[#6B4728] hover:bg-[#E8DCC8]'
@@ -460,7 +449,7 @@ export function useReaderRender({
             <button
               type="button"
               onClick={() =>
-                handleAddSectionToContext(
+                workspace.handleAddSectionToContext(
                   lineNum,
                   lineNum + 2,
                   excerptForCopy,
@@ -483,6 +472,7 @@ export function useReaderRender({
   };
 
   const renderDecisionItemRow = (item: DecisionFormItem): React.ReactNode => {
+    if (!workspace) return null;
     const segments = item.text.split(/(_{3,})/);
     const nodes: React.ReactNode[] = [];
     segments.forEach((seg, idx) => {
@@ -492,8 +482,8 @@ export function useReaderRender({
           <input
             key={`fill-${slotKey}`}
             type="text"
-            value={receiptState?.key === receiptStorageKey ? receiptState.fills[slotKey] ?? '' : ''}
-            onChange={(e) => setDecisionFillValue(slotKey, e.target.value)}
+            value={receiptState && receiptState.key === receiptStorageKey ? receiptState.fills[slotKey] ?? '' : ''}
+            onChange={(e) => workspace.setDecisionFillValue(slotKey, e.target.value)}
             aria-label={`填空：${fillPromptOf(item.text)}`}
             data-decision-fill={slotKey}
             placeholder="填写…"
@@ -510,7 +500,7 @@ export function useReaderRender({
     });
     if (item.checkbox) {
       const checked =
-        receiptState?.key === receiptStorageKey
+        receiptState && receiptState.key === receiptStorageKey
           ? Boolean(receiptState.checks[item.line])
           : Boolean(item.checkbox.initialChecked);
       return (
@@ -519,7 +509,7 @@ export function useReaderRender({
             type={item.radio ? 'radio' : 'checkbox'}
             name={item.radio ? `decision-radio-${item.radio.zoneId}` : undefined}
             checked={checked}
-            onChange={() => toggleDecisionCheck(item.line)}
+            onChange={() => workspace.toggleDecisionCheck(item.line)}
             data-decision-check={item.line}
             aria-label={`决策项：${item.text}`}
             className={`mt-[0.3em] shrink-0 accent-[color:var(--stage-ink-decision)] ${
@@ -650,12 +640,12 @@ export function useReaderRender({
             <h2 className="font-serif-claude text-[length:var(--text-title)] leading-[var(--lh-title)] font-semibold">
               {block.title}
             </h2>
-            <button
+            {workspace && <button
               type="button"
               onClick={() =>
-                onMarkReadHere(
-                  activeFile.file_id,
-                  currentRev.revision_id,
+                workspace.onMarkReadHere(
+                  workspace.activeFile.file_id,
+                  workspace.currentRev.revision_id,
                   block.title
                 )
               }
@@ -668,7 +658,7 @@ export function useReaderRender({
               {readingState?.last_section_id === block.title
                 ? '已读到这里'
                 : '标记已读到这里'}
-            </button>
+            </button>}
           </div>,
           block.excerpt
         );
@@ -684,7 +674,7 @@ export function useReaderRender({
         );
 
       case 'task': {
-        const decisionItem = decisionFormItems.get(block.line);
+        const decisionItem = decisionFormItems?.get(block.line);
         if (decisionItem) {
           return wrapLine(block.line, renderDecisionItemRow(decisionItem), block.excerpt);
         }
@@ -768,7 +758,7 @@ export function useReaderRender({
         );
 
       case 'ul': {
-        const decisionItemUl = decisionFormItems.get(block.line);
+        const decisionItemUl = decisionFormItems?.get(block.line);
         if (decisionItemUl) {
           return wrapLine(block.line, renderDecisionItemRow(decisionItemUl), block.excerpt);
         }
@@ -811,7 +801,7 @@ export function useReaderRender({
         );
 
       case 'p': {
-        const decisionItemP = decisionFormItems.get(block.line);
+        const decisionItemP = decisionFormItems?.get(block.line);
         if (decisionItemP) {
           return wrapLine(block.line, renderDecisionItemRow(decisionItemP), block.excerpt);
         }

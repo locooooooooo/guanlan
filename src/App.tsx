@@ -12,12 +12,15 @@ import { AppModalsStack } from './components/app/AppModalsStack';
 import { GlobalDirectorySidebar } from './components/app/GlobalDirectorySidebar';
 import { ProjectSwitchTransition } from './components/app/ProjectSwitchTransition';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { OpenedFileReader } from './components/OpenedFileReader';
+import { getDesktopOpenedFile } from './services/desktopBridge';
 import { AnchoredToastProvider, ToastProvider } from './components/ui/toast';
 
 export default function App() {
+  const file = getDesktopOpenedFile();
   return (
     <ErrorBoundary>
-      <AppContent />
+      {file ? <OpenedFileReader file={file} /> : <AppContent />}
     </ErrorBoundary>
   );
 }

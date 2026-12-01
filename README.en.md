@@ -12,7 +12,9 @@ Guanlan is a local-first file workbench with zero lock-in. Open an existing fold
 
 ## Install on Windows
 
-Download the Windows x64 package for your release. The NSIS installer adds an “Open this folder with Guanlan” command to File Explorer. [GitHub Releases](https://github.com/locooooooooo/guanlan/releases)
+Download the Windows x64 package for your release. [GitHub Releases](https://github.com/locooooooooo/guanlan/releases)
+
+Right-click a Markdown file, text file, PDF, or supported image and choose “使用观澜打开” to read it in a separate window. To open that file type with Guanlan on double-click, select Guanlan under **Open with → Choose another app** and choose **Always**. On Windows 11 the file command is also available under **Show more options**. The NSIS installer also adds the folder command to File Explorer.
 
 | File | Purpose |
 | --- | --- |

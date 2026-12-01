@@ -12,7 +12,9 @@
 
 ## 下载与安装（Windows）
 
-在发布页下载 Windows x64 安装包。NSIS 安装后可在资源管理器里右键文件夹，选择「用观澜打开此文件夹」。[GitHub Releases](https://github.com/locooooooooo/guanlan/releases)
+在发布页下载 Windows x64 安装包。[GitHub Releases](https://github.com/locooooooooo/guanlan/releases)
+
+安装后，右键 Markdown、文本、PDF 或图片，选「使用观澜打开」即可单独阅读文件。要让某种格式以后双击就用观澜打开，在「打开方式 → 选择其他应用」里选「观澜」，再选「始终」。Windows 11 的文件右键命令也可在「显示更多选项」里找到。NSIS 安装包还提供「用观澜打开此文件夹」。
 
 | 文件 | 用途 |
 | --- | --- |

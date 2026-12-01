@@ -57,6 +57,13 @@ function validateInstallerConfig() {
   if (baseConf?.bundle?.windows?.nsis?.installerHooks !== './installer/windows-context-menu.nsh') {
     fail('tauri.conf.json 必须挂载 ./installer/windows-context-menu.nsh 右键菜单钩子');
   }
+  const wix = baseConf?.bundle?.windows?.wix;
+  const fileAssociations = 'installer/windows-file-associations.wxs';
+  if (!wix?.fragmentPaths?.includes(fileAssociations) ||
+      !wix?.componentRefs?.includes('GuanlanFileAssociations') ||
+      !existsSync(resolve(desktopDir, fileAssociations))) {
+    fail('MSI 必须包含 GuanlanFileAssociations 文件打开方式组件');
+  }
   const externalBin = relConf?.bundle?.externalBin ?? [];
   if (!externalBin.includes('binaries/guanlan')) {
     fail('tauri.release.conf.json 必须通过 externalBin 嵌入 binaries/guanlan CLI');
@@ -95,6 +102,9 @@ function validateInstallerConfig() {
     'Directory\\shell\\GuanlanOpen',
     'Directory\\Background\\shell\\GuanlanOpen',
     'DeleteRegKey HKCU',
+    'OpenWithProgids',
+    '使用观澜打开',
+    '--open-file "%1"',
   ]) {
     if (!hookSrc.includes(token)) {
       fail(`NSIS 钩子缺少关键指令：${token}`);

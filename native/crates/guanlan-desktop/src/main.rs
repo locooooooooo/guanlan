@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod file_viewer;
 mod folder_picker;
 mod system_bridge;
 
@@ -19,7 +20,7 @@ use tauri::{DragDropEvent, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, 
 
 use config::{
     default_config_path, read_config_at, recent_statuses, record_workspace_opened,
-    remove_recent_workspace_at, resolve_startup_root_with_args, workspace_display_name,
+    remove_recent_workspace_at, resolve_startup_root, workspace_display_name, OpenTarget,
     RecentWorkspaceStatus,
 };
 
@@ -635,14 +636,14 @@ async fn install_desktop_update(
 
 fn main() {
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
-    if cli_args.iter().any(|a| a == "--register-context-menu") {
+    if cli_args == ["--register-context-menu"] {
         if let Err(err) = set_windows_context_menu_impl(true) {
             eprintln!("注册右键菜单失败：{err}");
             std::process::exit(1);
         }
         return;
     }
-    if cli_args.iter().any(|a| a == "--unregister-context-menu") {
+    if cli_args == ["--unregister-context-menu"] {
         if let Err(err) = set_windows_context_menu_impl(false) {
             eprintln!("清理右键菜单失败：{err}");
             std::process::exit(1);
@@ -650,6 +651,12 @@ fn main() {
         return;
     }
 
+    let context = tauri::generate_context!();
+    let cli_workspace = match config::parse_open_target(&cli_args) {
+        Some(OpenTarget::File(path)) => return file_viewer::run(path, context),
+        Some(OpenTarget::Workspace(root)) => Some(root),
+        None => None,
+    };
     let runtime = DesktopRuntime::new(default_config_path());
     let hotkey_raw = runtime
         .hotkey_config()
@@ -700,7 +707,7 @@ fn main() {
             }
             let rt = app.state::<DesktopRuntime>();
             let initial_state =
-                match resolve_startup_root_with_args(rt.config_path.as_deref(), &cli_args) {
+                match cli_workspace.or_else(|| resolve_startup_root(rt.config_path.as_deref())) {
                     Some(root) => match tauri::async_runtime::block_on(rt.switch_to(&root)) {
                         Ok(state) => state,
                         Err(err) => rt.set_state(DesktopSessionState {
@@ -732,7 +739,7 @@ fn main() {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("观澜桌面壳初始化失败");
 
     app.run(|app_handle, event| {
@@ -1584,14 +1591,14 @@ mod hotkey_tests {
         let dir_str = temp.to_string_lossy().into_owned();
 
         assert_eq!(
-            config::parse_cli_startup_dir(&["--open".to_owned(), dir_str.clone()]).as_deref(),
-            Some(dir_str.as_str())
+            config::parse_open_target(&["--open".to_owned(), dir_str.clone()]),
+            Some(config::OpenTarget::Workspace(dir_str.clone()))
         );
         assert_eq!(
-            config::parse_cli_startup_dir(std::slice::from_ref(&dir_str)).as_deref(),
-            Some(dir_str.as_str())
+            config::parse_open_target(std::slice::from_ref(&dir_str)),
+            Some(config::OpenTarget::Workspace(dir_str))
         );
-        assert!(config::parse_cli_startup_dir(&["--unknown".to_owned()]).is_none());
+        assert!(config::parse_open_target(&["--unknown".to_owned()]).is_none());
 
         let reg_cmds =
             super::build_windows_context_menu_reg_args(r"C:\Guanlan\guanlan-desktop.exe");
