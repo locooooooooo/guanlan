@@ -787,7 +787,7 @@ impl ProjectHub {
         };
         let listing = tokio::task::spawn_blocking({
             let rt = Arc::clone(&rt);
-            move || rt.folder_listing()
+            move || rt.folders.snapshot(&rt.root_path)
         })
         .await
         .unwrap_or_default();
@@ -1052,7 +1052,7 @@ async fn build_project_entry(slot: &ProjectSlot, is_active: bool) -> ProjectEntr
     let is_scanning = rt.jobs.has_active();
     let folder_count = tokio::task::spawn_blocking({
         let rt = Arc::clone(rt);
-        move || rt.folder_listing().folders.len() as u64
+        move || rt.folders.snapshot(&rt.root_path).folders.len() as u64
     })
     .await
     .unwrap_or(0);

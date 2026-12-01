@@ -10,7 +10,7 @@
 //! 详见 `LESSONS.md` 的「读不全的时候」。
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use guanlan_core::index::collector::{self, FolderListing};
@@ -27,7 +27,7 @@ fn ttl_from_env() -> Duration {
 
 struct CacheEntry {
     at: Instant,
-    listing: FolderListing,
+    listing: Arc<FolderListing>,
 }
 
 /// 进程内目录清单缓存（按根路径分键）。
@@ -56,11 +56,15 @@ impl FolderInventoryCache {
     /// 枚举在锁内进行：同一时刻只跑一次遍历，避免总览、侧栏树与目录选择器同时刷新时
     /// 各扫一遍。单次遍历通常只有几十毫秒，跨项目排队可以接受。
     pub fn get(&self, root_path: &str) -> FolderListing {
+        self.snapshot(root_path).as_ref().clone()
+    }
+
+    pub(crate) fn snapshot(&self, root_path: &str) -> Arc<FolderListing> {
         let key = Self::normalized_key(root_path);
         let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(entry) = entries.get(&key) {
             if entry.at.elapsed() < self.ttl {
-                return entry.listing.clone();
+                return Arc::clone(&entry.listing);
             }
         }
         let fresh = collector::collect_workspace_folders(
@@ -69,17 +73,19 @@ impl FolderInventoryCache {
             collector::DEFAULT_MAX_FOLDERS,
             collector::DEFAULT_MAX_DEPTH,
         );
-        match entries.get(&key) {
+        match entries.get_mut(&key) {
             Some(previous) if fresh.incomplete && !previous.listing.incomplete => {
                 eprintln!("guanlan 目录清单：{root_path} 本次有目录读不到，保留上一次结果");
-                previous.listing.clone()
+                previous.at = Instant::now();
+                Arc::clone(&previous.listing)
             }
             _ => {
+                let fresh = Arc::new(fresh);
                 entries.insert(
                     key,
                     CacheEntry {
                         at: Instant::now(),
-                        listing: fresh.clone(),
+                        listing: Arc::clone(&fresh),
                     },
                 );
                 fresh
@@ -136,6 +142,46 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn failed_refresh_reuses_last_listing_for_one_ttl() {
+        let base =
+            std::env::temp_dir().join(format!("guanlan-folders-retry-{}", std::process::id()));
+        std::fs::create_dir(&base).expect("建临时夹具");
+        let root = base.join("workspace");
+        let path = root.to_str().expect("工作区路径");
+        let offline = base.join("offline");
+        let cache = FolderInventoryCache {
+            ttl: Duration::from_secs(60),
+            ..Default::default()
+        };
+
+        write_dir(&root, "docs");
+        let initial = cache.get(path);
+        cache
+            .entries
+            .lock()
+            .unwrap()
+            .get_mut(&FolderInventoryCache::normalized_key(path))
+            .unwrap()
+            .at -= cache.ttl;
+        std::fs::rename(&root, &offline).unwrap();
+        let fallback = cache.get(path);
+        std::fs::rename(&offline, &root).unwrap();
+        write_dir(&root, "restored");
+        let within_ttl = cache.get(path);
+        cache.invalidate(path);
+        let refreshed = cache.get(path);
+        std::fs::remove_dir_all(&base).unwrap();
+
+        assert_eq!(initial.folders, ["docs"]);
+        assert_eq!(fallback, initial);
+        assert_eq!(
+            within_ttl, initial,
+            "失败重扫后，有效期内应复用上次目录清单"
+        );
+        assert_eq!(refreshed.folders, ["docs", "restored"]);
     }
 
     #[test]
