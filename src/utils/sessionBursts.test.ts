@@ -122,6 +122,41 @@ describe('buildWorkBursts 工作回合', () => {
     assert.deepEqual(bursts[0].fileIds.sort(), ['f-code', 'f-plan']);
   });
 
+  it('引用相连的文件分属本地午夜两侧时，各自保留当天的回合', () => {
+    const before = new Date(2026, 10, 28, 23, 59).toISOString();
+    const after = new Date(2026, 10, 29, 0, 1).toISOString();
+    const bursts = buildWorkBursts({
+      files: FILES,
+      events: [
+        eventOf({ event_id: 'before', file_id: 'f-plan', observed_at: before }),
+        eventOf({ event_id: 'after', file_id: 'f-code', observed_at: after }),
+      ],
+      edges: [{
+        edge_id: 'link', source_id: 'f-code', target_id: 'f-plan',
+        type: 'explicit_reference', isInferred: false, label: '引用', reason: '见方案',
+      }],
+    });
+    assert.deepEqual(bursts.map(b => [b.day, b.eventIds]), [
+      ['2026-11-29', ['after']],
+      ['2026-11-28', ['before']],
+    ]);
+  });
+
+  it('合并稍后的关联回合后，能重新接回窗内更早的回合', () => {
+    const ids = ['a', 'b', 'c'];
+    const bursts = buildWorkBursts({
+      files: ids.map(id => fileOf({ file_id: id, relative_path: id + '.md' })),
+      events: ids.map((id, index) => eventOf({
+        event_id: id, file_id: id, observed_at: new Date(2026, 10, 28, 12, index * 25).toISOString(),
+      })),
+      edges: ['a', 'b'].map(id => ({
+        edge_id: id, source_id: 'c', target_id: id,
+        type: 'explicit_reference', isInferred: false, label: '引用', reason: '引用早前资料',
+      })),
+    });
+    assert.deepEqual(bursts.map(b => b.eventIds), [ids]);
+  });
+
   it('标题一级：同批 Markdown 变更章节标题直接当人话标题', () => {
     const bursts = buildWorkBursts({
       events: [

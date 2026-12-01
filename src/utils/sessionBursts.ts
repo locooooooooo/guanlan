@@ -114,11 +114,7 @@ export function isRootConfigPath(path: string): boolean {
 
 /** 是否全部为工作区根配置（无业务文档参与）；清单配置是真实工作，进回合但不计业务文档。 */
 export function isRootConfigOnly(paths: readonly string[]): boolean {
-  if (paths.length === 0) return false;
-  return paths.every((path) => {
-    const base = (path.replace(/\\/g, '/').split('/').pop() ?? '').toLowerCase();
-    return ROOT_CONFIG_BASENAMES.includes(base);
-  });
+  return paths.length > 0 && paths.every(isRootConfigPath);
 }
 
 
@@ -191,11 +187,12 @@ export interface BuildWorkBurstsInput {
 }
 
 interface WorkingBurst {
+  day: string;
   startedAtMs: number;
   endedAtMs: number;
   eventIds: string[];
-  fileIds: string[];
-  changedSectionTitles: string[];
+  fileIds: Set<string>;
+  changedSectionTitles: Set<string>;
   sectionHits: { title: string; fileId: string }[];
   decisionId: string | null;
 }
@@ -256,49 +253,55 @@ function extractSymbols(prevText: string, newText: string): string[] {
   return symbols;
 }
 
-function mergeBurstPair(a: WorkingBurst, b: WorkingBurst): WorkingBurst {
-  return {
-    startedAtMs: Math.min(a.startedAtMs, b.startedAtMs),
-    endedAtMs: Math.max(a.endedAtMs, b.endedAtMs),
-    eventIds: [...a.eventIds, ...b.eventIds],
-    fileIds: [...new Set([...a.fileIds, ...b.fileIds])],
-    changedSectionTitles: [...new Set([...a.changedSectionTitles, ...b.changedSectionTitles])],
-    sectionHits: [...a.sectionHits, ...b.sectionHits],
-    decisionId: a.decisionId ?? b.decisionId,
-  };
+function sharesReference(
+  a: Set<string>,
+  b: Set<string>,
+  neighbors: Map<string, Set<string>>
+): boolean {
+  const [files, targets] = a.size <= b.size ? [a, b] : [b, a];
+  for (const id of files) {
+    const adjacent = neighbors.get(id);
+    if (!adjacent) continue;
+    const [probe, lookup] = adjacent.size <= targets.size ? [adjacent, targets] : [targets, adjacent];
+    for (const neighbor of probe) {
+      if (lookup.has(neighbor)) return true;
+    }
+  }
+  return false;
 }
 
-function mergeByLineage(
-  bursts: WorkingBurst[],
-  lineageNeighbors: Map<string, Set<string>>
-): WorkingBurst[] {
-  let working = [...bursts];
+function mergeByLineage(bursts: WorkingBurst[], edges?: readonly RelationEdge[]): void {
+  if (bursts.length < 2 || !edges?.length) return;
+  const neighbors = new Map<string, Set<string>>();
+  const link = (from: string, to: string) => {
+    const ids = neighbors.get(from);
+    if (ids) ids.add(to);
+    else neighbors.set(from, new Set([to]));
+  };
+  for (const edge of edges) {
+    link(edge.source_id, edge.target_id);
+    link(edge.target_id, edge.source_id);
+  }
   let merged = true;
-  while (merged && working.length > 1) {
+  while (merged) {
     merged = false;
-    working.sort((x, y) => x.startedAtMs - y.startedAtMs);
-    outer: for (let i = 0; i < working.length - 1; i += 1) {
-      for (let j = i + 1; j < working.length; j += 1) {
-        const a = working[i];
-        const b = working[j];
-        if (b.startedAtMs - a.endedAtMs > BURST_LINEAGE_MERGE_WINDOW_MS) break;
-        const hasLineage = a.fileIds.some((f) =>
-          b.fileIds.some((g) => (lineageNeighbors.get(f) ?? new Set()).has(g))
-        );
-        if (hasLineage) {
-          working = [
-            ...working.slice(0, i),
-            mergeBurstPair(a, b),
-            ...working.slice(i + 1, j),
-            ...working.slice(j + 1),
-          ];
-          merged = true;
-          break outer;
-        }
+    outer: for (const [i, a] of bursts.entries()) {
+      for (let j = i + 1; j < bursts.length; j += 1) {
+        const b = bursts[j];
+        if (a.day !== b.day || b.startedAtMs - a.endedAtMs > BURST_LINEAGE_MERGE_WINDOW_MS) break;
+        if (!sharesReference(a.fileIds, b.fileIds, neighbors)) continue;
+        a.endedAtMs = Math.max(a.endedAtMs, b.endedAtMs);
+        for (const id of b.eventIds) a.eventIds.push(id);
+        for (const id of b.fileIds) a.fileIds.add(id);
+        for (const title of b.changedSectionTitles) a.changedSectionTitles.add(title);
+        for (const hit of b.sectionHits) a.sectionHits.push(hit);
+        a.decisionId ??= b.decisionId;
+        bursts.splice(j, 1);
+        merged = true;
+        break outer;
       }
     }
   }
-  return working;
 }
 
 /**
@@ -314,13 +317,6 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
   const dayLimit = input.dayLimit ?? 8;
 
   const fileById = new Map(files.map((f) => [f.file_id, f]));
-  const lineageNeighbors = new Map<string, Set<string>>();
-  for (const edge of edges ?? []) {
-    if (!lineageNeighbors.has(edge.source_id)) lineageNeighbors.set(edge.source_id, new Set());
-    if (!lineageNeighbors.has(edge.target_id)) lineageNeighbors.set(edge.target_id, new Set());
-    lineageNeighbors.get(edge.source_id)!.add(edge.target_id);
-    lineageNeighbors.get(edge.target_id)!.add(edge.source_id);
-  }
   const decisionById = new Map((decisions ?? []).map((d) => [d.decision_id, d]));
 
   const anchorMs = anchorIso ? Date.parse(anchorIso) : Number.NaN;
@@ -339,37 +335,28 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
 
   if (activeEvents.length === 0) return [];
 
-  let bursts: WorkingBurst[] = [];
+  const bursts: WorkingBurst[] = [];
   let current: WorkingBurst | null = null;
-  let currentDay = '';
-  let prevMs = Number.NaN;
   for (const ev of activeEvents) {
     const ms = observedMsOf(ev);
     const day = localDay(ev.observed_at);
-    const startsNewBurst =
-      current === null ||
-      Number.isNaN(prevMs) ||
-      ms - prevMs > BURST_GAP_MS ||
-      day !== currentDay;
-    if (startsNewBurst || current === null) {
+    if (!current || day !== current.day || ms - current.endedAtMs > BURST_GAP_MS) {
       current = {
+        day,
         startedAtMs: ms,
         endedAtMs: ms,
-        eventIds: [ev.event_id],
-        fileIds: [],
-        changedSectionTitles: [],
+        eventIds: [],
+        fileIds: new Set(),
+        changedSectionTitles: new Set(),
         sectionHits: [],
         decisionId: null,
       };
       bursts.push(current);
-      currentDay = day;
-    } else {
-      current.endedAtMs = Math.max(current.endedAtMs, ms);
-      current.eventIds.push(ev.event_id);
     }
-    prevMs = ms;
-    if (!DECISION_EVENT_KINDS.has(ev.kind) && !current.fileIds.includes(ev.file_id)) {
-      current.fileIds.push(ev.file_id);
+    current.endedAtMs = ms;
+    current.eventIds.push(ev.event_id);
+    if (!DECISION_EVENT_KINDS.has(ev.kind)) {
+      current.fileIds.add(ev.file_id);
     }
     if (DECISION_EVENT_KINDS.has(ev.kind) && ev.decision_id && !current.decisionId) {
       current.decisionId = ev.decision_id;
@@ -377,27 +364,27 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
     if (ev.changedSections) {
       for (const title of ev.changedSections) {
         const cleaned = cleanDisplayText(title.replace(/（已移除）$/, ''));
-        if (cleaned && !GENERIC_SECTION_LABELS.has(cleaned) && !current.changedSectionTitles.includes(cleaned)) {
-          current.changedSectionTitles.push(cleaned);
+        if (cleaned && !GENERIC_SECTION_LABELS.has(cleaned) && !current.changedSectionTitles.has(cleaned)) {
+          current.changedSectionTitles.add(cleaned);
           current.sectionHits.push({ title: cleaned, fileId: ev.file_id });
         }
       }
     }
   }
 
-  bursts = mergeByLineage(bursts, lineageNeighbors);
-  bursts.sort((a, b) => b.startedAtMs - a.startedAtMs);
-  const limited = bursts.slice(0, dayLimit);
+  mergeByLineage(bursts, edges);
+  const limited = bursts.sort((a, b) => b.startedAtMs - a.startedAtMs).slice(0, dayLimit);
 
   return limited.map((burst, index) => {
-    const paths = burst.fileIds
+    const fileIds = [...burst.fileIds];
+    const paths = fileIds
       .map((id) => fileById.get(id)?.relative_path ?? '')
       .filter(Boolean);
 
     let headlineSource: BurstHeadlineSource = 'generic';
     let headline =
-      burst.fileIds.length > 0
-        ? `${burst.fileIds.length} 份文件演进`
+      fileIds.length > 0
+        ? `${fileIds.length} 份文件演进`
         : '拍板与决策推进';
     if (burst.sectionHits.length > 0) {
       headlineSource = 'sections';
@@ -429,7 +416,7 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
     }
 
     if (headlineSource === 'generic' && isRootConfigOnly(paths)) {
-      headline = `工程依赖与配置维护（${burst.fileIds.length} 份文件）`;
+      headline = `工程依赖与配置维护（${fileIds.length} 份文件）`;
       headlineSource = 'config';
     }
 
@@ -452,7 +439,7 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
 
     if (headlineSource === 'generic' && resolveRevisionText) {
       const symbols: string[] = [];
-      for (const id of burst.fileIds) {
+      for (const id of fileIds) {
         const f = fileById.get(id);
         if (!f || f.revisions.length < 2 || !isCodeFormat(f.format)) continue;
         const currentRev =
@@ -468,22 +455,22 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
       }
       if (symbols.length > 0) {
         headlineSource = 'symbols';
-        headline = `调整 ${symbols.join('、')}（${burst.fileIds.length} 份文件）`;
+        headline = `调整 ${symbols.join('、')}（${fileIds.length} 份文件）`;
       }
     }
 
     return {
       id: `burst_${burst.startedAtMs}_${index}`,
-      day: localDay(new Date(burst.startedAtMs).toISOString()),
+      day: burst.day,
       startedAt: new Date(burst.startedAtMs).toISOString(),
       endedAt: new Date(burst.endedAtMs).toISOString(),
       eventIds: burst.eventIds,
-      fileIds: burst.fileIds,
-      files: burst.fileIds.slice(0, 8).map((id) => ({
+      fileIds,
+      files: fileIds.slice(0, 8).map((id) => ({
         fileId: id,
         title: fileById.get(id)?.title || id,
       })),
-      changedSectionTitles: burst.changedSectionTitles.slice(0, 3),
+      changedSectionTitles: [...burst.changedSectionTitles].slice(0, 3),
       decisionId: burst.decisionId,
       headline,
       headlineSource,
