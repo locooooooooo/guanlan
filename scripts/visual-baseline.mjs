@@ -802,9 +802,10 @@ async function captureAllShots(endpoint, gate) {
 
     await clickPrimaryTab(cdp, '全景溯源');
     await waitFor(
-      () => cdp.eval(`return Boolean(document.querySelector('svg'));`),
-      { timeoutMs: 30000, label: 'canvas svg' }
+      () => cdp.eval(`return Boolean(document.querySelector('[aria-label="全景溯源视图切换"]'));`),
+      { label: 'panorama view switch' }
     );
+    await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '全局星图');
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-cv-package-group]'));`),
       { timeoutMs: 30000, label: 'package group frame' }
