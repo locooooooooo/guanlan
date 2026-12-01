@@ -4099,8 +4099,10 @@ async fn git_commits_degrades_honestly_and_reads_real_repo() {
             .current_dir(&root)
             .env("GIT_AUTHOR_NAME", "测试者")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_AUTHOR_DATE", "2026-11-25T09:00:00+08:00")
             .env("GIT_COMMITTER_NAME", "测试者")
             .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_DATE", "2026-11-28T14:37:12+08:00")
             .output()
             .expect("git 命令执行")
     };
@@ -4124,6 +4126,7 @@ async fn git_commits_degrades_honestly_and_reads_real_repo() {
     let commits = json["commits"].as_array().expect("commits");
     assert_eq!(commits.len(), 1, "{json}");
     assert_eq!(commits[0]["subject"], "v10: 工作回合提交标题联测");
+    assert_eq!(commits[0]["date"], "2026-11-28T14:37:12+08:00");
     assert_eq!(commits[0]["sha"].as_str().map(|s| s.len()), Some(40));
 
     let (status, json) = get(

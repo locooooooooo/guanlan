@@ -68,7 +68,9 @@
 
 ### Git 近期提交（只读）
 
-`GET /api/v1/git/commits?since=<ISO>&limit=<1..50>`（[`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) 的 `git_commits`）：工作区根存在 `.git` 时按需 spawn `git log --date=iso-strict --format=%H%x1f%as%x1f%s`（5 秒硬超时并 kill 子进程，结果缓存 60 秒），返回 `{ok:true, commits:[{sha,date,subject}]}`；工作区不是 git 仓库返回 `{ok:false, reason:"not_a_repository"}`，git 不可执行 / 超时 / 失败分别返回 `git_unavailable / git_timeout / git_error`——前端据此把「提交摘要」这一级标题诚实降级，绝不编造。只读端点：不写盘、不进采集、与身份公式无关。路由测试：`http::tests::git_commits_degrades_honestly_and_reads_real_repo`（CI 无 git 时真仓断言按 `GUANLAN_TEST_SKIP_LOG` 口径点名跳过）。
+`GET /api/v1/git/commits?since=<ISO>&limit=<1..50>` 返回 `{ok:true, commits:[{sha,date,subject}]}`。`date` 是 Git 提交者写入该提交的时间，保留时分秒和时区偏移（`%cI`），与 `git log --since` 的筛选口径一致。首页据此把提交摘要匹配到分钟级的工作回合。[处理器 `git_commits`](../../native/crates/guanlan-service/src/http/mod.rs)
+
+工作区根缺少 `.git` 时返回 `ok:false` 和 `not_a_repository`。Git 不可执行、超过 5 秒或执行失败分别返回 `git_unavailable`、`git_timeout`、`git_error`。成功结果缓存 60 秒。路由测试 `http::tests::git_commits_degrades_honestly_and_reads_real_repo` 用临时仓库核对提交首行、时间和过滤结果。
 
 ## 错误包络
 

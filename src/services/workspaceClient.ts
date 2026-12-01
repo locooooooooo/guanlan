@@ -823,7 +823,7 @@ export async function fetchRevisionContentsBatch(
 }
 
 
-/** 全量文件引用边 */
+/** 工作回合可引用的 Git 提交。date 是含时区的 Git 提交者时间，与 since 的筛选口径一致。 */
 export interface GitCommitDto {
   sha: string;
   date: string;

@@ -3093,10 +3093,9 @@ fn run_git_log(
             "-C",
             root,
             "log",
-            "--date=iso-strict",
             "--max-count",
             &limit.to_string(),
-            "--format=%H%x1f%as%x1f%s",
+            "--format=%H%x1f%cI%x1f%s",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
