@@ -163,7 +163,7 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 - **每个 cargo 步骤有自己的超时**，卡住的步骤不会占满整个作业的时限。
 - `smoke` 作业的注释里说明：夹具、期望结果与身份向量都在 `.gitignore` 里，从干净 checkout 用 `seed-fixture.ts` 重建。
 
-`ci.yml` 从不构建安装包，也不上传产物；安装包在 `release.yml` 里构建。本地的统一入口是 `npm run gate`，见下文「验证」。
+`ci.yml` 从不构建安装包，也不上传产物；安装包在 `release.yml` 里构建。本地的统一入口是 `npm run gate`。Windows 下门禁将 Cargo 的目录放在宿主 `Path` 或 `PATH` 的首位，子进程沿用原有的 Node、npm 和系统工具路径。
 
 ## 约束
 

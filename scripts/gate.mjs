@@ -91,7 +91,10 @@ export function describeResult(result, step) {
  */
 export function envForStep(step, { cargoFile, sandboxDir, skipLogFile, base = process.env }) {
   const env = { ...base };
-  if (cargoFile) env.PATH = `${path.dirname(cargoFile)}${path.delimiter}${env.PATH ?? ''}`;
+  if (cargoFile) {
+    const key = IS_WIN ? Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH' : 'PATH';
+    env[key] = [path.dirname(cargoFile), env[key]].filter(Boolean).join(path.delimiter);
+  }
   if (step.sandbox) env.GUANLAN_DATA_DIR = sandboxDir;
   if (step.skipLog) env.GUANLAN_TEST_SKIP_LOG = skipLogFile;
   return env;

@@ -194,6 +194,16 @@ describe('统一门禁脚本：步骤清单', () => {
     assert.deepEqual(context.base, { PATH: '/usr/bin' });
   });
 
+  it('门禁追加 cargo 时保留宿主的可执行文件搜索路径及变量大小写', () => {
+    const key = process.platform === 'win32' ? 'Path' : 'PATH';
+    const nodeDir = dirname(process.execPath);
+    const cargoFile = resolve('toolchain', 'bin', 'cargo');
+    const env = envForStep({}, {
+      cargoFile, sandboxDir: '', skipLogFile: '', base: { [key]: nodeDir },
+    });
+    assert.deepEqual(env, { [key]: [dirname(cargoFile), nodeDir].join(delimiter) });
+  });
+
   it('运行记录里 --full 步骤的 exe 写成相对仓库的路径，不带着本机目录', () => {
     for (const step of buildSteps('cargo').filter((entry) => entry.label.includes('--exe'))) {
       assert.match(step.label, /--exe native\/target\/release\/guanlan\.exe$/);
