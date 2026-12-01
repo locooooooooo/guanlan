@@ -34,6 +34,7 @@ interface HomeViewProps {
   decisions?: DecisionAssertion[];
   edges?: RelationEdge[];
   workspaceKey?: string;
+  indexGeneration?: number;
   onOpenDoc: (fileId: string) => void;
   onOpenPanorama: () => void;
   onOpenDecision?: (decisionId: string) => void;
@@ -83,6 +84,7 @@ const HomeView: React.FC<HomeViewProps> = ({
   decisions,
   edges,
   workspaceKey,
+  indexGeneration,
   onOpenDoc,
   onOpenPanorama,
   onOpenDecision,
@@ -99,11 +101,6 @@ const HomeView: React.FC<HomeViewProps> = ({
   const { greeting } = greetingHeader();
 
   const sinceDay = useMemo(yesterdayLocalDay, []);
-  const packagesBase = useMemo(() => groupFilesIntoPackages(files), [files]);
-  const packages = useMemo(
-    () => (events.length > 0 ? enrichPackagesWithEvents(packagesBase, events) : packagesBase),
-    [packagesBase, events]
-  );
   const fileById = useMemo(() => new Map(files.map((f) => [f.file_id, f])), [files]);
 
   const decisionList = useMemo(() => decisions ?? [], [decisions]);
@@ -114,8 +111,9 @@ const HomeView: React.FC<HomeViewProps> = ({
     [workspaceKey]
   );
   const [recentCommits, setRecentCommits] = useState<RecentCommit[]>([]);
+  const hasFiles = files.length > 0;
   useEffect(() => {
-    if (dataSource !== 'real' || files.length === 0) return;
+    if (dataSource !== 'real' || !hasFiles) return;
     let cancelled = false;
     const since = anchorIso ?? new Date(Date.now() - 7 * 86_400_000).toISOString();
     void fetchRecentCommits(since, 30).then((res) => {
@@ -126,7 +124,7 @@ const HomeView: React.FC<HomeViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataSource, files.length, anchorIso]);
+  }, [dataSource, hasFiles, anchorIso, workspaceKey, indexGeneration]);
   const principleCount = useMemo(() => countEffectivePrinciples(decisionList), [decisionList]);
   const memoryWindowDay = useMemo(() => {
     if (anchorIso) return localDay(anchorIso);
@@ -295,11 +293,12 @@ const HomeView: React.FC<HomeViewProps> = ({
       }),
     [bursts.length, memoryEntries.length, pendingDecisionCount, anchorLabel, latestActivePulse]
   );
-  const stageFlow = useMemo(() => buildStageFlowModel(packages), [packages]);
-  const stagedNodes = useMemo(
-    () => stageFlow.nodes.filter((node) => node.stage !== '待分类' && node.docCount > 0),
-    [stageFlow]
-  );
+  const stageFlow = useMemo(() => {
+    if (!hasInitiatives) return buildStageFlowModel([]);
+    const packages = groupFilesIntoPackages(files);
+    return buildStageFlowModel(events.length ? enrichPackagesWithEvents(packages, events) : packages);
+  }, [events, files, hasInitiatives]);
+  const stagedNodes = stageFlow.nodes.filter((node) => node.stage !== '待分类' && node.docCount > 0);
   const handbackChanged = useMemo(
     () => handbackChangedFiles(handbackRecord, files),
     [handbackRecord, files]

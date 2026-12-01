@@ -1015,6 +1015,15 @@ async fn files_paginates_and_filters() {
 
     let (status, p2) = get(&app, &format!("/api/v1/files?limit=2&cursor={cursor}")).await;
     assert_eq!(status, StatusCode::OK, "{p2}");
+    let (status, lean) = get(
+        &app,
+        &format!("/api/v1/files?limit=2&cursor={cursor}&facets=0"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut expected = p2.clone();
+    assert!(expected.as_object_mut().unwrap().remove("facets").is_some());
+    assert_eq!(lean, expected, "精简续页只省略全局统计");
     let items2 = p2
         .pointer("/items")
         .and_then(|v| v.as_array())

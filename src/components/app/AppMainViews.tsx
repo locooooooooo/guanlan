@@ -213,6 +213,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             events={events}
             edges={ctx.relations}
             workspaceKey={config.rootKey}
+            indexGeneration={ctx.workspaceSummary?.index_generation}
             dataSource={dataSource}
             dataError={dataError}
             retryingConnection={retryingConnection}

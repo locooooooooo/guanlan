@@ -215,6 +215,67 @@ describe('workspaceClient /api/v1（本地 http 桩）', () => {
     }
   });
 
+  test('切换工作区中止后台文件续页，只向当前缓存交付已完成页', async () => {
+    const requested: Array<[string | null, string | null]> = [];
+    const stub = await startStub([{
+      match: (url) => url.pathname === '/api/v1/files',
+      handler: (_req, res, url) => {
+        requested.push([url.searchParams.get('cursor'), url.searchParams.get('facets')]);
+        json(res, 200, filePageFor(url, 8, 2));
+      },
+    }]);
+    try {
+      setApiBaseUrl(stub.base);
+      const controller = new AbortController();
+      const seen: string[] = [];
+      const result = await fetchAllFileSummaries({ limit: 2, cursor: 'cur-2' }, (page) => {
+        seen.push(...page.items.map((item) => item.file_id));
+        controller.abort();
+      }, { signal: controller.signal, collectItems: false });
+      assert.equal(result.code, 'ABORTED');
+      assert.deepEqual(requested, [['cur-2', '0']]);
+      assert.equal(seen.length, 2);
+      assert.deepEqual(result.items, []);
+    } finally {
+      await stub.close();
+      setApiBaseUrl('');
+    }
+  });
+
+  test('后台续页遇到失效游标，从新首页更新一次筛选计数并交付完整新清单', async () => {
+    const requests: Array<[string | null, string | null]> = [];
+    const stub = await startStub([{
+      match: (url) => url.pathname === '/api/v1/files',
+      handler: (_req, res, url) => {
+        const cursor = url.searchParams.get('cursor');
+        const facets = url.searchParams.get('facets');
+        requests.push([cursor, facets]);
+        if (cursor === 'old') {
+          json(res, 409, { ok: false, code: 'CURSOR_STALE' });
+          return;
+        }
+        const page = filePageFor(url, 3, 2);
+        if (facets === '0') delete page.facets;
+        json(res, 200, page);
+      },
+    }]);
+    try {
+      setApiBaseUrl(stub.base);
+      const ids: string[] = [];
+      const result = await fetchAllFileSummaries({ limit: 2, cursor: 'old' }, (page) => {
+        ids.push(...page.items.map((item) => item.file_id));
+      }, { collectItems: false });
+      assert.equal(result.ok, true);
+      assert.deepEqual(requests, [['old', '0'], [null, null], ['cur-2', '0']]);
+      assert.deepEqual(result.facets?.folders, { docs: 3 });
+      assert.deepEqual(ids, [1, 2, 3].map((i) => summaryOf(i).file_id));
+      assert.deepEqual(result.items, []);
+    } finally {
+      await stub.close();
+      setApiBaseUrl('');
+    }
+  });
+
   test('files 非游标类错误如实返回（NOT_FOUND 不重试）', async () => {
     const stub = await startStub([
       {

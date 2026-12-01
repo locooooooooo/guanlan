@@ -481,7 +481,9 @@ pub fn list_files_tx(
         .query_row(params_from_iter(filter_params.iter()), |r| r.get(0))
         .map_err(internal_sql)?;
 
-    let facets = {
+    let facets = if query.omit_facets {
+        None
+    } else {
         let current_gen = ws.index_generation as i64;
         let active_count: i64 = conn
             .query_row(
@@ -503,7 +505,7 @@ pub fn list_files_tx(
                 None => None,
             }
         };
-        match cached {
+        Some(match cached {
             Some(facets) => facets,
             None => {
                 let facet_sql = format!(
@@ -519,11 +521,10 @@ pub fn list_files_tx(
                             row.get::<_, String>("role")?,
                         ))
                     })
-                    .map_err(internal_sql)?
-                    .collect::<rusqlite::Result<Vec<_>>>()
                     .map_err(internal_sql)?;
                 let mut computed = FileFacets::default();
-                for (norm_path, format, role) in facet_rows {
+                for row in facet_rows {
+                    let (norm_path, format, role) = row.map_err(internal_sql)?;
                     let folder = match norm_path.rfind('/') {
                         Some(idx) => norm_path[..idx].to_owned(),
                         None => ".".to_owned(),
@@ -541,7 +542,7 @@ pub fn list_files_tx(
                     );
                 computed
             }
-        }
+        })
     };
 
     let next_cursor = has_more.then(|| {

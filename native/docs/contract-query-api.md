@@ -144,6 +144,7 @@
 |---|---|---|
 | `cursor` | 不透明游标 | 结构同 0.3，`snap` 为签发时的 `index_generation` |
 | `limit` | 默认 100，上限 500 | 分页上限 |
+| `facets` | 缺省返回全局筛选计数，`0` 省略整个 `facets` 字段 | 只改变响应投影，可用同一游标续页 |
 | `dir` | 目录前缀（相对路径，含子目录） | 含子目录语义 |
 | `format` | 扩展名 token 或 `class:<族名>` | `files.format` |
 | `matter` | 事项/角色，如 `需求\|方案\|…` | `files.role` |
@@ -422,6 +423,8 @@
 > （contract-storage.md §4.3.3）。
 
 #### A. GET /api/v1/state-overview?initiative_id= — 统一状态机投影（四视图唯一数据源）
+
+缺省读取专项和产物。传 `artifacts=0` 时只查询专项，保留专项计数和可选的 `initiative_id` 筛选，响应中的 `artifacts` 为空数组。
 
 `200 { ok, index_generation, generated_at, initiatives:[{ initiative_id, name, root_dir, current_stage:'蓝图'|'计划'|'决策'|'执行'|'交付'|'待分类', state:'draft'|'pending_review'|'approved_revision'|'executing'|'delivered'|'archived', artifact_count, pending_p0, pending_p1, pending_p2, updated_at }], artifacts:[{ file_id, initiative_id|null, current_path, title, stage, state, selected_revision_id|null, checklist_done, checklist_total, pending_p0, pending_p1, pending_p2, last_activity_at|null }] }`。
 schema v2 之前的库返回空投影（首轮 reconcile 后有数）。规则 SSOT：`guanlan-core/src/index/state_machine.rs`；迁移规则与确定性口径见 contract-storage.md §4.3.6。

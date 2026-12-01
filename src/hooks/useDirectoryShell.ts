@@ -35,6 +35,7 @@ export interface MountedTreeCacheEntry {
 
 export interface UseDirectoryShellOptions {
   enabled: boolean;
+  needsFolders: boolean;
   workspaceScopeKey: string;
   workspaceEpoch: number;
   bootstrapNonce: number;
@@ -52,6 +53,7 @@ export interface UseDirectoryShellOptions {
 
 export function useDirectoryShell({
   enabled,
+  needsFolders,
   workspaceScopeKey,
   workspaceEpoch,
   bootstrapNonce,
@@ -78,6 +80,7 @@ export function useDirectoryShell({
     setDirOpError(null);
     setDirOpSubmitting(false);
     setMountedTrees({});
+    setRealFolders([]);
   }, [workspaceEpoch]);
 
   const setSidebarWidth = useCallback((width: number) => {
@@ -108,18 +111,21 @@ export function useDirectoryShell({
     setPanoramaSidebarOpen((v) => !v);
   }, []);
 
-  const refreshWorkspaceFolders = useCallback(async () => {
+  const refreshWorkspaceFolders = useCallback(async (signal?: AbortSignal) => {
     if (!enabled) return;
-    const res = await fetchWorkspaceFolders();
-    if (res.ok && res.data && Array.isArray(res.data.folders)) {
+    const res = await fetchWorkspaceFolders(signal);
+    if (!signal?.aborted && res.ok && res.data && Array.isArray(res.data.folders)) {
       setRealFolders(res.data.folders);
     }
   }, [enabled]);
 
+  const loadFolders = needsFolders || dirOpModal !== null;
   useEffect(() => {
-    if (!enabled) return;
-    void refreshWorkspaceFolders();
-  }, [enabled, workspaceEpoch, bootstrapNonce, refreshWorkspaceFolders]);
+    if (!enabled || !loadFolders) return;
+    const controller = new AbortController();
+    void refreshWorkspaceFolders(controller.signal);
+    return () => controller.abort();
+  }, [enabled, workspaceEpoch, bootstrapNonce, refreshWorkspaceFolders, loadFolders]);
 
   const togglePinFile = useCallback(
     (fileId: string) => {

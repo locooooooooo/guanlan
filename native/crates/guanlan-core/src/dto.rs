@@ -250,7 +250,8 @@ pub struct FileSummaryPage {
     pub has_more: bool,
     /// 与筛选同口径的计数
     pub total_matched: u64,
-    pub facets: FileFacets,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facets: Option<FileFacets>,
 }
 
 /// 版本行（契约 §1.7 revisions：`project.ts:454-466` 字段逐字保留）。

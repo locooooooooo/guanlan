@@ -35,6 +35,7 @@
 
 1. **采集**。`hash_file_stable` / `hash_file_stable_cancellable` 先 stat、流式读一遍算哈希、再 stat；期间大小或 mtime 变了就重读一次，仍不稳定则标记 `stable = false`。全程只用一个 64 KiB 缓冲，并在每块读取前检查取消标志；被取消时返回 `CollectResult { cancelled: true, complete: false, .. }`，不误记为读取错误。目录项按名排序，同一工作区每次扫描顺序一致。触到文件数或深度上限时 `complete = false`。
 2. **识别身份**（第一遍）。依次尝试：精确路径、路径别名、由路径推出的 ID、以及「恰好一个缺失或回收站文件与本文件同哈希」的恢复候选。最后一种命中后立刻从候选池移除，否则同轮第二个同哈希文件会撞唯一约束、回滚整轮对账。
+   一轮对账只读一次路径与文件 ID 的对应表，供精确匹配和派生引用共用。通常按主键取回命中的文件行。遇到重复路径或旧库内含反斜杠的路径时，回到原有的精确路径查询，由原始路径区分身份。
 3. **规划版本**。最新版本哈希相同即未变，只更新采集状态；mtime 单独变化不新增版本或事件。否则规划一个新版本：`seq = 最新 seq + 1`，`revision_id = revision_id_of(file_id, seq)`，`prev_revision_id` 指向最新版本。
 4. **判定快照档位**。`tier_for` 在采集时刻决定，写进 `revisions.snapshot_available`，之后不再重算：
    - 音频、视频、字体、未知二进制一律 `MetadataOnly`；

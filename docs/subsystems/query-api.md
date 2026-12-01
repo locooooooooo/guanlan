@@ -48,6 +48,8 @@
 
 ### 首屏与时间线聚合
 
+首页从 `GET /state-overview?artifacts=0` 取得专项摘要。文件清单的目录、格式和事项计数随 bootstrap 首批返回。后台续页传 `facets=0`，同一代际的筛选条件、排序、总数和游标继续生效。两个参数的缺省值均返回完整投影。[查询契约](../../native/docs/contract-query-api.md)
+
 `GET /bootstrap` 的 `event_days` 与 `GET /events/days` 都调用 `query_event_days_tx`。每次请求在一个读事务里完成分桶、取样和文件计数。事件总数包含已折叠的桶，每个可见桶只读取入选样本的详情。同一文件入选多次时，共用引用、版本和陈述计数。[查询实现](../../native/crates/guanlan-core/src/query/events.rs) · [分桶与取样契约](../../native/docs/contract-query-api.md#15-get-apiv1eventsdays)
 
 ### 正文的三种形态

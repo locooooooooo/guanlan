@@ -253,7 +253,7 @@ import { useCommandPalette } from '../hooks/useCommandPalette';
 import { useMountedWorkspaces } from '../hooks/useMountedWorkspaces';
 import { recordMountedReading } from '../utils/mountReadingPositions';
 import { localDayOf } from '../utils/commandPaletteGrammar';
-import type { PaletteFileLite, PaletteItem } from '../utils/commandPaletteResults';
+import type { PaletteItem } from '../utils/commandPaletteResults';
 import { useQuickPreview } from '../hooks/useQuickPreview';
 import { Tabs } from '../components/ui/primitives';
 import { toastManager } from '../components/ui/toast';
@@ -636,25 +636,11 @@ export function useWorkspaceStore() {
   const [handbackRecord, setHandbackRecord] = useState<HandbackRecord | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
-  const paletteFileLite = useMemo<PaletteFileLite[]>(
-    () =>
-      files.map((f) => ({
-        file_id: f.file_id,
-        relative_path: f.relative_path,
-        title: f.title,
-        format: f.format,
-        current_revision_id: f.current_revision_id,
-        coverage: f.coverage,
-        last_observed_at: f.revisions[0]?.observed_at,
-        status: 'active',
-      })),
-    [files]
-  );
   const mountedWs = useMountedWorkspaces();
   const [multiProjectCount, setMultiProjectCount] = useState(1);
   const multiProjectsRefreshRef = useRef<(() => void) | null>(null);
   const palette = useCommandPalette({
-    files: paletteFileLite,
+    files,
     readingStates,
     initiatives: stateOverview?.initiatives ?? [],
     artifacts: stateOverview?.artifacts ?? [],
@@ -715,18 +701,21 @@ export function useWorkspaceStore() {
 
 
   const publishTimerRef = useRef<number | null>(null);
-  const publishFiles = useCallback(() => {
+  const publishFilesNow = useCallback(() => {
     if (publishTimerRef.current !== null) {
       window.clearTimeout(publishTimerRef.current);
-    }
-    publishTimerRef.current = window.setTimeout(() => {
       publishTimerRef.current = null;
-      const list = Array.from(fileCacheRef.current.values()).sort((a, b) =>
-        a.relative_path < b.relative_path ? -1 : a.relative_path > b.relative_path ? 1 : 0
-      );
-      setFiles(list);
-    }, 150);
+    }
+    const list = Array.from(fileCacheRef.current.values()).sort((a, b) =>
+      a.relative_path < b.relative_path ? -1 : a.relative_path > b.relative_path ? 1 : 0
+    );
+    setFiles(list);
+    return list;
   }, []);
+  const publishFiles = useCallback(() => {
+    if (publishTimerRef.current !== null) window.clearTimeout(publishTimerRef.current);
+    publishTimerRef.current = window.setTimeout(publishFilesNow, 150);
+  }, [publishFilesNow]);
   useEffect(() => {
     return () => {
       if (publishTimerRef.current !== null) {
@@ -807,9 +796,8 @@ export function useWorkspaceStore() {
           return nextMap;
         });
       }
-      publishFiles();
     },
-    [publishFiles]
+    []
   );
 
   const mergeEventsPage = useCallback((items: EventPageItem[]) => {
@@ -904,24 +892,48 @@ export function useWorkspaceStore() {
     [publishContentFor]
   );
 
+  const needsArtifactStates = activeTab !== 'home' || isPaletteOpen || isContextDrawerOpen;
+  const loadedOverview = useRef<{ epoch: number; nonce: number; full: boolean } | null>(null);
   useEffect(() => {
-    if (!hasActiveBackend) return;
+    if (!hasActiveBackend || switchingWorkspace) return;
+    const loaded = loadedOverview.current;
+    if (loaded?.epoch === workspaceEpoch && loaded.nonce === bootstrapNonce &&
+        (loaded.full || !needsArtifactStates)) {
+      return;
+    }
+    const controller = new AbortController();
+    void fetchStateOverview(undefined, {
+      artifacts: needsArtifactStates, signal: controller.signal,
+    }).then((overview) => {
+      if (controller.signal.aborted) return;
+      loadedOverview.current = overview.ok
+        ? { epoch: workspaceEpoch, nonce: bootstrapNonce, full: needsArtifactStates }
+        : null;
+      setStateOverview((prev) => {
+        if (overview.ok && prev && prev.index_generation > overview.data.index_generation) return prev;
+        return overview.ok ? overview.data : null;
+      });
+    });
+    return () => controller.abort();
+  }, [bootstrapNonce, hasActiveBackend, needsArtifactStates, switchingWorkspace, workspaceEpoch]);
+
+  useEffect(() => {
+    if (!hasActiveBackend || switchingWorkspace) return;
+    const controller = new AbortController();
     let cancelled = false;
     (async () => {
       const dq = dayQueryRef.current;
-      const [boot, overview, serverReadingRes] = await Promise.all([
+      const [boot, serverReadingRes] = await Promise.all([
         fetchBootstrap({
           daysLimit: DAYS_QUERY_LIMIT,
           daysSamples: 6,
           daysGranularity: dq.granularity,
           filesPageSize: 100,
           eventsLimit: 50,
-        }),
-        fetchStateOverview(),
-        fetchServerReadingStates(),
+        }, controller.signal),
+        fetchServerReadingStates(controller.signal),
       ]);
       if (cancelled) return;
-      setStateOverview(overview.ok ? overview.data : null);
       void (async () => {
         const proposals = await fetchRevisionProposals({ status: 'proposed', limit: 100 });
         if (cancelled) return;
@@ -986,6 +998,7 @@ export function useWorkspaceStore() {
         applyFileSummaries(items);
       };
       applyRound(b.files.items);
+      if (b.files.next_cursor) publishFilesNow();
       setFilesTotal(b.files_total);
       setFileFacets(b.files.facets);
       setEventDataReady(true);
@@ -1005,28 +1018,33 @@ export function useWorkspaceStore() {
       }
       setSelectedEventId((prev) => prev || b.events.items[0]?.event_id || '');
 
-      const rest = await fetchAllFileSummaries(
-        { limit: 200, cursor: b.files.next_cursor || undefined },
+      let roundGeneration = b.files.snapshot_generation;
+      const rest = b.files.next_cursor ? await fetchAllFileSummaries(
+        { limit: 500, cursor: b.files.next_cursor },
         (page) => {
           if (cancelled) return;
+          if (page.snapshot_generation !== roundGeneration) {
+            seenFileIds.clear();
+            roundGeneration = page.snapshot_generation;
+          }
           applyRound(page.items);
+          publishFiles();
           if (page.facets) setFileFacets(page.facets);
           if (typeof page.total_matched === 'number') setFilesTotal(page.total_matched);
-        }
-      );
+        },
+        { collectItems: false, signal: controller.signal }
+      ) : { ok: !b.files.has_more, total_matched: b.files.total_matched };
       if (cancelled) return;
       const restComplete =
         rest.ok &&
-        (typeof rest.total_matched !== 'number' || seenFileIds.size === rest.total_matched);
+        roundGeneration === b.files.snapshot_generation &&
+        seenFileIds.size === rest.total_matched;
       if (restComplete) {
-        for (const id of Array.from(fileCacheRef.current.keys())) {
+        for (const id of fileCacheRef.current.keys()) {
           if (!seenFileIds.has(id)) fileCacheRef.current.delete(id);
         }
-        publishFiles();
       }
-      const all = Array.from(fileCacheRef.current.values()).sort((x, y) =>
-        x.relative_path < y.relative_path ? -1 : x.relative_path > y.relative_path ? 1 : 0
-      );
+      const all = publishFilesNow();
       const firstReadable = all.find((f) => f.format === 'md') || all[0] || null;
       if (firstReadable) {
         setActiveFileId((prev) => prev || firstReadable.file_id);
@@ -1058,8 +1076,9 @@ export function useWorkspaceStore() {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [applyFileSummaries, bootstrapNonce, hasActiveBackend, mergeEventsPage, publishFiles, workspaceEpoch]);
+  }, [applyFileSummaries, bootstrapNonce, hasActiveBackend, mergeEventsPage, publishFiles, publishFilesNow, switchingWorkspace, workspaceEpoch]);
 
   const [skippedDirs, setSkippedDirs] = useState<string[]>([]);
   const l4aWasActiveRef = useRef(false);
@@ -1334,10 +1353,8 @@ export function useWorkspaceStore() {
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  const smartViewArtifactsByFileId = useMemo(
-    () => indexStateOverview(stateOverview)?.artifactsByFileId ?? null,
-    [stateOverview]
-  );
+  const stateOverviewIndex = useMemo(() => indexStateOverview(stateOverview), [stateOverview]);
+  const smartViewArtifactsByFileId = stateOverviewIndex?.artifactsByFileId ?? null;
   const smartViewFiles = useMemo(
     () =>
       computeSmartViewFiles({
@@ -1458,7 +1475,6 @@ export function useWorkspaceStore() {
     );
   }, [packageList, activeFile]);
 
-  const stateOverviewIndex = useMemo(() => indexStateOverview(stateOverview), [stateOverview]);
   const focusedContextTarget = useMemo<{
     fileId: string | null;
     pkg: TaskPackage | null;
@@ -3421,6 +3437,7 @@ export function useWorkspaceStore() {
     setPollTick(0);
     setServiceStatus(null);
     setStateOverview(null);
+    loadedOverview.current = null;
     resetL4aProgress();
     setEventDataReady(false);
     setWorkspaceSummary(null);
@@ -4175,6 +4192,7 @@ export function useWorkspaceStore() {
 
   const dirShell = useDirectoryShell({
     enabled: hasActiveBackend && !switchingWorkspace,
+    needsFolders: activeTab !== 'home' || Boolean(fileOpModal),
     workspaceScopeKey: config.rootPath || 'default',
     workspaceEpoch,
     bootstrapNonce,

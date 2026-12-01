@@ -142,7 +142,7 @@ fn files_pagination_facets_and_order() {
             seen.push(item.relative_path.clone());
         }
         if !page.has_more {
-            facets = Some(page.facets.clone());
+            facets = page.facets.clone();
         }
         cursor = page.next_cursor;
         if !page.has_more {
@@ -485,7 +485,7 @@ fn list_files_response_is_self_consistent_under_concurrent_commit() {
         },
     )
     .expect("第一次查询失败");
-    let formats_sum: u64 = first.facets.formats.values().sum();
+    let formats_sum: u64 = first.facets.as_ref().unwrap().formats.values().sum();
     assert_eq!(
         formats_sum, first.total_matched,
         "facets 与 total_matched 同口径（同一快照）"
@@ -510,7 +510,7 @@ fn list_files_response_is_self_consistent_under_concurrent_commit() {
         },
     )
     .expect("第二次查询失败");
-    let formats_sum2: u64 = second.facets.formats.values().sum();
+    let formats_sum2: u64 = second.facets.as_ref().unwrap().formats.values().sum();
     assert_eq!(
         second.total_matched,
         first.total_matched + 1,

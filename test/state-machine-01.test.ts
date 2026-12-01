@@ -220,7 +220,7 @@ describe('接线回归：/state-overview 有调用方，四视图消费六态词
     assert.match(app, /fetchStateOverview/, 'App 必须调用 fetchStateOverview');
     assert.match(
       app,
-      /setStateOverview\(overview\.ok \? overview\.data : null\)/,
+      /setStateOverview\(\(prev\) => \{[^}]*return overview\.ok \? overview\.data : null;/,
       '响应必须落到 App 级 state（失败置 null，不伪造空投影）'
     );
     const passCount = (app.match(/stateOverview=\{stateOverview\}/g) || []).length;

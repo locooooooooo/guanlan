@@ -12,6 +12,14 @@ function readSrc(rel: string): string {
   return fs.readFileSync(path.join(ROOT, 'src', rel), 'utf8');
 }
 
+test('本地首页的渲染阻塞样式表只依赖本地资源', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const links = html.match(/<link\b[^>]*>/gi) ?? [];
+  const blocking = links.filter((link) => /rel="stylesheet"/i.test(link) &&
+    /href="https?:\/\//i.test(link) && !/media="print"/i.test(link));
+  assert.deepEqual(blocking, [], '外部字体未响应时，本地首页仍应能绘制');
+});
+
 test('ensureFileDetail 目录元数据未变时仅局部水合 hydratedFilesById，不触发全表 publishFiles 重排', () => {
   const storeSrc = readSrc('stores/useWorkspaceStore.tsx');
   const start = storeSrc.indexOf('const ensureFileDetail = useCallback(');

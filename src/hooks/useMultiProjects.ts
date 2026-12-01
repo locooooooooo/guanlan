@@ -2,13 +2,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ProjectEntryDto,
-  ProjectsOverviewResponseDto,
   ProjectTreeResponseDto,
 } from '../services/apiTypes';
 import {
   deleteProject,
   fetchProjects,
-  fetchProjectsOverview,
   fetchProjectTree,
   patchProject,
   postActivateProject,
@@ -68,7 +66,6 @@ export function useMultiProjects({
 }: UseMultiProjectsOptions) {
   const [projects, setProjects] = useState<ProjectEntryDto[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
-  const [overview, setOverview] = useState<ProjectsOverviewResponseDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [activatingProjectId, setActivatingProjectId] = useState<string | null>(null);
   const [projectTrees, setProjectTrees] = useState<Record<string, ProjectTreeCacheEntry>>({});
@@ -117,7 +114,7 @@ export function useMultiProjects({
     async (opts: { reloadExpandedTrees?: boolean } = {}) => {
       if (!enabled) return;
       setLoading(true);
-      const [listRes, ovRes] = await Promise.all([fetchProjects(), fetchProjectsOverview()]);
+      const listRes = await fetchProjects();
       setLoading(false);
       if (listRes.ok && listRes.data) {
         const nextList = listRes.data.projects;
@@ -133,9 +130,6 @@ export function useMultiProjects({
             return next;
           });
         }
-      }
-      if (ovRes.ok && ovRes.data) {
-        setOverview(ovRes.data);
       }
     },
     [enabled, loadProjectTree]
@@ -508,7 +502,6 @@ export function useMultiProjects({
     projects,
     activeProjectId,
     activeProject,
-    overview,
     loading,
     activatingProjectId,
     projectTrees,

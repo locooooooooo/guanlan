@@ -72,6 +72,7 @@
 
 ## 性能是有代价的，要量
 
+- **分别量首页可见和全清单载入。** 首页只判断项目有没有专项，等待每个文件的产物状态会随库增长。实测 60,907 份活跃文件时，专项摘要为 107 字节，完整投影为 24,788,844 字节。浏览器还要单独验证外部字体迟到时本地首页能否绘制。[状态投影回归](native/crates/guanlan-service/src/http/longtask_tests.rs) · [首屏回归](test/perf-selection-and-lazy-overlays.test.ts)
 - **先选样本，再按入选文件去重计数。** 窗口查询外层的 `rn <= samples` 可以限制返回行数，内层的关联计数仍可能对每个候选执行。时间线只取 1 条样本时，给未入选文件再加 512 条引用，旧查询从 36,813 增至 135,055 条 SQLite VM 指令。回归用例同时检查同一文件入选两次的开销。[事件聚合测试](native/crates/guanlan-core/src/query/events_tests.rs)
 - **只比较版本身份，不重算内容。** 未读统计曾对每个基线落后的文件跑全文二维 LCS，「2200 份文件就是 2200 次」。来源：`hasUnreadChanges`。
 - **分页不能每页重读全量。** 文件摘要、事件、决定、版本链各有一次「不再每页全量重读」的修复。来源：`query/` 各模块的查询计划与分页实现。
@@ -132,6 +133,7 @@
   - 安装包里没有随附许可文件：`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。要不要随安装包带上、以什么形式带，由维护者定。安装包按 `embedBootstrapper` 内嵌了 WebView2 引导程序（微软的安装器，约 1.8 MB），它的再分发条款没有核实过。
   - GitHub 上的 `ci` 工作流已停用。它唯一一次运行（`main` 上）五个作业一个都没启动，失败注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式；恢复之前，验证以本地 `npm run gate -- --full` 为准（见[构建与发布](docs/subsystems/release-pipeline.md#ci)）。
 - **CI 工具链路径。** `ci.yml` 的 `rust-core` 和 `rust-desktop` 作业从 `native/` 运行 shell，但工具链解析步骤读取 `native/rust-toolchain.toml`。从作业目录执行已复现 `No such file or directory`。恢复远程 CI 时需修正这两步并确认实际选中的 Rust 版本。
+- **旧库的文件分页排序索引。** 在现存 v2 库上，`idx_files_ws_status_normpath` 的 `REPLACE` 源串为空，文件查询使用的是反斜杠。实际分页的 `EXPLAIN QUERY PLAN` 出现 `USE TEMP B-TREE FOR ORDER BY`。修正需覆盖已有索引的安全迁移，并用真实分页表达式验证计划。[写入侧 DDL](native/crates/guanlan-core/src/index/writer.rs) · [分页查询](native/crates/guanlan-core/src/query/files.rs)
 - **测试没有真正执行的：** 下面这个在 `npm run gate` 的运行记录里会被点名。CI 的 Rust 作业直接跑 `cargo test`，而 libtest 会截获通过的测试打印的内容，日志里看不到它。
   - `identity_vectors_from_fixture` 在干净 checkout 上跳过，因为 CI 的 Rust 作业不生成夹具。
 - **测试没有隔离真实环境的：** Rust 测试自身不设数据目录，直接跑 `cargo test --workspace` 会写进已安装的观澜正在用的数据目录。`npm run gate` 替 Rust 步骤设好了临时的 `GUANLAN_DATA_DIR`，所以经由门禁跑是安全的；测试代码本身还没有改。

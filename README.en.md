@@ -25,6 +25,8 @@ The desktop app requires WebView2. The installers are unsigned, so Windows may d
 
 ## Using a workspace
 
+When you reopen an indexed video or media folder, the home page shows the saved project summary while the file list loads in batches. The desktop app also checks files within the scan scope and adds offline edits to their version history.
+
 - **Review pending decisions.** The home page brings together decisions waiting for review, recent work sessions and project memory. Open an item to check its source before recording a decision.
 - **Trace a change.** Browse the daily timeline for iterations, decisions and memory updates. Use the calendar to find a date or the graph to inspect related files.
 - **Read an indexed version.** Open Markdown, Office documents, PDFs, images, HTML or source files from the library. The version history supports resuming a revision and format-aware comparisons. The reader identifies unavailable snapshots.

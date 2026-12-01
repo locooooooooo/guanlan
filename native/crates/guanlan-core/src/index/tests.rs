@@ -135,6 +135,62 @@ fn second_scan_is_idempotent() {
 }
 
 #[test]
+fn normalized_legacy_path_does_not_claim_a_new_video_identity() {
+    let ws = TempWorkspace::new("legacy-video-path");
+    ws.write("old.mp4", "old");
+    let mut writer = ws.writer();
+    let first = run(&mut writer, "2026-11-17T00:00:00.000Z");
+    let old = writer
+        .find_file_by_path(&first.workspace_id, "old.mp4")
+        .unwrap()
+        .unwrap();
+    writer
+        .conn()
+        .execute(
+            "UPDATE files SET current_path = ? WHERE file_id = ?",
+            rusqlite::params![r"素材\clip.mp4", old.file_id],
+        )
+        .unwrap();
+    ws.write("素材/clip.mp4", "new");
+    let next = crate::index::reconcile_paths(
+        &mut writer,
+        &ReconcileOptions::default(),
+        &["素材/clip.mp4".into()],
+    )
+    .unwrap();
+    assert_eq!(next.new_files, 1, "归一化相同的路径不能代替精确匹配");
+    assert_eq!(
+        writer
+            .get_file(&old.file_id)
+            .unwrap()
+            .unwrap()
+            .last_revision_id,
+        old.last_revision_id
+    );
+}
+
+#[test]
+fn reopening_detects_offline_video_edit_with_same_size_and_mtime() {
+    let ws = TempWorkspace::new("offline-video");
+    ws.write("clip.mp4", "before");
+    let first = run(&mut ws.writer(), "2026-11-17T00:00:00.000Z");
+    let path = ws.root.join("clip.mp4");
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    ws.write("clip.mp4", "edited");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let next = run(&mut ws.writer(), "2026-11-18T00:00:00.000Z");
+    assert_eq!(next.new_files, 0);
+    assert_eq!(next.new_revisions, 1);
+    assert_eq!(next.content_changed, 1);
+    assert!(next.generation > first.generation);
+}
+
+#[test]
 fn content_change_creates_second_version_and_modified_event() {
     let ws = TempWorkspace::new("modified");
     ws.write("a.md", "# A\n\n## 一\n内容\n");
