@@ -46,6 +46,10 @@
 
 处理器解析参数后调用 `run_query`，进入有界查询通道并在只读连接上执行 core 查询，细节见[服务运行时](service-runtime.md)。成功响应直接是 DTO；失败经 `ApiError::into_response` 变成错误包络。
 
+### 首屏与时间线聚合
+
+`GET /bootstrap` 的 `event_days` 与 `GET /events/days` 都调用 `query_event_days_tx`。每次请求在一个读事务里完成分桶、取样和文件计数。事件总数包含已折叠的桶，每个可见桶只读取入选样本的详情。同一文件入选多次时，共用引用、版本和陈述计数。[查询实现](../../native/crates/guanlan-core/src/query/events.rs) · [分桶与取样契约](../../native/docs/contract-query-api.md#15-get-apiv1eventsdays)
+
 ### 正文的三种形态
 
 `GET /revisions/{id}/content` 按格式与参数分三条路：

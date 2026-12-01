@@ -364,7 +364,172 @@ fn event_days_aggregation() {
     assert_eq!(folded.hidden_days, 1);
     assert_eq!(folded.groups[0].date, "2026-03-01");
     assert_eq!(folded.groups.last().expect("待考在末尾").date, "");
+    let undated = crate::query::query_event_days(
+        &store,
+        &EventDaysQuery {
+            kinds: vec!["missing".to_owned()],
+            ..Default::default()
+        },
+    )
+    .expect("只命中待考事件");
+    assert_eq!(
+        (undated.total, undated.undated_count, undated.hidden_days),
+        (1, 1, 0)
+    );
+    assert_eq!(undated.groups.len(), 1);
+    let group = &undated.groups[0];
+    assert_eq!(group.date, "");
+    assert_eq!(group.by_kind.get("missing"), Some(&1));
+    assert!(group.samples.is_empty());
     crate::test_support::cleanup_dir(&fixture.dir);
+}
+
+#[test]
+fn event_days_only_counts_history_for_sampled_files() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let fixture = FixtureDb::new("days-sampled-counts");
+    let root = fixture.root();
+    let ws = fixture.workspace(&root, 0, None);
+    let day = "2026-03-01";
+    let tx = fixture.conn.unchecked_transaction().expect("建立夹具事务");
+    for (file, versions) in [("older.md", 64), ("latest.md", 2)] {
+        fixture.file(&ws, file, file, "md", "方案", "active", None);
+        for seq in 1..=versions {
+            let rev = fixture.revision(&ws, file, seq, "abcd", 4, Some(day), "day", None, 0, day);
+            fixture.event(
+                &ws,
+                "modified",
+                "revision",
+                &rev,
+                Some(&rev),
+                Some(day),
+                "day",
+                None,
+                day,
+                file,
+                "",
+                "{}",
+            );
+        }
+    }
+    let selected_rev = crate::domain::revision_id_of("latest.md", 2);
+    fixture.edge(
+        &ws,
+        "shown",
+        "latest.md",
+        &selected_rev,
+        "older.md",
+        "resolved",
+        None,
+        "",
+    );
+    fixture.statement(
+        &ws,
+        "s1",
+        "latest.md",
+        &selected_rev,
+        "Q1",
+        "",
+        "问题",
+        "待确认",
+        "",
+        1,
+        1,
+        None,
+        "{}",
+        day,
+    );
+    tx.commit().expect("提交初始历史");
+
+    let mut store = open_store(&fixture, &root);
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&steps);
+    store
+        .install_query_cancel_guard(Box::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }))
+        .expect("记录 SQLite VM 指令数");
+    let measure = |samples| {
+        steps.store(0, Ordering::Relaxed);
+        let result = crate::query::query_event_days(
+            &store,
+            &EventDaysQuery {
+                samples: Some(samples),
+                ..Default::default()
+            },
+        )
+        .expect("聚合日桶");
+        (result, steps.load(Ordering::Relaxed))
+    };
+    let (before, before_steps) = measure(1);
+    let sample = &before.groups[0].samples[0];
+    assert_eq!(sample.file_id.as_deref(), Some("latest.md"));
+    assert_eq!(
+        (
+            sample.ref_count,
+            sample.version_count,
+            sample.statement_count
+        ),
+        (1, 2, 1)
+    );
+
+    let add_refs = |file: &str, revision: &str, target: &str| {
+        let tx = fixture.conn.unchecked_transaction().expect("追加引用事务");
+        for line in 1..=512 {
+            fixture.edge(
+                &ws,
+                &format!("{file}_{line}"),
+                file,
+                revision,
+                target,
+                "resolved",
+                Some((line, line)),
+                "",
+            );
+        }
+        tx.commit().expect("提交引用");
+    };
+    add_refs(
+        "older.md",
+        &crate::domain::revision_id_of("older.md", 64),
+        "latest.md",
+    );
+    let (after, after_steps) = measure(1);
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap()
+    );
+    println!("未入选文件增加 512 条引用，SQLite VM 指令 {before_steps} → {after_steps}");
+    assert!(
+        after_steps < before_steps * 2,
+        "只增加未入选文件的引用，查询工作量却从 {before_steps} 增至 {after_steps} 条 VM 指令"
+    );
+
+    let (_, two_before) = measure(2);
+    add_refs("latest.md", &selected_rev, "older.md");
+    let (_, one_after) = measure(1);
+    let (two, two_after) = measure(2);
+    assert_eq!(two.groups[0].samples.len(), 2);
+    assert!(two.groups[0]
+        .samples
+        .iter()
+        .all(|item| item.ref_count == 513));
+    let one_growth = one_after.saturating_sub(after_steps);
+    let two_growth = two_after.saturating_sub(two_before);
+    println!(
+        "入选文件增加 512 条引用，1 条与 2 条样本各增加 {one_growth}、{two_growth} 条 VM 指令"
+    );
+    assert!(
+        two_growth <= one_growth + one_growth / 2,
+        "同一文件入选 1 次与 2 次，增加相同引用却分别多用 {one_growth}、{two_growth} 条 VM 指令"
+    );
+    drop(store);
+    let dir = fixture.dir.clone();
+    drop(fixture);
+    crate::test_support::cleanup_dir(&dir);
 }
 
 #[test]

@@ -1,8 +1,4 @@
 //! 事件查询（契约 §1.4/§1.5/§1.6）。
-//!
-//! 行为准绳：server/queries.ts（queryEvents :173-312、eventTimeRange
-//! :318-353、queryEventDays :459-653）。SQL 形状、过滤顺序、排序与统计口径
-//! 与该文件逐字等价；只读执行。
 
 use rusqlite::types::Value;
 
@@ -395,73 +391,56 @@ pub fn query_event_days_tx(
         ));
         params.extend(query.kinds.iter().map(|k| sql_text(k.as_str())));
     }
-    if let Some(fmt) = non_empty(&query.format) {
+    let file_joins = "LEFT JOIN revisions r ON e.revision_id = r.revision_id \
+         LEFT JOIN files f ON r.file_id = f.file_id \
+         LEFT JOIN files df ON df.file_id = json_extract(e.payload_json,'$.file_id')";
+    let filter_joins = if let Some(fmt) = non_empty(&query.format) {
         clauses.push(format!("{FORMAT_EXPR} = ?"));
         params.push(sql_text(fmt));
-    }
-    let base = format!(
-        "FROM events e \
-         LEFT JOIN revisions r ON e.revision_id = r.revision_id \
-         LEFT JOIN files f ON r.file_id = f.file_id \
-         LEFT JOIN files df ON df.file_id = json_extract(e.payload_json,'$.file_id') \
-         WHERE {}",
-        clauses.join(" AND ")
-    );
-
-    let totals_sql = format!(
-        "SELECT COUNT(*) AS total, \
-                COUNT(DISTINCT CASE WHEN {bucket} <> '' THEN {bucket} END) AS dated_buckets, \
-                SUM(CASE WHEN {bucket} = '' THEN 1 ELSE 0 END) AS undated \
-         {base}"
-    );
-    let (total_events, dated_bucket_total, undated_events): (i64, i64, i64) = conn
-        .query_row(&totals_sql, params_from_iter(params.iter()), |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get::<_, Option<i64>>(2)?.unwrap_or(0),
-            ))
-        })
+        file_joins
+    } else {
+        ""
+    };
+    let filters = clauses.join(" AND ");
+    let candidates = format!("FROM events e {filter_joins} WHERE {filters}");
+    let census_sql =
+        format!("SELECT {bucket} AS d, COUNT(*) AS n {candidates} GROUP BY d ORDER BY d DESC");
+    let mut dated_keys = Vec::new();
+    let mut total = 0;
+    let mut hidden_days = 0;
+    let mut census_stmt = conn.prepare(&census_sql).map_err(internal_sql)?;
+    let mut census = census_stmt
+        .query(params_from_iter(&params))
         .map_err(internal_sql)?;
-
-    let keys_sql = format!(
-        "SELECT {bucket} AS d {base} AND {bucket} <> '' \
-         GROUP BY d ORDER BY d DESC LIMIT ?"
-    );
-    let mut keys_params = params.clone();
-    keys_params.push(Value::from((limit_days + 1) as i64));
-    let mut keys_stmt = conn.prepare(&keys_sql).map_err(internal_sql)?;
-    let mut dated_keys: Vec<String> = keys_stmt
-        .query_map(params_from_iter(keys_params.iter()), |row| {
-            row.get::<_, String>("d")
-        })
-        .map_err(internal_sql)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(internal_sql)?;
-    let has_hidden = dated_keys.len() > limit_days as usize;
-    if has_hidden {
-        dated_keys.truncate(limit_days as usize);
+    while let Some(row) = census.next().map_err(internal_sql)? {
+        let date: String = row.get("d").map_err(internal_sql)?;
+        total += row.get::<_, i64>("n").map_err(internal_sql)? as u64;
+        if !date.is_empty() {
+            if dated_keys.len() < limit_days as usize {
+                dated_keys.push(date);
+            } else {
+                hidden_days += 1;
+            }
+        }
     }
-    let hidden_days = (dated_bucket_total.max(0) as u64).saturating_sub(dated_keys.len() as u64);
-    let min_key = dated_keys.last().cloned();
 
     let mut group_map: std::collections::HashMap<String, EventDayGroup> =
         std::collections::HashMap::new();
-
-    if let Some(min_key) = min_key.as_deref() {
-        let enrich_clause = format!("({bucket} = '' OR {bucket} >= ?)");
-        let mut enrich_params = params.clone();
-        enrich_params.push(sql_text(min_key));
-
+    let visible_clause = if let Some(min_key) = dated_keys.last().filter(|_| hidden_days > 0) {
+        params.push(sql_text(min_key));
+        format!(" AND ({bucket} = '' OR {bucket} >= ?)")
+    } else {
+        String::new()
+    };
+    if total > 0 {
         let daily_sql = format!(
             "SELECT {bucket} AS d, e.kind AS kind, {FORMAT_EXPR} AS fmt, COUNT(*) AS n \
-             {base} AND {enrich_clause} \
-             GROUP BY d, e.kind, fmt \
-             ORDER BY d DESC"
+             FROM events e {file_joins} WHERE {filters}{visible_clause} \
+             GROUP BY d, e.kind, fmt"
         );
         let mut daily_stmt = conn.prepare(&daily_sql).map_err(internal_sql)?;
         let daily_rows = daily_stmt
-            .query_map(params_from_iter(enrich_params.iter()), |row| {
+            .query_map(params_from_iter(&params), |row| {
                 Ok((
                     row.get::<_, String>("d")?,
                     row.get::<_, String>("kind")?,
@@ -469,10 +448,9 @@ pub fn query_event_days_tx(
                     row.get::<_, i64>("n")?,
                 ))
             })
-            .map_err(internal_sql)?
-            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
-        for (d, kind, fmt, n) in daily_rows {
+        for row in daily_rows {
+            let (d, kind, fmt, n) = row.map_err(internal_sql)?;
             let g = ensure_group(&mut group_map, &d);
             g.count += n.max(0) as u64;
             *g.by_kind.entry(kind).or_insert(0) += n.max(0) as u64;
@@ -480,7 +458,9 @@ pub fn query_event_days_tx(
                 *g.formats.entry(fmt).or_insert(0) += n.max(0) as u64;
             }
         }
+    }
 
+    if !dated_keys.is_empty() {
         let decision_sql = format!(
             "SELECT * FROM ( \
                SELECT grouped.d AS d, grouped.decision_id AS decision_id, \
@@ -494,13 +474,13 @@ pub fn query_event_days_tx(
                         json_extract(e.payload_json,'$.decision_id') AS decision_id, \
                         COUNT(*) AS n, \
                         MAX(e.seq) AS latest_seq \
-                 {base} AND {enrich_clause} AND e.kind IN ('decision_raised','decision_changed') \
+                 {candidates}{visible_clause} AND e.kind IN ('decision_raised','decision_changed') \
                  GROUP BY d, decision_id \
                ) AS grouped \
                JOIN events latest ON latest.seq = grouped.latest_seq \
-             ) WHERE rn <= ?"
+             ) WHERE rn <= ? ORDER BY d DESC, rn ASC"
         );
-        let mut decision_params = enrich_params.clone();
+        let mut decision_params = params.clone();
         decision_params.push(Value::from(EVENT_DAY_DECISION_CAP));
         let mut decision_stmt = conn.prepare(&decision_sql).map_err(internal_sql)?;
         let decision_rows = decision_stmt
@@ -514,10 +494,9 @@ pub fn query_event_days_tx(
                     row.get::<_, i64>("decision_total")?,
                 ))
             })
-            .map_err(internal_sql)?
-            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
-        for (d, decision_id, code, status, n, decision_total) in decision_rows {
+        for row in decision_rows {
+            let (d, decision_id, code, status, n, decision_total) = row.map_err(internal_sql)?;
             let Some(decision_id) = decision_id else {
                 continue;
             };
@@ -532,29 +511,38 @@ pub fn query_event_days_tx(
         }
 
         let sample_sql = format!(
-            "SELECT * FROM ( \
-               SELECT e.event_id, e.kind, e.headline, e.revision_id, e.occurred_at, e.occurred_precision, \
-                      e.observed_at, e.payload_json, f.file_id AS file_id, f.current_path AS file_path, \
-                      f.title AS file_title, f.role AS file_role, {FORMAT_EXPR} AS format, \
-                      json_extract(e.payload_json,'$.time_basis') AS time_basis, \
-                      json_extract(e.payload_json,'$.action') AS action, \
-                      json_extract(e.payload_json,'$.decision_id') AS decision_id, \
-                      json_extract(e.payload_json,'$.code') AS code, \
-                      json_extract(e.payload_json,'$.status') AS status, \
-                      (SELECT COUNT(*) FROM edges ed WHERE ed.source_file_id = f.file_id) AS ref_count, \
-                      (SELECT COUNT(*) FROM revisions rv WHERE rv.file_id = f.file_id) AS version_count, \
-                      (SELECT COUNT(*) FROM statements st WHERE st.file_id = f.file_id) AS statement_count, \
-                      {bucket} AS d, \
+            "WITH ranked AS ( \
+               SELECT e.seq, {bucket} AS d, \
                       ROW_NUMBER() OVER ( \
                         PARTITION BY {bucket} \
                         ORDER BY CASE WHEN e.kind IN ('decision_raised','decision_changed','modified') \
                                  THEN 0 ELSE 1 END ASC, e.seq DESC \
                       ) AS rn \
-               {base} AND {enrich_clause} \
-             ) WHERE rn <= ? \
-             ORDER BY d DESC, rn ASC"
+               {candidates}{visible_clause} \
+             ), samples AS MATERIALIZED ( \
+               SELECT ranked.d, ranked.rn, e.event_id, e.kind, e.headline, e.revision_id, \
+                      e.occurred_at, e.occurred_precision, e.observed_at, \
+                      json_extract(e.payload_json,'$.time_basis') AS time_basis, \
+                      json_extract(e.payload_json,'$.action') AS action, \
+                      json_extract(e.payload_json,'$.decision_id') AS decision_id, \
+                      json_extract(e.payload_json,'$.code') AS code, \
+                      json_extract(e.payload_json,'$.status') AS status, \
+                      f.file_id, f.current_path AS file_path, f.title AS file_title, \
+                      f.role AS file_role, {FORMAT_EXPR} AS format \
+               FROM ranked JOIN events e ON e.seq = ranked.seq {file_joins} WHERE ranked.rn <= ? \
+             ), counts AS MATERIALIZED ( \
+               SELECT ids.file_id, \
+                      (SELECT COUNT(*) FROM edges WHERE source_file_id = ids.file_id) AS ref_count, \
+                      (SELECT COUNT(*) FROM revisions WHERE file_id = ids.file_id) AS version_count, \
+                      (SELECT COUNT(*) FROM statements WHERE file_id = ids.file_id) AS statement_count \
+               FROM (SELECT DISTINCT file_id FROM samples WHERE file_id IS NOT NULL) ids \
+             ) \
+             SELECT s.*, \
+                    COALESCE(c.ref_count,0) AS ref_count, COALESCE(c.version_count,0) AS version_count, \
+                    COALESCE(c.statement_count,0) AS statement_count \
+             FROM samples s LEFT JOIN counts c ON c.file_id = s.file_id ORDER BY s.d DESC, s.rn ASC"
         );
-        let mut sample_params = enrich_params.clone();
+        let mut sample_params = params;
         sample_params.push(Value::from(samples_per_day as i64));
         let mut sample_stmt = conn.prepare(&sample_sql).map_err(internal_sql)?;
         let sample_rows = sample_stmt
@@ -585,45 +573,14 @@ pub fn query_event_days_tx(
                     },
                 ))
             })
-            .map_err(internal_sql)?
-            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
-        for (d, item) in sample_rows {
+        for row in sample_rows {
+            let (d, item) = row.map_err(internal_sql)?;
             let g = ensure_group(&mut group_map, &d);
             g.samples.push(item);
         }
-    } else if undated_events > 0 {
-        let mut enrich_params = params.clone();
-        enrich_params.push(sql_text(""));
-        let daily_sql = format!(
-            "SELECT {bucket} AS d, e.kind AS kind, {FORMAT_EXPR} AS fmt, COUNT(*) AS n \
-             {base} AND {bucket} = ? \
-             GROUP BY d, e.kind, fmt"
-        );
-        let mut daily_stmt = conn.prepare(&daily_sql).map_err(internal_sql)?;
-        let daily_rows = daily_stmt
-            .query_map(params_from_iter(enrich_params.iter()), |row| {
-                Ok((
-                    row.get::<_, String>("d")?,
-                    row.get::<_, String>("kind")?,
-                    row.get::<_, Option<String>>("fmt")?,
-                    row.get::<_, i64>("n")?,
-                ))
-            })
-            .map_err(internal_sql)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(internal_sql)?;
-        for (d, kind, fmt, n) in daily_rows {
-            let g = ensure_group(&mut group_map, &d);
-            g.count += n.max(0) as u64;
-            *g.by_kind.entry(kind).or_insert(0) += n.max(0) as u64;
-            if let Some(fmt) = fmt {
-                *g.formats.entry(fmt).or_insert(0) += n.max(0) as u64;
-            }
-        }
     }
 
-    let total = total_events.max(0) as u64;
     let undated = group_map.remove("");
     let mut groups: Vec<EventDayGroup> = dated_keys
         .iter()
@@ -656,7 +613,7 @@ pub fn query_event_days_tx(
         to: non_empty(&query.to).map(str::to_owned),
         groups,
         total,
-        hidden_days: hidden_days as u64,
+        hidden_days,
         undated_count,
     })
 }

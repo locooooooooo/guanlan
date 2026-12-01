@@ -255,20 +255,20 @@
 
 **取数口径与桶内决定边界**：
 
-- **先定桶、再富化**：先一次扫描取全范围计数（`total` / 有日期桶数 / 待考事件数），
-  再取 `limit_days+1` 个桶键确定返回集合与 `hidden_days`；桶×种类×格式、决策、
-  样本三类查询都加 `d = '' OR d >= min_key` 下界，窗口函数只分区返回桶的行——
-  请求少量桶不再处理整个命中窗口。
-- `total` 仍为**全范围**事件数（含被 `limit_days` 折叠的更早桶与待考桶），
-  `hidden_days` / `undated_count` / 样本优先级 / seq 排序语义不变。
+- 在同一读事务中，先按桶汇总命中事件数。各桶计数之和为 `total`，含折叠桶和待考桶。
+  按日期倒序保留前 `limit_days` 个有日期的桶，较早的桶计入 `hidden_days`。待考桶恒排最后，
+  单独统计 `undated_count`。种类、格式、决定和样本只为返回的桶计算。
+- 桶内样本优先取 `decision_raised`、`decision_changed` 和 `modified`，同一优先级按
+  `seq` 倒序。每桶取够 `samples` 条后才读取样本详情。筛选结果全为待考事件时，
+  待考桶仍返回种类、格式和计数，`samples` 与 `decisions` 为空数组。
 - **桶内决定独立边界**：`decisions[]` 上限 20 条（按桶内事件数降序、decision_id 升序），
   新增 `decision_total`（桶内去重决定总数）与 `decisions_truncated`。截断时客户端可经
   `GET /api/v1/events?from=该桶日期&to=该桶日期&kinds=decision_raised,decision_changed`
   按有界分页继续读取（不新增端点）。
-- 样本的 `ref_count`/`version_count`/`statement_count` 仍为按来源文件的关联计数
-  （已走 file_id 索引）；后续若出现热点，可改为按最终样本的唯一 file_id 批量聚合。
-- 说明：本项为**结构性**收敛（先截断后富化 + 独立边界），COUNT 的实际求值次数
-  未做执行计划压测。
+- 同一来源文件在一次请求中只统计一次出向引用、版本和陈述总数，跨桶样本共用这三个数。
+  来源文件由事件关联的版本确定。仅在事件载荷中带 `file_id` 时，可以据此筛选和展示格式，
+  样本的 `file_id` 为空，三个关联计数均为 0。
+  `event_days_only_counts_history_for_sampled_files` 用 SQLite VM 指令数验证未入选文件和重复样本的开销。[回归测试](../crates/guanlan-core/src/query/events_tests.rs)
 
 ### 1.6 GET /api/v1/events/range
 
