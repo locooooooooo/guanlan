@@ -206,7 +206,9 @@ function AppContent() {
           className="flex-1 flex min-h-0 overflow-hidden relative"
           aria-busy={switchingProjectId ? true : undefined}
         >
-          <GlobalDirectorySidebar ctx={ctx} />
+          <div className={activeTab === 'home' ? 'hidden' : 'contents'}>
+            <GlobalDirectorySidebar ctx={ctx} />
+          </div>
 
           <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
             <AppBanners ctx={ctx} />

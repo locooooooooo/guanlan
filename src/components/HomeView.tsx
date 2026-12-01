@@ -420,6 +420,22 @@ const HomeView: React.FC<HomeViewProps> = ({
               />
               <span data-home-brief-line="">{briefLine}</span>
             </p>
+            {pendingDecisionCount > 0 && (
+              <div className="mt-2">
+                <button
+                  type="button"
+                  data-home-start-review=""
+                  onClick={() => {
+                    const first = pendingDecisions[0];
+                    if (first && onOpenDecision) onOpenDecision(first.decisionId);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[color:var(--stage-ink-decision)] bg-[color:var(--stage-ink-decision)] px-3.5 py-1.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-semibold text-white shadow-[0_3px_10px_-3px_rgba(168,118,43,0.4)] hover:opacity-90 motion-safe:transition-opacity"
+                >
+                  <span aria-hidden="true">⚖</span>
+                  <span>开始逐项拍板 ({pendingDecisionCount}) →</span>
+                </button>
+              </div>
+            )}
             <p
               data-home-asset-scope=""
               className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-[color:var(--ink-faint)]"
