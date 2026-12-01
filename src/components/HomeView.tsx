@@ -3,7 +3,6 @@ import { AlertTriangle, Hourglass, Orbit, RotateCw } from 'lucide-react';
 import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
-import { BRAND_SLOGAN, BRAND_SLOGAN_NOTE } from '../utils/brandIdentity';
 import { buildStageFlowModel } from '../utils/homeInsights';
 import { unresolvedDecisionCount } from '../utils/stateProjection';
 import {
@@ -403,7 +402,12 @@ const HomeView: React.FC<HomeViewProps> = ({
       data-home-scroll=""
       className="depth-0-surface relative flex-1 min-h-0 overflow-y-auto"
     >
-      <div className="mx-auto w-full max-w-[1080px] space-y-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-7">
+      <div
+        aria-hidden="true"
+        data-home-warm-glow=""
+        className="pointer-events-none absolute inset-x-0 top-0 h-[220px] bg-[radial-gradient(ellipse_60%_100%_at_50%_0%,rgba(250,246,238,0.9),transparent)] dark:bg-[radial-gradient(ellipse_60%_100%_at_50%_0%,rgba(38,36,30,0.6),transparent)]"
+      />
+      <div className="relative mx-auto w-full max-w-[1080px] space-y-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-7">
         <header className="glx-hero-reveal" style={{ '--glx-stagger': 0 } as React.CSSProperties}>
           <div>
             <p
@@ -427,19 +431,11 @@ const HomeView: React.FC<HomeViewProps> = ({
             <h1 className="mt-3 font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-[-0.025em] text-[color:var(--ink-strong)]">
               {greeting}。
             </h1>
-            <p
-              data-brand-slogan=""
-              className="mt-1.5 inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]"
-            >
+            <p className="mt-1 flex items-center gap-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
               <span className="inline-flex items-center gap-1.5 font-medium text-[color:var(--ink-strong)]">
-                <span
-                  aria-hidden="true"
-                  className="inline-block size-1.5 shrink-0 rounded-full bg-[#E86E3B]"
-                />
-                {BRAND_SLOGAN}
+                <span aria-hidden="true" className="inline-block size-1.5 shrink-0 rounded-full bg-[#E86E3B]" />
+                司辰记时，观澜见脉
               </span>
-              <span aria-hidden="true" className="opacity-35">·</span>
-              <span>{BRAND_SLOGAN_NOTE}</span>
             </p>
           </div>
         </header>

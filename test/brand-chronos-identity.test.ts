@@ -192,10 +192,8 @@ test('顶栏、首启引导、关于观澜与首页全链路渲染品牌锁头�
 
   const home = readFileSync(resolve(repoRoot, 'src/components/HomeView.tsx'), 'utf8');
   assert.ok(
-    home.includes('data-brand-slogan') &&
-      home.includes('{BRAND_SLOGAN}') &&
-      home.includes('{BRAND_SLOGAN_NOTE}'),
-    '首页问候下应挂司辰 Slogan 与副句，而不是另写一套文案'
+    !home.includes('data-brand-slogan') && !home.includes('{BRAND_SLOGAN}'),
+    '首页不应重复顶栏已有的品牌 Slogan（去重复口号）'
   );
 });
 
