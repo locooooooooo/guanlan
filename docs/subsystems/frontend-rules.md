@@ -71,7 +71,7 @@
 两条**前端专用**呈现层规则（[`assetRoles.ts`](../../src/utils/assetRoles.ts)），不在跨语言镜像表里——它们只决定界面默认展示什么，服务端数据与画布节点不受影响：
 
 - `semanticRoleOfPath` 把资产划入五大语义角色之一：智能体记忆 / 人类决策 / 架构与契约 / 业务文档 / 工程源码。判定只吃路径与格式两个输入，顺序即优先级：记忆（basename 词干/关键词、目录段）→ 人类决策（basename 强信号，沿用任务包 `DECISION_BASENAME_KEYWORDS` 口径并追加「拍板」；目录段）→ 工程源码（格式属 code 域，复用 `classifyAssetDomain`）→ 架构与契约（路径关键词，拉丁词按词边界）→ 业务文档（兜底）。它与 ContentRole（正文关键词）、StageRole（项目推进阶段）是三条互不替代的轴；判定不出就用业务文档兜底，绝不猜内容。角色色取 `--sem-*` 三原色语义令牌（见 `src/index.css`），新组件不得自造第四种语义色。
-- `isNoiseFilePath` 回答「要不要默认出现在动态流/计数/预览列表里」：点开头文件、锁文件通配、清单与构建配置的精确 basename、编译产物后缀。黑名单**不改写目录树、搜索与服务端数据**；AGENTS.md 一类记忆载体有意不在名单里。扩展名单一律改 `assetRoles.ts` 与它的测试向量，调用方不得各自加判定。
+- `isNoiseFilePath` 回答「要不要默认出现在动态流/计数/预览列表里」：点开头文件、锁文件通配、清单与构建配置的精确 basename、编译产物后缀。目录树默认也隐藏这些文件，可用底噪开关显示。搜索与服务端索引仍保留这些文件。AGENTS.md 一类记忆载体有意不在名单里。扩展名单一律改 `assetRoles.ts` 与它的测试向量，调用方不得各自加判定。
 
 ### Diff 预算
 
@@ -105,7 +105,7 @@
 node node_modules/tsx/dist/cli.mjs --test test/state-machine-01.test.ts src/utils/stateProjection.test.ts
 node node_modules/tsx/dist/cli.mjs --test test/context-budget-01.test.ts test/stage-classify-01.test.ts
 node node_modules/tsx/dist/cli.mjs --test src/utils/guanlanDiffBudget.test.ts src/utils/multimodalDiff.test.ts
-node node_modules/tsx/dist/cli.mjs --test test/listfix-core-filter.test.ts test/smart-views.test.ts
+node node_modules/tsx/dist/cli.mjs --test test/listfix-core-filter.test.ts src/utils/smartViews.test.ts
 ```
 
 `context-budget-01` 与 `stage-classify-01` 直接读 `native/testdata/` 下的两份向量文件，所以 `npm test` 依赖仓库里的 `native/testdata` 目录。要新增一条双端规则，先把向量写进共享文件，再让两侧的测试都读它。

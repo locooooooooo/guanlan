@@ -63,7 +63,7 @@
 
 ## 写入护栏
 
-- **会写用户文件的路径都要过同一套护栏。** 只读保护加在了文件与文件夹操作上，拍板回写、草案采纳、MCP 宿主配置三条写路径漏了。新增写路径时要对照[工作区写入](docs/subsystems/workspace-writes.md)的护栏一览补齐。来源：2026-11-24 编写子系统参考时发现。来源：2026-11-24 编写子系统参考时发现；2026-11-28 补齐（提交「http: 拍板回写、草案采纳与 MCP 宿主配置端点补齐只读写护栏」）。
+- **会写用户文件的路径都要过同一套护栏。** 只读保护加在了文件与文件夹操作上，拍板回写、草案采纳、MCP 宿主配置三条写路径漏了。新增写路径时要对照[工作区写入](docs/subsystems/workspace-writes.md)的护栏一览补齐。来源：2026-11-24 编写子系统参考时发现；2026-11-28 补齐（提交「http: 拍板回写、草案采纳与 MCP 宿主配置端点补齐只读写护栏」）。
 - **冲突不覆盖。** 拍板回写、草案采纳、桌面壳保存都用 CAS，冲突时不写文件，把本来想写的内容存成草案。写 MCP 宿主配置时，已有文件解析失败就中止，「以避免覆写人工配置」。
 - **删除只进回收站。** 严禁对用户工作区文件调用任何永久删除 API。
 - **两阶段导出。** 先预览拿到令牌，再确认导出；参数漂移就拒绝。来源：`application/capsule.rs`。
@@ -128,10 +128,9 @@
 
 - **需要维护者决定的：**
   - 桌面应用「一键配置 MCP」写入的宿主配置在应用下次启动后失效：桌面壳每次绑随机端口，配置里的命令 `guanlan` 又不在 `PATH` 上（安装包不改 `PATH`）。
-  - README 说「外部网络仅在你显式开启 HTML 允许 HTTPS 外链时访问」，但 `index.html` 会从 Google Fonts 加载三款字体，构建产物里也还在。要么去掉外部字体，要么改说明。
   - 安装包里没有随附许可文件：`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。要不要随安装包带上、以什么形式带，由维护者定。安装包按 `embedBootstrapper` 内嵌了 WebView2 引导程序（微软的安装器，约 1.8 MB），它的再分发条款没有核实过。
   - GitHub 上的 `ci` 工作流已停用。它唯一一次运行（`main` 上）五个作业一个都没启动，失败注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式；恢复之前，验证以本地 `npm run gate -- --full` 为准（见[构建与发布](docs/subsystems/release-pipeline.md#ci)）。
-  - **视觉基线脚本停在旧首页结构上。** `scripts/visual-baseline.mjs` 仍在等 `[data-gallery-card]` 与 `button[data-home-trend-jumpable]`，而首页早已改为「今日观澜」三卡结构、没有走势柱；`review-board` 镜头也还在找顶栏单列的「批阅」按钮。直接在 `main` 上跑 `compare` 会在第 2 步超时。修它需要连同首页与顶栏镜头一起改，并重新采集全部基线（当前基线图也早于最近若干次首页改版）。
+- **CI 工具链路径。** `ci.yml` 的 `rust-core` 和 `rust-desktop` 作业从 `native/` 运行 shell，但工具链解析步骤读取 `native/rust-toolchain.toml`。从作业目录执行已复现 `No such file or directory`。恢复远程 CI 时需修正这两步并确认实际选中的 Rust 版本。
 - **测试没有真正执行的：** 下面这个在 `npm run gate` 的运行记录里会被点名。CI 的 Rust 作业直接跑 `cargo test`，而 libtest 会截获通过的测试打印的内容，日志里看不到它。
   - `identity_vectors_from_fixture` 在干净 checkout 上跳过，因为 CI 的 Rust 作业不生成夹具。
 - **测试没有隔离真实环境的：** Rust 测试自身不设数据目录，直接跑 `cargo test --workspace` 会写进已安装的观澜正在用的数据目录。`npm run gate` 替 Rust 步骤设好了临时的 `GUANLAN_DATA_DIR`，所以经由门禁跑是安全的；测试代码本身还没有改。
@@ -143,7 +142,6 @@
   - 身份数字向量测试里使用了历史本机样本路径（`native/crates/guanlan-core/src/domain/mod.rs`）；改路径会改变向量的值，要连向量一起重新生成。
   - `package.json` 没有 `description`、`license`、`repository`、`engines`。
   - 安装包没有代码签名，首次运行会有系统的未知发布者提示。
-  - 视觉基线 PNG（`scripts/visual-baseline/`）自开源首快照 `7e0b5fa` 之后没有重拍，其间已有 11 个提交动过前端源码。`node scripts/visual-baseline.mjs compare` 现在对全部 27 个镜头报未声明差异并以退出码 1 结束，没有改动的星图、日历、阅读器也一样，像素比对已经不能当作回归依据；同一轮运行里的 Console 门禁（0 error / 0 warning）与 SSOT 断言仍然有效。按新界面重拍之前，需要有人确认新的外观。
   - 安装包脚本直接启动 `cargo`，不像门禁脚本那样到 `~/.cargo/bin` 去找：cargo 不在 `PATH` 上时（非交互 shell 常常如此），`node scripts/build-windows-installer.mjs` 建完 `dist/` 之后以 `ENOENT` 退出。
   - 跑 `npm run gate` 期间，`native/crates/guanlan-desktop/app-icon.png` 曾被改写成一张 1254×1254 的 RGB 图（仓库里的是 1024×1024 RGBA），`test/brand-chronos-identity.test.ts` 的「1024px 桌面源图」断言随之变红。逐一复跑门禁的每一步（lint、test、build、安装包核验、cargo fmt/clippy/test）都未能复现，把源图改回来后门禁全绿；改写者未知。做前端改动时若这条断言变红，先确认图源本身有没有被换过。
   - 本机设了 `HTTP_PROXY` / `HTTPS_PROXY`（127.0.0.1:10808），`NO_PROXY` 里只有回环与局域网。Tauri 打包要内嵌 WebView2 引导程序，会去 `https://go.microsoft.com/fwlink/p/?LinkId=2124703` 下载（约 1.8 MB）；这个下载经代理会挂到超时并返回 0 字节，Tauri 读到不完整的文件就报 `failed to bundle project: io: unexpected end of file`，表现为 NSIS 成功而 MSI 失败。直连该地址只要 1.2 秒且完整。打包前把 `go.microsoft.com` 与 `msedge.sf.dl.delivery.mp.microsoft.com` 加进 `NO_PROXY`（大小写两份都要）即可绕过；本机已缓存的 `%LOCALAPPDATA%\tauri\MicrosoftEdgeWebview2Setup.exe` 并不能替代，Tauri 每次仍会下载。

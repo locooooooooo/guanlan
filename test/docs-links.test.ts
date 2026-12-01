@@ -109,6 +109,25 @@ function reachableFrom(entry: string): Set<string> {
 const docs = listDocs();
 
 describe('文档链接守卫', () => {
+  it('中英文快速开始都能在新工作区启动索引', () => {
+    for (const doc of ['README.md', 'README.en.md']) {
+      const command = read(doc).split('\n').find(line => line.startsWith('cargo run') && line.includes(' -- serve '));
+      assert.match(command ?? '', /(?:^|\s)--watch(?:\s|$)/, `${doc} 的服务示例需要开启首次索引`);
+    }
+  });
+
+  it('子系统验证命令引用的 TypeScript 测试文件存在', () => {
+    const missing: string[] = [];
+    for (const doc of docs.filter(path => path.startsWith('docs/subsystems/'))) {
+      for (const line of read(doc).split('\n').filter(line => line.startsWith('node ') && line.includes(' --test '))) {
+        for (const target of line.split(/\s+/).filter(arg => arg.endsWith('.test.ts'))) {
+          if (!existsSync(join(REPO, target))) missing.push(`${doc} → ${target}`);
+        }
+      }
+    }
+    assert.deepEqual(missing, []);
+  });
+
   it('覆盖了仓库根、docs/、.github/ 与 native/docs/ 下的全部 Markdown 文档', () => {
     for (const expected of ['AGENTS.md', 'CLAUDE.md', 'LESSONS.md', 'README.md', 'docs/code-standards.md', 'docs/subsystems/README.md', '.github/PULL_REQUEST_TEMPLATE.md', 'native/docs/contract-storage.md']) {
       assert.ok(docs.includes(expected), `守卫没有覆盖 ${expected}`);

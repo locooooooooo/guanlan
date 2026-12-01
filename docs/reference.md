@@ -4,9 +4,10 @@
 
 ## 获取 `guanlan` 命令
 
-`guanlan.exe` 有两个来源：
+可以从发布包或源码取得 `guanlan.exe`。
 
-- 从源码构建：在 `native/` 下 `cargo build --release --locked -p guanlan-service`，产物是 `native/target/release/guanlan.exe`。
+- 从 [GitHub Releases](https://github.com/locooooooooo/guanlan/releases) 下载独立 CLI，改名为 `guanlan.exe`。
+- 从源码构建：在 `native/` 下执行 `cargo build --release --locked -p guanlan-service`，从仓库根目录看，产物位于 `native/target/release/guanlan.exe`。
 - 桌面安装包会把它作为 sidecar 装在 `%LOCALAPPDATA%\Guanlan\` 下，和 `guanlan-desktop.exe` 放在一起。
 
 **安装包不把这个目录加入 PATH。** 要在终端或 MCP 宿主里直接写 `guanlan`，得自己把它加进 PATH，或者用完整路径。
@@ -99,7 +100,7 @@ guanlan-desktop --unregister-context-menu
 
 ## 环境变量
 
-数值型的变量填了非法值或非正数时，一律回落到默认值。
+各变量的取值范围见表。目录缓存时长接受 0，表示每次读取都刷新。
 
 | 变量 | 谁读 | 含义 | 默认 |
 | --- | --- | --- | --- |
@@ -153,13 +154,13 @@ guanlan-desktop --unregister-context-menu
 - `LOCALAPPDATA` 没有设置时，用 `<用户主目录>\AppData\Local` 代替。
 - 设了 `GUANLAN_DATA_DIR` 后，`workspaces` 这一段整体换成它：数据目录变成 `<GUANLAN_DATA_DIR>\<rootKey>`。
 - `desktop.json` 与 `projects.json` 在非 Windows 平台走 XDG 目录（`~/.config/guanlan/`）。工作区数据的目录布局在所有平台上都是上面这种 Windows 形式，这一点来自读代码，没有在别的平台上运行验证过。
-- 观澜不写、不改名、不移动工作区里的用户文件，只有[工作区写入](subsystems/workspace-writes.md)列出的六条带护栏的路径例外。
+- 个人阅读进度、收藏和批注使用浏览器或桌面 WebView 的本地存储。迁移工作区目录后，新的根路径会得到新的 `rootKey`。允许修改原始文件的操作见[工作区写入](subsystems/workspace-writes.md)。
 
 ## MCP 接入
 
 ### 命令行方式
 
-1. 以固定端口启动服务：`guanlan serve --root "<工作区目录>" --port 8787`。
+1. 以固定端口启动服务并启用初次扫描和后续监听，执行 `guanlan serve --root "<工作区目录>" --port 8787 --watch`。
 2. 让 MCP 宿主用 stdio 启动代理，并把端点告诉它：
 
    ```json
@@ -216,3 +217,18 @@ guanlan-desktop --unregister-context-menu
 | 装的是哪个版本 | 「设置 → 关于观澜」里有版本、提交短哈希与构建时间 |
 
 服务不写日志文件，运行诊断只输出到 stderr。
+
+## 开发验证与基准
+
+在仓库根目录运行 `npm run gate` 可完成类型与注释检查、前端单测、构建、安装包配置校验，以及 Rust 格式、Clippy 和测试。`npm run gate -- --full` 还构建 release 服务、生成夹具并运行冒烟和写入对拍。门禁为 Rust 测试创建独立的数据目录。[验收标准](code-standards.md#验收标准)
+
+Windows 性能脚本使用 `native/target/release/guanlan.exe`。先在 `native/` 执行 `cargo build --release --locked -p guanlan-service`，再从仓库根目录运行相应命令。
+
+| 想测什么 | 命令 |
+| --- | --- |
+| 千级工作区的五项常用操作 | `npx tsx scripts/bench-f04-golden-tasks.ts`（自带夹具） |
+| 生成下两项共用的万级夹具 | `npx tsx scripts/seed-bench-volume.ts native/testdata/bench/workspace` |
+| 服务取数与索引 | `npx tsx scripts/bench-v1.ts --exe native/target/release/guanlan.exe` |
+| 检索延迟 | `npx tsx scripts/bench-search-v1.ts --exe native/target/release/guanlan.exe` |
+
+视觉对比需要生产版前端、release 服务和 Chrome 或 Edge。在根目录运行 `npm run build`，再运行 `node scripts/visual-baseline.mjs compare` 对照已提交镜头。`capture` 会重写基线图片，适用于确认外观后更新基线。

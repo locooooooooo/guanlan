@@ -1,15 +1,14 @@
 # 工作区写入
 
-观澜对外承诺「不写入、不移动用户的业务文件」，但这不是绝对的。有七条路径会写用户的文件，每一条都带护栏：乐观并发、路径沙箱、人工确认、回收站而非删除、原稿留档。新增任何会写用户文件的路径，都必须挂上同一套护栏。
+工作区有六类显式写入入口。拍板任务还可以按用户选择追加一条长期记忆。每类操作的执行位置、确认条件、冲突处理和恢复方式见下表及[护栏一览](#护栏一览)。
 
 ## 职责与事实来源
 
 | 路径 | 写什么 | 执行位置 | 出处 |
 | --- | --- | --- | --- |
 | 文件与文件夹操作 | 重命名、移动、新建文件夹与文档、移入回收站 | 唯一写线程，经 `FileOpCommand`、`FolderOpCommand`、`BatchFileOpCommand` | [`index/file_ops.rs`](../../native/crates/guanlan-core/src/index/file_ops.rs) |
-| 决策拍板回写 | 就地把 `[P1 - 待确认]` 改成已确认并填上确认人与日期 | 唯一写线程，`JobKind::DecisionWriteback` | [`index/writeback.rs`](../../native/crates/guanlan-core/src/index/writeback.rs) |
+| 决策拍板回写 | 就地更新卡点块、确认人与日期。勾选同步长期记忆时，追加条目到 AGENTS.md / CLAUDE.md，缺少载体则新建根级 AGENTS.md | 唯一写线程，`JobKind::DecisionWriteback` | [拍板回写](../../native/crates/guanlan-core/src/index/writeback.rs) · [记忆入宪](../../native/crates/guanlan-core/src/index/memory_inscribe.rs) |
 | 智能体草案采纳 | 用草案内容替换工作树里的正式定稿 | 唯一写线程，`JobKind::AdoptDraft` | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs) 的 `execute_adopt` |
-| 拍板入宪（长期记忆） | 把已确认决策追加为记忆载体（AGENTS.md / CLAUDE.md）里的一条铁律；载体不存在时新建根级 AGENTS.md 模板 | 唯一写线程，拍板回写任务内按 `inscribe_memory` 旗标执行 | [`index/memory_inscribe.rs`](../../native/crates/guanlan-core/src/index/memory_inscribe.rs) |
 | MCP 宿主配置 | 在工作区根写 `.mcp.json` 或 `.cursor/mcp.json` | HTTP 处理器 `mcp_host_config`，直接落盘 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 | 桌面壳保存回写 | 决策回执表单保存 | Tauri 命令 `save_workspace_file` | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
 | 外部文件导入 | 把工作区外的文件复制进工作区内的指定目录 | Tauri 命令 `import_external_files` → `import_external_files_impl` | [`guanlan-desktop/src/system_bridge.rs`](../../native/crates/guanlan-desktop/src/system_bridge.rs) |

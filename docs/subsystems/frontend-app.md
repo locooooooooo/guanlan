@@ -6,7 +6,7 @@
 
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
-| 入口 | 导入全局样式，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
+| 入口 | 导入 `index.css`，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
 | 装配层 | `App` 是**唯一**调用 `useWorkspaceStore()` 的地方。它只做装配：顶栏、工作区门禁、五个分节、弹窗栈。 | [`src/App.tsx`](../../src/App.tsx) |
 | 状态 | `useWorkspaceStore` 是一个自定义 Hook，不是状态库。全部状态、副作用与处理器都在里面，返回一个 `ctx` 对象。 | [`src/stores/useWorkspaceStore.tsx`](../../src/stores/useWorkspaceStore.tsx) |
 | 分节渲染 | `AppBanners`、`AppMainViews`、`AppLibraryStage`、`AppModalsStack`、`GlobalDirectorySidebar`（左侧目录栏仅展示当前聚焦的单个项目目录树，多项目切换与增删统一由顶栏 `TopHeader` 下拉触发）、`ProjectSwitchTransition`（切换聚焦项目期间的过渡条与整层遮罩），都接收 `{ ctx }`。 | [`src/components/app/`](../../src/components/app) |
@@ -35,7 +35,7 @@
 
 ### 资产库概览
 
-资产库概览是**两栏**：左侧目录树（`GlobalDirectorySidebar`，始终完整可见）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——它们只在目录树与搜索里可见），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件物理操作（定位目录、复制路径、重命名、移动、回收站）只在阅读器标题栏的 ⋯ 菜单（`FileSystemActionBar`）与右键菜单 `FileContextMenu` 里出现，右栏不再重复一排按钮，写入护栏不变。目录树行只在行内 `title` 给出完整路径与轻量元信息，不再挂悬停详情大卡。
+资产库概览是**两栏**：可收起的左侧目录树（`GlobalDirectorySidebar`）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——在目录树打开底噪开关或使用搜索仍可找到它们），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件物理操作（定位目录、复制路径、重命名、移动、回收站）只在阅读器标题栏的 ⋯ 菜单（`FileSystemActionBar`）与右键菜单 `FileContextMenu` 里出现，右栏不再重复一排按钮，写入护栏不变。目录树行只在行内 `title` 给出完整路径与轻量元信息，不再挂悬停详情大卡。
 
 ### 全景溯源
 
@@ -89,7 +89,7 @@ store 反过来从组件导入值（`pageItemToEvent`、`enterEventFrame`、`Tab
 - **清单不完整时不剪枝。** 后台续拉失败时缓存只是部分清单，直接按它剪枝会把未拉到页文件的阅读进度、收藏与本地批注永久删除，且阅读状态会在合批窗口后写回本机，没有补救机会。只有续拉成功且清单完整（条数与服务端计数对得上）才剪枝。
 - **磁盘改动带来新版本时必须让旧的详情缓存失效**，否则阅读器停在旧版本，「标为已读」会标错版本，未读永远清不掉。
 - **失败或取消的内容请求不缓存成空对象**，否则同版本正文补齐后仍命中旧的空对象，预览永远缺失。
-- **`.css` 只能在 `App.tsx` 里导入。** `node --test` 经 tsx 加载不了 `.css` 扩展名，组件内导入会让测试文件整个失败。
+- **入口负责加载样式。** `main.tsx` 导入全局 `index.css`，组件样式由 `App.tsx` 集中导入。node:test 经 tsx 直接加载组件和纯函数，这些模块不能导入 `.css`。
 - **纯函数模块不得导入 `.css` 或 React。** `src/utils` 下的规则模块要在 node 测试里直接可导入。
 - **存储访问必须对 `window` 不存在和抛异常都安全**（`safeStorage.ts`）。隐私收紧的浏览器里首次访问 `localStorage` 就会抛 `SecurityError`，在渲染路径里裸读会让整棵树白屏。
 - **桌面壳 absent 时一切降级。** `desktopBridge.ts` 的每个函数都先判断桥是否存在。
@@ -111,7 +111,7 @@ npm test
 npm run build
 ```
 
-`npm test` 用 node:test 经 tsx 直接跑 TypeScript，共 119 个测试文件。断言有三种风格并存：调用真实函数或用 `react-dom/server` 渲染真实组件；把源码文件当字符串读出来做子串或正则匹配；个别用例起真实的本地 HTTP 桩服务或子进程。没有 DOM、没有事件模拟，点击与滚动的接线靠代码评审保证。
+`npm test` 通过 tsx 和 node:test 执行 TypeScript 用例，文件匹配范围见 [package.json](../../package.json)。断言有三种风格并存：调用真实函数或用 `react-dom/server` 渲染真实组件；把源码文件当字符串读出来做子串或正则匹配；个别用例起真实的本地 HTTP 桩服务或子进程。没有 DOM、没有事件模拟，点击与滚动的接线靠代码评审保证。
 
 单独跑一个文件：
 
