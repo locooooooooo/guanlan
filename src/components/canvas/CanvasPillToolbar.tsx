@@ -76,7 +76,7 @@ export default function CanvasPillToolbar({
         type="button"
         className="cvw-pill-btn"
         data-cv-pill-btn="tool"
-        aria-pressed={tool === 'pointer'}
+        aria-pressed={tool === 'pan'}
         title={tool === 'pointer' ? '指针：点选节点与卡片（拖拽平移关闭）' : '抓手：拖拽平移画布'}
         onClick={() => onToolChange(tool === 'pointer' ? 'pan' : 'pointer')}
       >

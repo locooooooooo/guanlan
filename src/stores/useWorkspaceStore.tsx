@@ -194,9 +194,14 @@ import { isTimeMachineFormat } from '../utils/formatMeta';
 import {
   applyCanvasTheme,
   getCanvasTheme,
-  readCanvasTheme,
+  subscribeCanvasTheme,
   type CanvasTheme,
 } from '../utils/canvasThemeStore';
+import {
+  applyAppTheme,
+  canvasThemeForAppTheme,
+  getResolvedAppTheme,
+} from './appThemeStore';
 import { LibraryMode, PrimaryTab } from '../components/TopHeader';
 import { pageItemToEvent } from '../utils/graphEvents';
 import type { PanoramaMode } from '../components/GraphCanvasView';
@@ -294,7 +299,7 @@ export const EMPTY_WORKSPACE_CONFIG: WorkspaceConfig = {
 
 export const DAYS_QUERY_LIMIT = 120;
 
-export const INITIAL_CANVAS_THEME = readCanvasTheme();
+export const INITIAL_CANVAS_THEME = canvasThemeForAppTheme(getResolvedAppTheme());
 
 const PANORAMA_MODE_OPTIONS: { value: PanoramaMode; label: string }[] = [
   { value: 'list', label: '每日脉络' },
@@ -474,6 +479,16 @@ export function useWorkspaceStore() {
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [panoramaMode, setPanoramaMode] = useState<PanoramaMode>('list');
   const portholeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const syncPorthole = () => {
+      const porthole = portholeRef.current;
+      if (porthole) {
+        porthole.dataset.canvasTheme = getCanvasTheme();
+      }
+    };
+    syncPorthole();
+    return subscribeCanvasTheme(syncPorthole);
+  }, [activeTab, panoramaMode]);
   const handleCanvasThemeChange = (next: CanvasTheme) => {
     if (next === getCanvasTheme()) return;
     const porthole = portholeRef.current;
@@ -483,6 +498,7 @@ export function useWorkspaceStore() {
       porthole.dataset.canvasTheme = next;
     }
     applyCanvasTheme(next);
+    applyAppTheme(next === 'xray-dark' ? 'dark' : 'light');
   };
   const [libraryMode, setLibraryMode] = useState<LibraryMode>('read');
   const [eventTrail, setEventTrail] = useState<EventFrame[]>([]);
@@ -492,7 +508,7 @@ export function useWorkspaceStore() {
   const [readerAnchor, setReaderAnchor] = useState<{
     fileId: string;
     revisionId: string;
-    line: number;
+    line?: number;
     officeAnchor?: OfficeEvidenceAnchor;
     pdfAnchor?: PdfEvidenceAnchor;
   } | null>(null);
@@ -1202,18 +1218,23 @@ export function useWorkspaceStore() {
     return () => window.clearTimeout(timer);
   }, [rescanState]);
 
+  const sourceAnchor = readerAnchor?.fileId === activeFileId && readerAnchor.revisionId === pinnedRevisionId
+    ? readerAnchor
+    : null;
+  const sourceRevisionId = sourceAnchor?.revisionId;
   useEffect(() => {
     if (!activeFileId) return;
     void ensureFileDetail(activeFileId);
-  }, [activeFileId, ensureFileDetail]);
+  }, [activeFileId, sourceRevisionId, ensureFileDetail]);
 
   const activeHydratedFile = activeFileId ? hydratedFilesById[activeFileId] : undefined;
   useEffect(() => {
     if (!activeFileId) return;
     const file = fileCacheRef.current.get(activeFileId);
     if (!file) return;
-    const rev =
-      file.revisions.find((r) => r.revision_id === pinnedRevisionId) ||
+    const pinned = file.revisions.find((r) => r.revision_id === pinnedRevisionId);
+    if (sourceRevisionId && !pinned) return;
+    const rev = pinned ||
       file.revisions.find((r) => r.revision_id === file.current_revision_id) ||
       file.revisions[0];
     if (!rev || !rev.snapshotAvailable) return;
@@ -1221,7 +1242,7 @@ export function useWorkspaceStore() {
     if (file.format === 'svg' && rev.svgSource) return;
     if (file.format !== 'md' && file.format !== 'svg') return;
     void ensureRevisionContent(file.file_id, rev.revision_id);
-  }, [activeFileId, activeHydratedFile, files, pinnedRevisionId, ensureRevisionContent]);
+  }, [activeFileId, activeHydratedFile, files, pinnedRevisionId, sourceRevisionId, ensureRevisionContent]);
 
 
   const escKeyDownHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -2381,7 +2402,7 @@ export function useWorkspaceStore() {
       return;
     }
     const source = pushCurrentNavSource();
-    setReaderAnchor(null);
+    setReaderAnchor(revisionId && mode === 'read' ? { fileId, revisionId } : null);
     setActiveFileId(fileId);
     setPinnedRevisionId(revisionId);
     setReaderSubMode(mode);
@@ -4868,7 +4889,7 @@ export function useWorkspaceStore() {
     libraryMode, setLibraryMode, eventTrail, setEventTrail,
     activeFileId, setActiveFileId, pinnedRevisionId, setPinnedRevisionId,
     canNavBack, canNavForward, handleNavBack, handleNavForward,
-    readerSubMode, setReaderSubMode, readerAnchor, setReaderAnchor,
+    readerSubMode, setReaderSubMode, readerAnchor: sourceAnchor, setReaderAnchor,
     readerFocusSection, setReaderFocusSection, readerScrollPercentRef,
     selectedEventId, setSelectedEventId, selectedDecisionId, setSelectedDecisionId,
     returnBreadcrumb, setReturnBreadcrumb, navSourceStack, handleNavigateLinkedFile,

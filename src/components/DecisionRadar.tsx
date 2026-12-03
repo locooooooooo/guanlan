@@ -13,8 +13,16 @@ import {
   unresolvedDecisionCount,
 } from '../utils/stateProjection';
 import { cleanDisplayText } from '../utils/displayText';
-import { buildDecisionRadarView, compareBlockedImpact, type RadarViewMode } from '../utils/decisionLists';
+import { formatLocalDateTime } from '../utils/timeFormat';
+import { buildDecisionRadarView, compareBlockedImpact, decisionSourceVersionLabel, type RadarViewMode } from '../utils/decisionLists';
 import QuickResolveForm from './QuickResolveForm';
+
+function sourceLocation(source: DecisionSourceEvidence): string {
+  const anchor = source.officeAnchor ? formatOfficeAnchorLabel(source.officeAnchor)
+    : source.pdfAnchor ? formatPdfAnchorLabel(source.pdfAnchor)
+    : source.lineStart > 0 ? `第 ${source.lineStart} 行` : '';
+  return [decisionSourceVersionLabel(source), anchor].filter(Boolean).join(' · ');
+}
 
 interface DecisionRadarProps {
   decisions: DecisionAssertion[];
@@ -34,7 +42,7 @@ interface DecisionRadarProps {
 }
 
 const RADAR_VIEW_OPTIONS: readonly { id: RadarViewMode; label: string; hint: string }[] = [
-  { id: 'priority', label: '按优先级', hint: '冲突与未决在前，阻塞面大的排上面' },
+  { id: 'priority', label: '按优先级', hint: '先核对来源冲突，再看阻塞项数。影响相同时先看等待更久的决定。' },
   { id: 'doc', label: '按文档', hint: '同一份证据原文里的决策归到一组' },
   { id: 'review', label: '批阅', hint: '只看未决项，逐条拍板' },
 ];
@@ -75,7 +83,7 @@ const Disclosure: React.FC<{
       </button>
       {open && (
         <div className="mt-1 space-y-1">
-          {sorted.length > 0 ? sorted.map(renderRow) : (
+          {sorted.length > 0 ? sorted.map((decision) => renderRow(decision)) : (
             <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">{emptyText}</p>
           )}
         </div>
@@ -131,14 +139,16 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
   const unresolvedCountLabel = countIsLowerBound
     ? `${loadedUnresolvedCount}+`
     : `${loadedUnresolvedCount}`;
-  const renderRow = (dec: DecisionAssertion) => {
-    const firstEvidence = dec.evidences[0];
-    const officeEvidence = pickPrimaryOfficeEvidence(dec);
-    const pdfEvidence = pickPrimaryPdfEvidence(dec);
-    const hasEvidence = Boolean(firstEvidence || officeEvidence || pdfEvidence);
-    const target = firstEvidence
-      ? `${firstEvidence.relative_path}:${firstEvidence.lineStart}`
-      : '';
+  const renderRow = (dec: DecisionAssertion, groupPath?: string) => {
+    const sources = groupPath === undefined ? dec.evidences : dec.evidences.filter((source) => source.relative_path === groupPath);
+    const readable = sources.filter((source) => source.file_id && source.revision_id);
+    const firstEvidence = readable[0];
+    const officeEvidence = pickPrimaryOfficeEvidence({ evidences: readable });
+    const pdfEvidence = pickPrimaryPdfEvidence({ evidences: readable });
+    const hasEvidence = Boolean(firstEvidence);
+    const canResolve = onQuickResolved && firstEvidence && firstEvidence === dec.evidences[0] &&
+      (dec.status === DECISION_STATUS_PENDING || dec.status === DECISION_STATUS_CONFLICT);
+    const target = firstEvidence ? `${firstEvidence.relative_path} · ${sourceLocation(firstEvidence)}` : '';
     const officeLabel = officeEvidence?.officeAnchor
       ? formatOfficeAnchorLabel(officeEvidence.officeAnchor)
       : '';
@@ -172,38 +182,11 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
           }
           onClick={() => {
             if (!hasEvidence) return;
-            onOpenDecision(dec.decision_id);
+            onOpenDecision(dec.decision_id, firstEvidence);
             setOpen(false);
           }}
-          className={`w-full text-left px-3 py-2.5 ${hasEvidence ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+          className={`w-full text-left px-3 py-2.5 ${canResolve ? 'pr-16' : ''} ${hasEvidence ? 'cursor-pointer' : 'cursor-not-allowed'}`}
         >
-          {onQuickResolved &&
-            (dec.status === DECISION_STATUS_PENDING ||
-              dec.status === DECISION_STATUS_CONFLICT) && (
-              <span
-                role="button"
-                tabIndex={0}
-                data-quick-resolve-toggle={dec.decision_id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setQuickResolveLine((prev) =>
-                    prev === dec.decision_id ? null : dec.decision_id
-                  );
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setQuickResolveLine((prev) =>
-                      prev === dec.decision_id ? null : dec.decision_id
-                    );
-                  }
-                }}
-                className="absolute right-3 top-2.5 z-10 cursor-pointer rounded-full border border-[color:var(--btn-secondary-border)] bg-card px-2 py-0.5 text-[10.5px] leading-none font-medium text-[color:var(--sem-decision-ink)] hover:border-[color:var(--btn-secondary-border-hover)]"
-              >
-                拍板
-              </span>
-            )}
           <div className="flex items-start gap-2">
             <span
               className={`shrink-0 mt-0.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-semibold ${
@@ -225,12 +208,45 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
               {dec.status}
             </span>
             <span aria-hidden="true" className="opacity-35">·</span>
-            <span>证据 {dec.evidences.length}</span>
-            <span aria-hidden="true" className="opacity-35">·</span>
-            <span>阻塞 {dec.impactBlocked.length}</span>
+            <span>证据 {sources.length}</span>
+            {groupPath !== undefined && sources.length === 1 && firstEvidence && (
+              <span className="break-all">· {sourceLocation(firstEvidence)}
+                {firstEvidence.claimedStatus !== dec.status && ` · 原文记为${firstEvidence.claimedStatus}`}
+              </span>
+            )}
+            {dec.impactBlocked.length > 0 && <span>· 阻塞 {dec.impactBlocked.length} 项</span>}
             {!hasEvidence && <span className="text-[color:var(--ink-soft)]">· 无证据可跳转</span>}
           </div>
         </button>
+        {canResolve && (
+          <button
+            type="button"
+            data-quick-resolve-toggle={dec.decision_id}
+            aria-expanded={quickResolveLine === dec.decision_id}
+            onClick={() => setQuickResolveLine((prev) => prev === dec.decision_id ? null : dec.decision_id)}
+            className="absolute right-3 top-2.5 cursor-pointer rounded-full border border-[color:var(--btn-secondary-border)] bg-card px-2 py-1 text-[11px] leading-none font-medium text-[color:var(--sem-decision-ink)] hover:border-[color:var(--btn-secondary-border-hover)]"
+          >拍板</button>
+        )}
+        {sources.length > 1 && (
+          <details className="mx-3 mb-2 border-t border-border/65 pt-1.5 text-xs">
+            <summary className="cursor-pointer py-0.5 font-medium text-[color:var(--accent-iris-deep)]">逐条核对来源（{sources.length}）</summary>
+            <ul className="mt-1 space-y-1">
+              {sources.map((source) => (
+                  <li key={source.source_id}>
+                    <button
+                      type="button"
+                      disabled={!source.file_id || !source.revision_id}
+                      onClick={() => { onOpenDecision(dec.decision_id, source); setOpen(false); }}
+                      className="w-full rounded-md px-2 py-1.5 text-left hover:bg-muted/65 disabled:text-muted-foreground"
+                    >
+                      <span className="block break-all">{groupPath === undefined && `${source.relative_path || '来源路径未知'} · `}{sourceLocation(source)}</span>
+                      <span className="block text-[11px] text-muted-foreground">{source.claimedStatus}{source.observed_at && ` · 采集于 ${formatLocalDateTime(source.observed_at)}`}</span>
+                    </button>
+                  </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {officeEvidence && officeLabel && (
           <div className="px-3 pb-2 -mt-1 flex items-center">
             <button
@@ -261,7 +277,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
             </button>
           </div>
         )}
-        {onQuickResolved && quickResolveLine === dec.decision_id && (
+        {canResolve && quickResolveLine === dec.decision_id && (
           <QuickResolveForm
             decision={dec}
             decisions={decisions}
@@ -293,7 +309,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
         className={`glx-pill-tactile h-[var(--ctl-h-sm)] px-2.5 rounded-[var(--r-pill)] border flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
           loadedUnresolvedCount > 0
             ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_14%,var(--card))] border-[color:color-mix(in_srgb,var(--stage-ink-decision)_45%,transparent)] text-[color:var(--stage-ink-decision-text)] hover:border-[color:color-mix(in_srgb,var(--stage-ink-decision)_70%,transparent)] shadow-[0_2px_8px_-2px_rgba(168,118,43,0.22)]'
-            : 'bg-card/65 border-border text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] hover:bg-card hover:border-[color:var(--btn-secondary-border-hover)]'
+            : 'bg-transparent border-transparent text-[color:var(--ink-faint)] hover:text-[color:var(--ink-strong)] hover:bg-accent'
         }`}
       >
         {loadedUnresolvedCount > 0 ? (
@@ -327,7 +343,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
               未决决策 {unresolvedCountLabel}
             </span>
             <span className="text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
-              只读 · 点一行跳到首条证据原文
+              {view.mode === 'doc' ? '点事项查看该文档原文' : '点事项查看证据原文'}
             </span>
           </div>
 
@@ -374,7 +390,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
                   <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-anomaly-text)]">
                     {`冲突 · ${DECISION_STATUS_CONFLICT}`}
                   </div>
-                  {view.conflicts.map(renderRow)}
+                  {view.conflicts.map((decision) => renderRow(decision))}
                 </div>
               )}
               {view.pending.length > 0 && (
@@ -382,7 +398,7 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
                   <div className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--stage-ink-decision-text)]">
                     {DECISION_STATUS_PENDING}
                   </div>
-                  {view.pending.map(renderRow)}
+                  {view.pending.map((decision) => renderRow(decision))}
                 </div>
               )}
 
@@ -411,18 +427,16 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
                 </p>
               )}
               {view.groups.map(([groupPath, items]) => {
-                const groupName = groupPath
-                  ? groupPath.split(/[\\/]/).pop() || groupPath
-                  : '无证据锚点';
+                const groupName = groupPath || '无证据锚点';
                 return (
                   <div key={groupPath || '(no-evidence)'} className="space-y-2">
                     <div
-                      className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.16em] text-[color:var(--ink-soft)]"
+                      className="break-all px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold text-[color:var(--ink-soft)]"
                       title={groupPath || '这些决策尚未解析到可定位的证据文件'}
                     >
                       {`${groupName} · ${items.length}`}
                     </div>
-                    {items.map(renderRow)}
+                    {items.map((decision) => renderRow(decision, groupPath))}
                   </div>
                 );
               })}
@@ -433,10 +447,10 @@ export const DecisionRadar: React.FC<DecisionRadarProps> = ({
             <>
               {loadedUnresolvedCount > 0 && (
                 <p className="px-1 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)]">
-                  按阻塞面排序 · 行内「拍板」可原位定案
+                  来源冲突优先，再看阻塞项数和等待时间。
                 </p>
               )}
-              {view.items.map(renderRow)}
+              {view.items.map((decision) => renderRow(decision))}
             </>
           )}
 

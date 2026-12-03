@@ -1,0 +1,604 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Brain,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Grid2x2,
+  Scale,
+  Zap,
+} from 'lucide-react';
+import type { EventDaysResult } from '../services/apiTypes';
+import type { DailyReviewDay } from '../utils/dailyReview';
+import {
+  buildDailyCalendarIndex,
+  buildMonthCalendarGrid,
+  buildYearMonthsGrid,
+  pickInitialCalendarMonth,
+  shiftYearMonth,
+  weekdayLabelOf,
+  type DailyCalendarScale,
+} from '../utils/dailyCalendar';
+import { STAGE_ACCENT } from '../utils/taskPackages';
+import { Button } from './ui/primitives';
+
+export interface DailyReviewCalendarProps {
+  days: readonly DailyReviewDay[];
+  eventDays?: EventDaysResult | null;
+  loadingPage?: boolean;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
+  onOpenFile: (fileId: string, revisionId: string) => void;
+  onOpenDecision: (decisionId: string) => void;
+  onJumpToStarMap?: (day: string) => void;
+  onOpenMatrixView?: () => void;
+  initialScale?: DailyCalendarScale;
+}
+
+const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const;
+
+const CELL_HEAT_BG: Record<0 | 1 | 2 | 3, string> = {
+  0: 'bg-card/55',
+  1: 'bg-[color:color-mix(in_srgb,var(--accent-iris)_7%,var(--card))]',
+  2: 'bg-[color:color-mix(in_srgb,var(--accent-iris)_14%,var(--card))]',
+  3: 'bg-[color:color-mix(in_srgb,var(--accent-iris)_22%,var(--card))]',
+};
+
+const DOT_HEAT_BG: Record<0 | 1 | 2 | 3, string> = {
+  0: 'bg-[color:color-mix(in_srgb,var(--ink-faint)_16%,transparent)]',
+  1: 'bg-[color:color-mix(in_srgb,var(--accent-iris)_42%,transparent)]',
+  2: 'bg-[color:color-mix(in_srgb,var(--accent-iris)_72%,transparent)]',
+  3: 'bg-[color:var(--accent-iris-deep)]',
+};
+
+function localTodayStr(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+}
+
+/** 每日脉络 · 日历模式：支持「月历按天」与「年历按月」切换，按日展开迭代/拍板/记忆三轨记录。 */
+export const DailyReviewCalendar: React.FC<DailyReviewCalendarProps> = ({
+  days,
+  eventDays = null,
+  loadingPage = false,
+  hasMore = false,
+  onLoadMore,
+  onOpenFile,
+  onOpenDecision,
+  onJumpToStarMap,
+  onOpenMatrixView,
+  initialScale = 'month',
+}) => {
+  const todayStr = useMemo(localTodayStr, []);
+  const index = useMemo(() => buildDailyCalendarIndex(days, eventDays), [days, eventDays]);
+  const [scale, setScale] = useState<DailyCalendarScale>(initialScale);
+  const [selection, setSelection] = useState<{ year: number; month: number; selectedDate: string } | null>(null);
+  const cursor = selection ?? pickInitialCalendarMonth(index, todayStr);
+  const { selectedDate } = cursor;
+
+  const monthGrid = useMemo(
+    () => buildMonthCalendarGrid(cursor.year, cursor.month, index, todayStr),
+    [cursor.year, cursor.month, index, todayStr]
+  );
+
+  const yearCards = useMemo(
+    () => buildYearMonthsGrid(cursor.year, index),
+    [cursor.year, index]
+  );
+
+  const yearTotals = useMemo(
+    () =>
+      yearCards.reduce(
+        (acc, card) => ({
+          activeDays: acc.activeDays + card.activeDays,
+          totalEvents: acc.totalEvents + card.totalEvents,
+          iterationCount: acc.iterationCount + card.iterationCount,
+          decisionCount: acc.decisionCount + card.decisionCount,
+          memoryCount: acc.memoryCount + card.memoryCount,
+        }),
+        { activeDays: 0, totalEvents: 0, iterationCount: 0, decisionCount: 0, memoryCount: 0 }
+      ),
+    [yearCards]
+  );
+
+  const selectedEntry = index.byDate.get(selectedDate) ?? null;
+  const selectedRecord = selectedEntry?.record ?? null;
+
+  const jumpToMonth = (year: number, month: number) => {
+    const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+    const activeInMonth = index.sortedDates.filter((d) => d.startsWith(prefix));
+    setSelection({ year, month, selectedDate: activeInMonth.at(-1) ?? `${prefix}01` });
+  };
+
+  const handleStep = (delta: number) => {
+    if (scale === 'month') {
+      const next = shiftYearMonth(cursor.year, cursor.month, delta);
+      jumpToMonth(next.year, next.month);
+    } else {
+      jumpToMonth(cursor.year + delta, cursor.month);
+    }
+  };
+
+  const handleSelectCell = (date: string) => {
+    const [year, month] = date.split('-').map(Number);
+    setSelection({ year, month, selectedDate: date });
+  };
+
+  const periodStats = scale === 'month' ? monthGrid : yearTotals;
+
+  return (
+    <div
+      data-daily-review-calendar=""
+      data-daily-calendar-scale={scale}
+      className="mx-auto flex w-full max-w-[1260px] flex-col gap-4 px-4 pb-12 pt-4 sm:px-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)]/85 px-4 py-2.5 shadow-[var(--depth-2-shadow)]">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="日历粒度切换"
+            data-daily-calendar-scale-switch=""
+            className="inline-flex items-center rounded-lg border border-border/80 bg-muted/60 p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={scale === 'month'}
+              data-daily-calendar-scale-btn="month"
+              onClick={() => setScale('month')}
+              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium motion-safe:transition-colors ${
+                scale === 'month'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <CalendarDays className="size-3" aria-hidden="true" />
+              <span>月历 · 按天</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={scale === 'year'}
+              data-daily-calendar-scale-btn="year"
+              onClick={() => setScale('year')}
+              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium motion-safe:transition-colors ${
+                scale === 'year'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Grid2x2 className="size-3" aria-hidden="true" />
+              <span>年度 · 按月</span>
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              aria-label={scale === 'month' ? '上个月' : '上一年'}
+              onClick={() => handleStep(-1)}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border/75 bg-card text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
+            >
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+            </button>
+            <span
+              data-daily-calendar-period=""
+              className="min-w-[104px] text-center font-serif-claude text-[15px] font-semibold text-[color:var(--ink-strong)] tabular-nums"
+            >
+              {scale === 'month' ? monthGrid.label : `${cursor.year}年`}
+            </span>
+            <button
+              type="button"
+              aria-label={scale === 'month' ? '下个月' : '下一年'}
+              onClick={() => handleStep(1)}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border/75 bg-card text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
+            >
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelection(null)}
+              className="ml-1 cursor-pointer rounded-full border border-border/75 bg-card px-2.5 py-1 text-[11px] font-medium text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] motion-safe:transition-colors"
+            >
+              最新活跃
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[color:var(--ink-soft)]">
+          <span className="rounded-full bg-muted/55 px-2.5 py-0.5 text-[color:var(--ink-strong)]">
+            活跃 {periodStats.activeDays} 天
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-muted/45 px-2 py-0.5">
+            <Zap className="size-3 text-[color:var(--sem-iteration)]" aria-hidden="true" />
+            迭代 {periodStats.iterationCount}
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-muted/45 px-2 py-0.5">
+            <Scale className="size-3 text-[color:var(--sem-decision)]" aria-hidden="true" />
+            拍板 {periodStats.decisionCount}
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-muted/45 px-2 py-0.5">
+            <Brain className="size-3 text-[color:var(--sem-memory)]" aria-hidden="true" />
+            记忆 {periodStats.memoryCount}
+          </span>
+          {onOpenMatrixView && (
+            <button
+              type="button"
+              onClick={onOpenMatrixView}
+              className="cursor-pointer font-sans text-[11px] text-[color:var(--ink-faint)] hover:text-[color:var(--accent-iris-deep)] motion-safe:transition-colors"
+            >
+              文档矩阵 →
+            </button>
+          )}
+        </div>
+      </div>
+
+      {scale === 'month' ? (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_356px]">
+          <section
+            aria-label={`${monthGrid.label} 每日记录网格`}
+            className="rounded-2xl border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)]/85 p-3.5 shadow-[var(--depth-2-shadow)]"
+          >
+            <div className="mb-2 grid grid-cols-7 gap-1.5 px-1">
+              {WEEKDAY_HEADERS.map((wd) => (
+                <div
+                  key={wd}
+                  className="text-center text-[11px] font-medium text-[color:var(--ink-faint)]"
+                >
+                  周{wd}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {monthGrid.cells.map((cell) => {
+                const isSelected = cell.date === selectedDate;
+                return (
+                  <button
+                    key={cell.date}
+                    type="button"
+                    data-calendar-day-cell={cell.date}
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectCell(cell.date)}
+                    className={`group relative flex min-h-[84px] cursor-pointer flex-col justify-between rounded-xl border p-2 text-left motion-safe:transition-all ${
+                      CELL_HEAT_BG[cell.heatLevel]
+                    } ${
+                      isSelected
+                        ? 'border-[color:var(--accent-iris)] ring-2 ring-[color:color-mix(in_srgb,var(--accent-iris)_26%,transparent)] shadow-xs'
+                        : 'border-border/70 hover:border-[color:color-mix(in_srgb,var(--accent-iris)_45%,transparent)]'
+                    } ${cell.inCurrentMonth ? '' : 'opacity-45'}`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono text-[12px] tabular-nums ${
+                          cell.isToday
+                            ? 'font-bold text-[color:var(--accent-iris-deep)]'
+                            : cell.eventCount > 0
+                              ? 'font-semibold text-[color:var(--ink-strong)]'
+                              : 'text-[color:var(--ink-soft)]'
+                        }`}
+                      >
+                        {cell.dayOfMonth}
+                        {cell.isToday && (
+                          <span className="rounded bg-[color:color-mix(in_srgb,var(--accent-iris)_14%,transparent)] px-1 text-[9px] font-sans font-semibold text-[color:var(--accent-iris-deep)]">
+                            今
+                          </span>
+                        )}
+                      </span>
+                      {cell.eventCount > 0 && (
+                        <span className="rounded-full bg-[color:var(--depth-2-bg)]/90 px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-[color:var(--ink-strong)] tabular-nums">
+                          {cell.eventCount}
+                        </span>
+                      )}
+                    </div>
+
+                    {cell.entry?.theme && (
+                      <p className="mt-1 line-clamp-1 text-[10.5px] leading-tight text-[color:var(--ink-soft)]">
+                        {cell.entry.theme}
+                      </p>
+                    )}
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[9.5px] leading-none tabular-nums">
+                      {cell.iterationCount > 0 && (
+                        <span
+                          title={`迭代 ${cell.iterationCount}`}
+                          className="inline-flex items-center gap-0.5 text-[color:var(--sem-iteration-ink)]"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="size-1.5 rounded-full"
+                            style={{ backgroundColor: 'var(--sem-iteration)' }}
+                          />
+                          {cell.iterationCount}
+                        </span>
+                      )}
+                      {cell.decisionCount > 0 && (
+                        <span
+                          title={`拍板 ${cell.decisionCount}`}
+                          className="inline-flex items-center gap-0.5 text-[color:var(--sem-decision-ink)]"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="size-1.5 rounded-full"
+                            style={{ backgroundColor: 'var(--sem-decision)' }}
+                          />
+                          {cell.decisionCount}
+                        </span>
+                      )}
+                      {cell.memoryCount > 0 && (
+                        <span
+                          title={`记忆 ${cell.memoryCount}`}
+                          className="inline-flex items-center gap-0.5 text-[color:var(--sem-memory-ink)]"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="size-1.5 rounded-full"
+                            style={{ backgroundColor: 'var(--sem-memory)' }}
+                          />
+                          {cell.memoryCount}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <aside
+            aria-label={`${selectedDate} 当日记录明细`}
+            data-calendar-day-detail={selectedDate}
+            className="flex flex-col rounded-2xl border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)]/90 p-4 shadow-[var(--depth-2-shadow)]"
+          >
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[color:var(--glass-hairline)]">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="font-mono text-[15px] font-semibold text-[color:var(--ink-strong)] tabular-nums">
+                    {selectedDate}
+                  </h3>
+                  <span className="text-[11.5px] text-[color:var(--ink-faint)]">
+                    {weekdayLabelOf(selectedDate)}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11.5px] text-[color:var(--ink-soft)]">
+                  {selectedRecord && selectedEntry ? (
+                    <>
+                      迭代 {selectedEntry.iterationCount} · 拍板 {selectedEntry.decisionCount} · 记忆{' '}
+                      {selectedEntry.memoryCount}
+                      {selectedEntry.eventCount > selectedRecord.totalEventCount && (
+                        <span className="ml-1.5 font-mono text-[10.5px] text-[color:var(--ink-faint)]">
+                          （全天 {selectedEntry.eventCount} 条）
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    selectedEntry ? `已索引 ${selectedEntry.eventCount} 条记录` : '当日暂无沉淀记录'
+                  )}
+                </p>
+              </div>
+              {onJumpToStarMap && selectedEntry && selectedEntry.eventCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToStarMap(selectedDate)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/75 bg-card px-2.5 py-1 text-[11px] font-medium text-[color:var(--accent-iris-deep)] hover:border-[color:var(--accent-iris)]"
+                >
+                  <Compass className="size-3" aria-hidden="true" />
+                  <span>星图</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 flex-1 space-y-3 overflow-y-auto max-h-[540px] pr-0.5">
+              {selectedRecord ? (
+                <>
+                  {selectedRecord.iterations.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1 text-[11px] font-semibold text-[color:var(--sem-iteration-ink)]">
+                        <Zap className="size-3" aria-hidden="true" />
+                        <span>迭代推进（{selectedRecord.iterations.length}）</span>
+                      </div>
+                      {selectedRecord.iterations.map((pkg) => (
+                        <div
+                          key={pkg.packageId}
+                          className="rounded-xl border border-border/70 bg-card/85 p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[12px] font-semibold text-[color:var(--ink-strong)]">
+                              {pkg.name}
+                            </span>
+                            <span
+                              className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: `color-mix(in srgb, ${STAGE_ACCENT[pkg.stage] ?? 'var(--accent-iris)'} 14%, transparent)`,
+                                color: STAGE_ACCENT[pkg.stage] ?? 'var(--accent-iris-deep)',
+                              }}
+                            >
+                              {pkg.stage}
+                            </span>
+                          </div>
+                          <p className="line-clamp-2 text-[11.5px] text-[color:var(--ink-soft)]">
+                            {pkg.headline}
+                          </p>
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {pkg.files.slice(0, 4).map((f) => (
+                              <button
+                                key={f.fileId}
+                                type="button"
+                                disabled={!f.revisionId}
+                                onClick={() => f.revisionId && onOpenFile(f.fileId, f.revisionId)}
+                                title={f.revisionId ? `查看记录版本 · ${f.title}` : `${f.title} · 未记录版本`}
+                                className="max-w-[140px] cursor-pointer truncate rounded-md border border-border/75 bg-muted/45 px-1.5 py-0.5 text-[10.5px] text-[color:var(--ink-strong)] hover:border-[color:var(--accent-iris)] disabled:cursor-default"
+                              >
+                                {f.title}
+                                {!f.revisionId && ' · 未记录版本'}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedRecord.decisions.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1 text-[11px] font-semibold text-[color:var(--sem-decision-ink)]">
+                        <Scale className="size-3" aria-hidden="true" />
+                        <span>人类拍板（{selectedRecord.decisions.length}）</span>
+                      </div>
+                      {selectedRecord.decisions.map((dec) => (
+                        <button
+                          key={dec.decisionId}
+                          type="button"
+                          onClick={() => onOpenDecision(dec.decisionId)}
+                          className="block w-full cursor-pointer rounded-xl border border-border/70 bg-card/85 p-2.5 text-left hover:border-[color:var(--sem-decision)]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[10.5px] text-[color:var(--sem-decision-ink)]">
+                              {dec.code}
+                            </span>
+                            <span className="text-[10px] text-[color:var(--ink-faint)]">
+                              {dec.status}
+                            </span>
+                          </div>
+                          <p className="mt-1 line-clamp-2 text-[12px] font-medium text-[color:var(--ink-strong)]">
+                            {dec.question}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedRecord.memory.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1 text-[11px] font-semibold text-[color:var(--sem-memory-ink)]">
+                        <Brain className="size-3" aria-hidden="true" />
+                        <span>记忆演进（{selectedRecord.memory.length}）</span>
+                      </div>
+                      {selectedRecord.memory.map((mem) => (
+                        <button
+                          key={`${mem.fileId}-${mem.kind}`}
+                          type="button"
+                          disabled={!mem.revisionId}
+                          onClick={() => mem.revisionId && onOpenFile(mem.fileId, mem.revisionId)}
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/85 px-2.5 py-2 text-left hover:border-[color:var(--sem-memory)] disabled:cursor-default"
+                        >
+                          <span className="truncate text-[12px] font-medium text-[color:var(--ink-strong)]">
+                            {mem.title}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-[color:var(--ink-faint)]">
+                            {mem.revisionId ? '查看记录版本' : '未记录版本'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : selectedEntry && selectedEntry.eventCount > 0 ? (
+                <div className="rounded-xl border border-dashed border-border/80 bg-muted/35 p-4 text-center space-y-2">
+                  <p className="text-[12px] text-[color:var(--ink-soft)]">
+                    当日已索引 {selectedEntry.eventCount} 条记录，尚未加载到当前事件窗口。
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {hasMore && onLoadMore && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={loadingPage}
+                        onClick={onLoadMore}
+                      >
+                        {loadingPage ? '加载中…' : '加载更早明细'}
+                      </Button>
+                    )}
+                    {onJumpToStarMap && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => onJumpToStarMap(selectedDate)}
+                      >
+                        在星图定位当日
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-12 text-center text-[12px] text-[color:var(--ink-faint)]">
+                  <CalendarDays className="mb-2 size-6 opacity-40" aria-hidden="true" />
+                  <p>这一天暂无沉淀记录</p>
+                  <p className="mt-1 text-[11px]">点击日历上带数字的日期即可查看当日推进</p>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      ) : (
+        <section
+          aria-label={`${cursor.year}年 各月记录汇总`}
+          data-daily-calendar-year-grid={cursor.year}
+          className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        >
+          {yearCards.map((card) => (
+            <button
+              key={card.monthKey}
+              type="button"
+              data-calendar-month-card={card.monthKey}
+              onClick={() => {
+                setScale('month');
+                jumpToMonth(card.year, card.month);
+              }}
+              className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left shadow-[var(--depth-2-shadow)] motion-safe:transition-all ${
+                card.activeDays > 0
+                  ? 'border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)]/90 hover:border-[color:var(--accent-iris)]'
+                  : 'border-border/60 bg-card/55 opacity-70 hover:opacity-100'
+              }`}
+            >
+              <div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-serif-claude text-[17px] font-bold text-[color:var(--ink-strong)]">
+                    {card.label}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] tabular-nums ${
+                      card.activeDays > 0
+                        ? 'bg-[color:color-mix(in_srgb,var(--accent-iris)_12%,transparent)] text-[color:var(--accent-iris-deep)]'
+                        : 'bg-muted/60 text-[color:var(--ink-faint)]'
+                    }`}
+                  >
+                    {card.activeDays > 0 ? `活跃 ${card.activeDays} 天` : '暂无记录'}
+                  </span>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-[10.5px] tabular-nums text-[color:var(--ink-soft)]">
+                  <span>迭代 {card.iterationCount}</span>
+                  <span>·</span>
+                  <span>拍板 {card.decisionCount}</span>
+                  <span>·</span>
+                  <span>记忆 {card.memoryCount}</span>
+                </div>
+
+                {card.topTheme && (
+                  <p className="mt-2 line-clamp-1 text-[11.5px] text-[color:var(--ink-soft)]">
+                    {card.topTheme}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-3.5 pt-2.5 border-t border-[color:var(--glass-hairline)]/70">
+                <div className="grid grid-cols-11 gap-1">
+                  {card.dailyDots.map((dot) => (
+                    <span
+                      key={dot.date}
+                      title={`${dot.date} · ${dot.count} 条`}
+                      className={`h-2 rounded-[3px] ${DOT_HEAT_BG[dot.level]}`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </button>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+};
+
+export default DailyReviewCalendar;

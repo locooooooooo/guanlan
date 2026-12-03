@@ -27,8 +27,10 @@ export const BURST_GAP_MS = 180_000;
 /** 引用血缘合并窗口：两回合间隔不超过该值且有引用连线时并成一个工作回合。 */
 export const BURST_LINEAGE_MERGE_WINDOW_MS = 30 * 60_000;
 
-/** 提交信息与回合的匹配窗口（提交时刻落在回合前后该范围内视为同一批工作）。 */
+/** 提交信息与回合的匹配窗口（提交发生在回合结束后该范围内视为同一批工作）。 */
 export const COMMIT_MATCH_WINDOW_MS = 10 * 60_000;
+
+const COMMIT_PRE_SKEW_MS = 60_000;
 
 /** 符号提取的差异行取样上限（防超大快照拖垮纯函数）。 */
 export const SYMBOL_EXTRACT_MAX_LINES = 400;
@@ -426,7 +428,7 @@ export function buildWorkBursts(input: BuildWorkBurstsInput): WorkBurst[] {
         const ms = Date.parse(c.date);
         return (
           Number.isFinite(ms) &&
-          ms >= burst.startedAtMs - COMMIT_MATCH_WINDOW_MS &&
+          ms >= burst.startedAtMs - COMMIT_PRE_SKEW_MS &&
           ms <= burst.endedAtMs + COMMIT_MATCH_WINDOW_MS
         );
       });

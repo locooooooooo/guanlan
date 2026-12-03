@@ -1,9 +1,12 @@
+import { applyCanvasTheme, type CanvasTheme } from '../utils/canvasThemeStore';
+
 /**
  * 观澜 · 全局应用主题存储（对齐 coss.com/ui :root / .dark 语义双态体系）。
  *
- * 与既有画布局部主题（utils/canvasThemeStore.ts）职责分明：
- * - appThemeStore 负责整站壳层明暗偏好：'light'（默认素雅精密）| 'dark'（暗夜沉浸）| 'system'（跟随系统）
- * - 默认值恒为 'light'，保证既有视觉基线零漂移；仅当用户显式切换或本机已存偏好时启用暗夜壳层。
+ * 与画布主题（utils/canvasThemeStore.ts）统一联动：
+ * - appThemeStore 负责整站明暗偏好：'light'（默认纸面浅色）| 'dark'（夜航深色）| 'system'（跟随系统）
+ * - 生效明暗态同步驱动 html.dark、.dark-porthole[data-canvas-theme] 与 canvasThemeStore，
+ *   避免「外层纸面、内层夜航」的视觉割裂。
  * - 存储纪律同 canvasThemeStore / safeStorage：裸 JSON 串 + 全链路 try/catch，
  *   Node 无 window 测试环境安全回退，支持 React 19 useSyncExternalStore 细粒度订阅。
  */
@@ -11,6 +14,11 @@ export const APP_THEME_STORAGE_KEY = 'guanlan.appTheme.v1';
 
 export type AppThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedAppTheme = 'light' | 'dark';
+
+/** 将全站生效主题映射为画布枚举值（纸面 ↔ 浅色，夜航 ↔ 深色）。 */
+export function canvasThemeForAppTheme(resolved: ResolvedAppTheme): CanvasTheme {
+  return resolved === 'dark' ? 'xray-dark' : 'xray-light';
+}
 
 const VALID_MODES: readonly AppThemeMode[] = ['light', 'dark', 'system'];
 
@@ -80,12 +88,17 @@ export function saveAppThemeMode(mode: AppThemeMode): void {
   }
 }
 
-/** 命令式将最终主题同步到 document.documentElement（挂 .dark 类与 color-scheme）。 */
+/** 命令式将最终主题同步到 document.documentElement、画布主题存储及所有已挂载舷窗。 */
 export function syncDocumentAppTheme(resolved: ResolvedAppTheme): void {
+  const nextCanvas = canvasThemeForAppTheme(resolved);
+  applyCanvasTheme(nextCanvas);
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.classList.toggle('dark', resolved === 'dark');
   root.style.colorScheme = resolved;
+  document.querySelectorAll<HTMLElement>('.dark-porthole').forEach((el) => {
+    el.dataset.canvasTheme = nextCanvas;
+  });
 }
 
 let currentMode: AppThemeMode = readAppThemeMode();

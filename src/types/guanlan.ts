@@ -80,6 +80,7 @@ export interface FileRecord {
   roleProvenance: ClassificationProvenance;
   topics: { name: string; provenance: ClassificationProvenance; rule: string }[];
   current_revision_id: string;
+  first_revision_id?: string | null;
   revisions: Revision[];
   coverage: CoverageKind;
   pdfStatus?: PdfIndexStatus;

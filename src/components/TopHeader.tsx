@@ -23,6 +23,7 @@ import {
 import type { DesktopSessionState, RecentWorkspaceStatus } from '../services/desktopBridge';
 import type { ProjectEntryDto } from '../services/apiTypes';
 import { DecisionAssertion, DecisionSourceEvidence, FileFormat, FileRecord, WorkspaceConfig } from '../types/guanlan';
+import { unresolvedDecisionCount } from '../utils/stateProjection';
 import { SearchHit, unreadStatusLabel } from '../utils/guanlanEngine';
 import { buildHighlightSegments } from '../utils/commandPaletteGrammar';
 import { basenameOf } from '../utils/documentIdentity';
@@ -499,11 +500,35 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     );
   };
 
+  const isHomeZen = activeTab === 'home';
+  const hasActiveLibraryFilter =
+    activeTab === 'library' &&
+    (sidebarFilters.quickScope !== 'all' ||
+      sidebarFilters.folder !== 'all' ||
+      sidebarFilters.semanticRole !== 'all' ||
+      sidebarFilters.role !== 'all' ||
+      sidebarFilters.topic !== 'all');
+  const hasUrgentTopbarSignal =
+    isSearchExpanded ||
+    Boolean(searchQuery) ||
+    contextBasketCount > 0 ||
+    Boolean(isScanning) ||
+    hasActiveLibraryFilter ||
+    unresolvedDecisionCount(decisions) > 0;
+
   return (
-    <header className="relative z-40 select-none bg-background dark:bg-background text-[color:var(--ink-strong)] border-b border-border">
-      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 px-2.5 sm:px-3.5 py-1.5 lg:py-0 min-h-[var(--chrome-h)] lg:h-[var(--chrome-h)] min-w-0 max-w-full">
+    <header
+      className={`relative z-40 group/header select-none text-[color:var(--ink-strong)] motion-safe:transition-colors ${
+        isHomeZen
+          ? 'bg-transparent border-b border-transparent hover:bg-background/85 hover:border-border/50'
+          : 'bg-background/85 dark:bg-background/85 backdrop-blur-md border-b border-border/45'
+      }`}
+      data-topheader-zen="true"
+    >
+      <div className="relative flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 px-3 sm:px-5 py-1.5 lg:py-0 min-h-[var(--chrome-h)] lg:h-[var(--chrome-h)] min-w-0 max-w-full">
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0 max-w-full">
-          {onToggleSidebar && (
+          <div className="flex items-center gap-1.5 min-w-0 opacity-45 hover:opacity-100 group-hover/header:opacity-95 focus-within:opacity-100 motion-safe:transition-opacity duration-200">
+          {!isHomeZen && onToggleSidebar && (
             <IconButton
               label={sidebarCollapsed ? '展开左侧目录栏' : '收起左侧目录栏'}
               title={sidebarCollapsed ? '展开左侧目录栏 (Ctrl+\\)' : '收起左侧目录栏 (Ctrl+\\)'}
@@ -515,7 +540,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               {sidebarCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
             </IconButton>
           )}
-          {onNavBack && onNavForward && (
+          {!isHomeZen && onNavBack && onNavForward && (
             <div
               role="group"
               aria-label="浏览历史"
@@ -564,7 +589,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <span className="font-serif-claude whitespace-nowrap text-[14.5px] leading-[16px] font-semibold tracking-[-0.015em] text-[color:var(--ink-strong)] group-hover:text-[color:var(--accent-iris-deep)] motion-safe:transition-colors">
                 {BRAND_NAME}
               </span>
-              <span className="hidden xl:block mt-0.5 whitespace-nowrap text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-medium tracking-tight text-[color:var(--ink-soft)]">
+              <span className="hidden xl:block mt-0.5 whitespace-nowrap text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-normal tracking-tight text-[color:var(--ink-faint)]">
                 {BRAND_SLOGAN}
               </span>
             </span>
@@ -586,7 +611,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       ? `${config.rootPath || '当前项目'}（共 ${managedProjects.length} 个项目，点击下拉切换）`
                       : config.rootPath || '管理与切换项目文件夹'
                 }
-                className="flex items-center gap-1 max-w-[112px] sm:max-w-[144px] h-7 rounded-[var(--r-ctl)] border border-border bg-card hover:border-ring/40 px-2 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-strong)] cursor-pointer motion-safe:transition-colors overflow-hidden disabled:cursor-not-allowed disabled:opacity-70"
+                className="flex items-center gap-1 max-w-[112px] sm:max-w-[144px] h-7 rounded-[var(--r-ctl)] border border-transparent bg-muted/45 hover:bg-muted/80 hover:border-border/60 px-2 text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-strong)] cursor-pointer motion-safe:transition-colors overflow-hidden disabled:cursor-not-allowed disabled:opacity-70"
               >
                 {switchingProject ? (
                   <Loader2 className="w-3 h-3 shrink-0 animate-spin text-[color:var(--accent-iris-deep)]" />
@@ -863,59 +888,65 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
             </div>
           )}
+          </div>
 
-          <Tabs
-            ariaLabel="主视图切换"
-            active={activeTab}
-            onChange={(key) => onSelectTab(key as PrimaryTab)}
-            className="shrink-0"
-            items={[
-              { key: 'home', label: <span>首页</span> },
-              {
-                key: 'panorama',
-                label: (
-                  <span title={`全景溯源 · 共 ${eventCount} 条事件`}>
-                    全景溯源
-                  </span>
-                ),
-              },
-              {
-                key: 'library',
-                label: (
-                  <span
-                    className="inline-flex items-center"
-                    title={
-                      unreadFilesCount > 0
-                        ? `知识资产库 · 共 ${config.enumSnapshot.totalCount} 份 · 未读 ${unreadFilesCount} 份（${unreadStatusLabel('never_read')} / ${unreadStatusLabel('updated_since_last_read')}）`
-                        : `知识资产库 · 共 ${config.enumSnapshot.totalCount} 份`
-                    }
-                  >
-                    <span>知识资产库</span>
-                  </span>
-                ),
-              },
-            ]}
-          />
-
-          {activeTab === 'library' && (
-            <div className="flex items-center pl-3 border-l border-[color:var(--glass-hairline)] shrink-0">
-              <Tabs
-                ariaLabel="知识资产库视图切换"
-                active={libraryMode}
-                onChange={(key) => onLibraryModeChange(key as LibraryMode)}
-                items={[
-                  { key: 'read', label: <span>阅读</span> },
-                  { key: 'overview', label: <span>概览</span> },
-                ]}
-              />
-            </div>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0 lg:absolute lg:left-1/2 lg:-translate-x-1/2 lg:rounded-full lg:border lg:border-border/55 lg:bg-card/85 lg:px-2 lg:py-0.5 lg:shadow-2xs lg:backdrop-blur-md">
+            <Tabs
+              ariaLabel="主视图切换"
+              active={activeTab}
+              onChange={(key) => onSelectTab(key as PrimaryTab)}
+              className="shrink-0"
+              items={[
+                { key: 'home', label: <span>首页</span> },
+                {
+                  key: 'panorama',
+                  label: (
+                    <span title={`全景溯源 · 共 ${eventCount} 条事件`}>
+                      全景溯源
+                    </span>
+                  ),
+                },
+                {
+                  key: 'library',
+                  label: (
+                    <span
+                      className="inline-flex items-center"
+                      title={
+                        unreadFilesCount > 0
+                          ? `知识资产库 · 共 ${config.enumSnapshot.totalCount} 份 · 未读 ${unreadFilesCount} 份（${unreadStatusLabel('never_read')} / ${unreadStatusLabel('updated_since_last_read')}）`
+                          : `知识资产库 · 共 ${config.enumSnapshot.totalCount} 份`
+                      }
+                    >
+                      <span>知识资产库</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
+            {activeTab === 'library' && (
+              <div className="flex items-center pl-2 border-l border-[color:var(--glass-hairline)] shrink-0">
+                <Tabs
+                  ariaLabel="知识资产库视图切换"
+                  active={libraryMode}
+                  onChange={(key) => onLibraryModeChange(key as LibraryMode)}
+                  items={[
+                    { key: 'read', label: <span>阅读</span> },
+                    { key: 'overview', label: <span>概览</span> },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         <Toolbar
           aria-label="顶栏操作工具栏"
           data-header-clusters=""
-          className="flex flex-wrap lg:flex-nowrap items-center max-w-full lg:shrink-0 !gap-1 !rounded-none !border-0 !bg-transparent !p-0 !shadow-none"
+          className={`flex flex-wrap lg:flex-nowrap items-center max-w-full lg:shrink-0 !gap-1 !rounded-none !border-0 !bg-transparent !p-0 !shadow-none motion-safe:transition-opacity duration-200 ${
+            !hasUrgentTopbarSignal
+              ? 'opacity-30 hover:opacity-100 focus-within:opacity-100 group-hover/header:opacity-95'
+              : ''
+          }`}
         >
           <div
             className="flex flex-wrap sm:flex-nowrap items-center gap-1 max-w-full"
@@ -925,10 +956,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           >
             <div className="relative" ref={searchRootRef} data-topheader-search="">
               <div
-                className={`glass-input flex h-7 items-center rounded-[var(--r-ctl)] px-2 focus-within:border-[color:var(--ring)] focus-within:ring-2 focus-within:ring-[color:color-mix(in_srgb,var(--ring)_35%,transparent)] motion-safe:transition-all ${
+                className={`flex h-7 items-center rounded-[var(--r-ctl)] border px-2 focus-within:border-[color:var(--ring)] focus-within:bg-card focus-within:ring-2 focus-within:ring-[color:color-mix(in_srgb,var(--ring)_35%,transparent)] motion-safe:transition-all ${
                   isSearchExpanded || searchQuery
-                    ? 'w-36 sm:w-44 border-[color:var(--accent-iris)] ring-2 ring-[color:color-mix(in_srgb,var(--accent-iris)_22%,transparent)]'
-                    : 'w-[84px] sm:w-[92px] xl:w-[108px] hover:border-[color:var(--btn-secondary-border-hover)]'
+                    ? 'w-36 sm:w-44 bg-card border-[color:var(--accent-iris)] ring-2 ring-[color:color-mix(in_srgb,var(--accent-iris)_22%,transparent)]'
+                    : 'w-[84px] sm:w-[92px] xl:w-[104px] border-transparent bg-muted/45 hover:bg-muted/80'
                 }`}
               >
                 <Search className="w-3.5 h-3.5 text-[color:var(--ink-soft)] mr-1 shrink-0" />
@@ -1097,14 +1128,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
 
             <Button
-              variant={contextBasketCount > 0 ? 'primary' : 'secondary'}
+              variant={contextBasketCount > 0 ? 'primary' : 'ghost'}
               size="sm"
               data-topheader-handoff=""
               onClick={onOpenContextDrawer}
               title={`交棒给智能体：打开证据篮组装上下文${
                 contextBasketCount > 0 ? `（已收集 ${contextBasketCount} 条）` : ''
               }；⌘/Ctrl+Shift+C 可直接复制增量任务单`}
-              className="whitespace-nowrap"
+              className={`whitespace-nowrap ${contextBasketCount === 0 ? 'text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]' : ''}`}
             >
               <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
               <span>交棒</span>
@@ -1151,7 +1182,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           />
 
           <div
-            className="flex items-center gap-0.5"
+            className="flex items-center gap-0.5 opacity-60 hover:opacity-100 focus-within:opacity-100 motion-safe:transition-opacity"
             data-header-cluster="utility"
             role="group"
             aria-label="静默工具"

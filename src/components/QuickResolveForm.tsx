@@ -39,7 +39,7 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
   initialDecision = '',
   decisions,
   onQuickResolved,
-  paperLightMode = true,
+  paperLightMode,
 }) => {
   const identity = useMemo(() => loadDecisionIdentityMemory(), []);
   const lastConfirmer = identity.confirmers[0] ?? '';
@@ -52,8 +52,18 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
 
   const options = (decision.options ?? []).map((o) => cleanDisplayText(o)).filter(Boolean);
   const recommendation = cleanDisplayText(decision.recommendation);
-  const inkSoft = paperLightMode ? 'text-[#6E6A61]' : 'text-[#A5A9BC]';
-  const border = paperLightMode ? 'border-[#E3D9C8]' : 'border-white/[0.10]';
+  const inkSoft =
+    paperLightMode === true
+      ? 'text-[#6E6A61]'
+      : paperLightMode === false
+        ? 'text-[#A5A9BC]'
+        : 'text-[color:var(--ink-soft)]';
+  const border =
+    paperLightMode === true
+      ? 'border-[#E3D9C8]'
+      : paperLightMode === false
+        ? 'border-white/[0.10]'
+        : 'border-border/80';
 
   const chosen = decisionText.trim() || recommendation;
 

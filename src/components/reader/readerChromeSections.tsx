@@ -1,7 +1,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
+  History,
   ArrowLeft,
   Bookmark,
   CalendarDays,
@@ -24,7 +24,7 @@ import {
 import { Button } from '../ui/primitives';
 import { Group, GroupSeparator, Toolbar } from '../ui';
 import { FileSystemActionBar } from '../FileContextMenu';
-import { formatLocalClock, formatRelativeObservedAt, localDay } from '../../utils/timeFormat';
+import { formatLocalClock, formatLocalDateTime, formatRelativeObservedAt, localDay } from '../../utils/timeFormat';
 import {
   DOC_STATE_LABEL,
   docStatePillClass,
@@ -196,17 +196,15 @@ export function ReaderTopBannerSection({ ctx }: { ctx: ReaderCtx }) {
   return (
     <div
       role="status"
-      className="px-5 py-1.5 bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] border-b border-[color:color-mix(in_srgb,var(--stage-ink-decision)_45%,transparent)] text-[color:var(--stage-ink-decision-text)] text-xs flex flex-wrap items-center justify-between gap-2"
+      className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-5 py-1.5 text-xs text-muted-foreground"
     >
       <div className="flex items-center gap-2">
-        <AlertTriangle className="w-4 h-4 text-[color:var(--stage-ink-decision)] shrink-0" />
+        <History className="size-4 shrink-0" aria-hidden="true" />
         <span>
-          <strong>当前阅读的版本 v{currentRev.versionNumber} 已保持固定：</strong>
+          <strong className="text-foreground">正在查看历史版本 v{currentRev.versionNumber}</strong>
           <CopyIdButton id={currentRev.revision_id} className="mx-0.5" />
-          观澜在 {formatRelativeObservedAt(latestRev.observed_at)} 捕获到新版本{' '}
-          <code className="font-mono">v{latestRev.versionNumber}</code>
+          <span title={`采集于 ${formatLocalDateTime(latestRev.observed_at)}`}>最新版 v{latestRev.versionNumber}</span>
           <CopyIdButton id={latestRev.revision_id} className="mx-0.5" />
-          （不在您读到一半时强行替换正文）。
         </span>
       </div>
       <div className="flex items-center gap-2">
@@ -221,7 +219,7 @@ export function ReaderTopBannerSection({ ctx }: { ctx: ReaderCtx }) {
         >
           对比新旧变化
         </Button>
-        <Button variant="primary" size="sm" onClick={() => onChangeRevision(latestRev.revision_id)}>
+        <Button variant="ghost" size="sm" onClick={() => onChangeRevision(latestRev.revision_id)}>
           切换到最新版本 v{latestRev.versionNumber}
         </Button>
       </div>

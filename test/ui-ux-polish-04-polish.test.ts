@@ -595,5 +595,5 @@ test('三处裸旋转替换收编：阅读器冷加载与文件历史两处琉�
     '两处 loading 块均带诚实加载语义'
   );
   assert.ok(timelineSrc.includes('!loading && error'), '版本链错误态分支保留');
-  assert.ok(timelineSrc.includes('previewError'), '版本预览错误态分支保留');
+  assert.ok(timelineSrc.includes('这个版本的快照不可用，仍可核对版本记录。'), '快照不可读时保留错误提示');
 });

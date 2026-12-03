@@ -1,5 +1,6 @@
 import React from 'react';
 import { Hourglass } from 'lucide-react';
+import { ChronosMascotNode } from '../ChronosMascotNode';
 import PackageGroupFrame, { PACKAGE_GROUP_FRAME_H } from '../canvas/PackageGroupFrame';
 import RichDocPreviewCard from '../canvas/RichDocPreviewCard';
 import { cleanDisplayText } from '../../utils/displayText';
@@ -230,6 +231,36 @@ export function GraphSceneNodes({ ctx }: { ctx: GraphCanvasCtx }) {
           </g>
         )}
 
+        {chronosSliderOpen && (
+          <ChronosMascotNode
+            x={chronosPos.x}
+            y={chronosPos.y}
+            activeTimeSlice={activeTimeSlice}
+            isPlaying={isTimeFlowPlaying}
+            prefersReducedMotion={prefersReducedMotion}
+            epochLabel={(() => {
+              if (!scene.hasRealEvents) return undefined;
+              const raw = sceneDateLabel(scene.activeDate, rulerGranularity);
+              const compactDate = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw.slice(5) : raw;
+              const count = scene.active?.count ?? 0;
+              return count > 0 ? `${compactDate} · +${count} 变动` : compactDate;
+            })()}
+            metaText={
+              accumulationSummary
+                ? `第 ${accumulationSummary.chronologicalOrder}/${accumulationSummary.totalActiveDays} 日 · 累计 ${accumulationSummary.cumulativeEvents}`
+                : undefined
+            }
+            isHovered={hoveredCanvasNodeId === 'chronos_deity'}
+            isSelected={selectedCanvasNodeId === 'chronos_deity'}
+            onMouseEnter={() => {
+              const anchorFileId = files[0]?.file_id;
+              if (anchorFileId) handleNodeMouseEnter(anchorFileId, 'chronos_deity');
+              else handleNodeMouseEnter('', 'chronos_deity');
+            }}
+            onMouseLeave={handleNodeMouseLeave}
+            onClickCycleTime={cycleChronosTimeSlice}
+          />
+        )}
 
         <g
           className="d3-draggable-node cursor-grab active:cursor-grabbing"

@@ -25,7 +25,7 @@
 
 ### 启动
 
-`main.tsx` 先 `initAppThemeSync()` 再渲染，避免首帧闪烁。`App` 调用一次 store，拿到 `ctx` 后：
+`main.tsx` 先 `initAppThemeSync()` 再渲染，避免首帧闪烁。全站明暗主题（`appThemeStore`）与画布舷窗主题（`canvasThemeStore` + `.dark-porthole[data-canvas-theme]`）双向联动：浅色壳层恒配纸面画布、深色壳层恒配夜航画布，从顶栏或画布分段钮任一入口切换都会同步整站与画布。`App` 调用一次 store，拿到 `ctx` 后：
 
 1. 顶栏 `TopHeader`。
 2. 没有可用后端且处于桌面会话时，渲染 `WorkspaceGateModal`（首启引导、切换工作区、`ROOT_IN_USE` 恢复）。
@@ -43,25 +43,53 @@
 
 ### 全景溯源
 
-全景溯源有两态：**每日脉络**（`DailyReviewStream`，[`src/components/DailyReviewStream.tsx`](../../src/components/DailyReviewStream.tsx)）把事件流按日/周折叠成摘要条，展开后是「迭代包 / 人类决策 / 记忆演进」三轨语义卡（`buildDailyReviewStream`，[`src/utils/dailyReview.ts`](../../src/utils/dailyReview.ts)；噪音文件黑名单与五大语义角色过滤在此生效），证据走既有阅读器与拍板弹层；**全局星图**（`KnowledgeGraph` 画布）保留时间轴、卡片与回放能力，顶栏只有视图切换、粒度、域筛选与司辰聚焦，画布不再渲染司辰立绘。日历降级为每日脉络顶栏的「月历」次要入口，`CalendarBoardView` 与其窗口化测试原样保留。
+在「每日脉络」可以按时段读项目记录，也可以按日期找某份材料。「全局星图」把事件放到同一条时间轴上。
+
+| 入口 | 能核对什么 | 实现 |
+| --- | --- | --- |
+| 每日脉络 · 脉络流 | 按日或周折叠为摘要条。展开可看「迭代包」「人类决策」「记忆演进」。事件可按五类语义角色筛选，工具噪音从迭代记录中过滤。 | [DailyReviewStream](../../src/components/DailyReviewStream.tsx) · [buildDailyReviewStream](../../src/utils/dailyReview.ts) |
+| 每日脉络 · 日历 | 月历按天排成七列，选中一天后在右侧读三类明细。年历汇总十二个月，用热力点阵显示活动，可点进单月。「文档矩阵」打开原有的文件矩阵。 | [DailyReviewCalendar](../../src/components/DailyReviewCalendar.tsx) · [日期汇总](../../src/utils/dailyCalendar.ts) · [文档矩阵](../../src/components/CalendarBoardView.tsx) · [矩阵窗口化测试](../../test/tl-cal-02-window.test.ts) |
+| 全局星图 | 画布默认使用抓手，可切换视图、粒度、筛选域和全站主题，也可聚焦司辰。`chronosSliderOpen` 控制司辰立绘，`computeDynamicTrunkEndY` 按活跃日与空档日调整时间轴长度。 | [KnowledgeGraph](../../src/components/KnowledgeGraph.tsx) · [画布控制](../../src/components/graph/useGraphCanvasController.tsx) · [时间轴布局](../../src/components/graph/geometry.ts) |
+
+**选日与返回。** 日历首次随索引载入定位到最近有记录的日期，手动选日或翻月后保留位置。只有当日汇总时显示已索引条数，明细载入后再展示文件与决定。通过来源入口从阅读器返回，会回到日历所选日期或脉络流已展开的时段。[日历](../../src/components/DailyReviewCalendar.tsx) · [脉络流](../../src/components/DailyReviewStream.tsx)
+
+**从文档矩阵核对首稿。** 日期格、当天的文件清单及近期文件按首个记录版本打开。矩阵保留选中的日期和窗口，读完可直接返回。旧摘要缺少首版标识时，已知 v1 的文件仍能直达原文，其余文件打开时间线供核对。[矩阵与阅读器接线](../../src/components/app/AppMainViews.tsx) · [首版选择](../../src/utils/dailyCalendar.ts)
+
+**从时段打开版本。** 迭代文件与记忆文件都取该文件在所选时段内最后一条已载入事件所指的版本。按发生时间查看时优先用来源时间，缺少时用采集时间。按采集时间查看时直接用采集时间。同一时刻用采集时间、事件 ID 依次定序。[时段排序与版本选择](../../src/utils/dailyReview.ts)
+
+**证据不全时。** 事件缺少版本标识，条目显示「未记录版本」。已有标识但版本链暂未载入匹配行，阅读器显示「暂未取得这条记录所指的版本」，保留返回入口和文件时间线。取得该行后，按这个版本的快照可用性展示内容。[阅读入口](../../src/components/app/AppLibraryStage.tsx)
 
 ### 首页
 
-`HomeView` 展示当前项目的晨报、待拍板事项、智能体工作回合和项目长期记忆。主卡随屏宽切换单栏或双栏，三组内容全空时收成一行状态。阶段分布独立于主卡，仅在项目有专项且有已分类文档时出现。「决策」槽分别显示文档数和未决事项数。首页隐藏全局目录侧栏，顶栏下拉可以切换项目。[首页装配](../../src/components/HomeView.tsx) · [主卡布局](../../src/components/HomeBriefCards.tsx)
+**项目的时间跨度。** 左侧「当前项目与迭代周期」可收起，显示项目名、记录起始日、跨度、活跃天数、累计沉淀和截至本地今天的近七日活动。「日历记录」直达每日脉络日历。跨度取已载入记录的首尾两日，首尾都计入。活跃日取日级汇总与事件所在日，两者均无可用日期时才用版本记录。周、月汇总的起点不能证明当天有活动。[项目侧栏](../../src/components/HomeProjectSidebar.tsx) · [日期口径](../../src/utils/projectIteration.ts)
 
-待拍板卡与晨报共用 `unresolvedDecisionCount` 的已加载口径。顶栏决策雷达收起时只计算同一计数，服务端总数更大时显示 `N+`。展开后只计算选中的优先级、文档或批阅视图，已定案与状态未知的行在展开该组时排序并渲染。[决策雷达](../../src/components/DecisionRadar.tsx) · [列表分组与排序](../../src/utils/decisionLists.ts)
+**晨报的起点。** 有批阅锚点时，从上次批阅时刻统计工作回合。首次使用从本地昨天零点算起，更早的记录在每日脉络查看。普通文件活动称为「项目工作回合」，只有用户实际交棒才显示智能体交接说明。页头列出距上次批阅的时长、最久待决天数与阻塞推进的事项数。[首页装配](../../src/components/HomeView.tsx) · [工作回合聚合与批阅锚点](frontend-rules.md#工作回合聚合与批阅锚点)
 
-用户复制交棒任务单时记录目标文件版本，任一目标文件换版后首页显示「去核对」入口。工作回合的时间边界、引用合并和标题来源见[前端规则](frontend-rules.md#工作回合聚合与批阅锚点)。
+| 用户此时要做什么 | 首页如何呈现 |
+| --- | --- |
+| 决定先看什么 | 主区域默认一次显示一条气泡，依次为交棒后的核对、待拍板卡点、项目工作回合、项目长期记忆、决策与迭代时间线。可从底栏切到「全部概览」。各项均为空时，概览收为一行。[气泡队列](../../src/utils/focusBubbles.ts) · [全部概览](../../src/components/HomeBriefCards.tsx) |
+| 了解变化及其依据 | 气泡按编号列出事实，并说明本项待确认的事。按类别展示具体改动、现行规则、过往记录或决定的多份来源。首页会预取相关文档和核心界面、逻辑、测试模块的当前与上一版快照。标题清理 Git 提交前缀，脚本明细默认收起。[首页取数](../../src/components/HomeView.tsx) · [速览生成](../../src/utils/focusBubbles.ts) |
+| 停下来核对 | 底栏可关闭自动巡航。开启时，普通气泡在内页播完后可切到下一项，待拍板与待验收事项停在原位。内页有进度提示，悬停、展开文件明细、打开拍板表单或启用减少动态时暂停自动播放。[HomeFocusStage](../../src/components/HomeFocusStage.tsx) |
+| 理解待拍板的顺序 | 晨报、待拍板卡和收起的顶栏雷达共用已载入的未决计数。服务端总数更大时雷达显示 `N+`。首页待拍板与雷达优先级、逐项批阅视图先看来源冲突，再看阻塞项数、证据最早采集时间和决定编号。同等影响下，有有效采集时间的排在前面。卡片用最早采集时间显示悬置天数。[排序与分组](../../src/utils/decisionLists.ts) · [决策雷达](../../src/components/DecisionRadar.tsx) |
+| 作决定或交给智能体 | 在待拍板卡上点选方案或按数字键预选，原位展开拍板表单。待拍板卡和工作回合都可经「派给智能体」装入交棒抽屉。用户复制任务单时记录目标文件版本，目标换版后首页出现「去核对」。[首页装配](../../src/components/HomeView.tsx) · [概览卡](../../src/components/HomeBriefCards.tsx) |
 
-记忆卡暂无现行原则和记忆条目时，若还有待拍板事项，可从卡片进入拍板表单。用户在表单中勾选同步长期记忆后，由拍板回写任务更新或创建记忆载体。[工作区写入](workspace-writes.md)
+雷达展开时只计算当前所选的优先级、文档或批阅视图，已定案与状态未知的组在展开时才排序和渲染。首页隐藏全局目录侧栏，顶栏导航居中、两侧放工具。阶段分布独立于主区域，有专项且有已分类文档时才显示。「决策」槽把文档份数与未决事项数分开计数。[雷达](../../src/components/DecisionRadar.tsx) · [首页](../../src/components/HomeView.tsx)
+
+首页会预取记忆载体正文来展示现行原则。现行原则和记忆条目都为空、项目仍有待拍板事项时，可从记忆卡进入拍板表单。用户勾选「同步写入项目长期记忆」后，拍板回写任务才更新或创建记忆载体。[工作区写入](workspace-writes.md)
+
+### 决策雷达
+
+**从决定核对来源。** 顶栏雷达的「按文档」在每份来源文档下列出相关决定。点击事项打开该文档内第一条可定位的证据。同一文档的多条依据可以展开，按显示的版本号选择对应的行、Office 段落或 PDF 页码。单份依据的记载与决定汇总状态有差别时，两者并列显示。快速拍板沿用表单的首份依据，只在对应行提供。[决策雷达](../../src/components/DecisionRadar.tsx)
 
 ### 阅读器
+
+**从文件追查变化。** 文件时间线默认按发生时间从新到旧排列，发生日期未知时标出采集时间，也可切换为全按采集时间排序。只有日期精度的记录保留到天。版本下可展开相关事件，决定事件也可通过载荷中的版本标识关联原文。缺少标识或所指版本未载入的事件单列。快照不可用时保留版本记录。抽屉正文和轻预览都跟随所选版本，等待时显示读取状态。进入历史版本后，阅读器保留与最新版比对的入口，切版由读者决定。[时间线排序](../../src/utils/fileTimeline.ts) · [文件时间线](../../src/components/FileTimelineDrawer.tsx) · [轻预览](../../src/components/QuickPreviewModal.tsx)
 
 阅读器标题栏是**恒定单行**：`ReaderFileHeaderSection`（[`readerChromeSections.tsx`](../../src/components/reader/readerChromeSections.tsx)）身份段 + 操作段，`index.css` 的 `.glx-reader-header` 显式 `flex-wrap: nowrap`。容器宽度 ≤980px 时不折行，只按固定顺序让位：变更提示 → 文档日期（`data-reader-header-secondary`，已去掉灰底胶囊；日期同时写进版本轴悬浮说明，隐藏后仍可查）→ 阅读状态文案（保留 `aria-label`）。阅读纸正文用 17px / 1.88 行高与行内 code 底色，长文段落间距沿用既有 `space-y-6`。
 
 右栏 `RightInspector` 只承担阅读证据：所选对象详情、时光轨迹、引用与反向引用、决策归属、折叠的个人备注，以及底部「文件时间线」「加入证据篮」两个动作；文件物理操作与「复制给智能体」分别由标题栏 ⋯ 菜单与顶栏「交棒」统一承接。三栏不是无条件并排：展开溯源且窗口窄于 1536px 时，`AppLibraryStage` 自动收起左侧目录树（记住是自动收起，关闭溯源时恢复），把宽度让给正文；用户在展开期间手动改过侧栏则尊重手动状态。
 
-原位拍板卡（`DecisionResolveCard`）默认只露议题、方案、备注与「确认拍板 / 已知悉」；确认人、角色、生效范围与生效日期折叠为一行「确认身份：… · 修改」，确认人缺失时自动展开。Markdown 围栏代码块交给 `tokenizeCodeLines`（[`codeSyntax.ts`](../../src/utils/codeSyntax.ts)）按围栏语言着色；非 Markdown 源码预览走同一套 tokenizer。
+原位拍板卡（`DecisionResolveCard`）默认只露议题、方案、备注与「确认拍板 / 已知悉」；确认人、角色、生效范围与生效日期折叠为一行「确认身份：… · 修改」，确认人缺失时自动展开。Markdown 阅读模型（[`readerMarkdownModel.ts`](../../src/components/reader/readerMarkdownModel.ts)）在不使用 `dangerouslySetInnerHTML` 的前提下安全解析常见 GitHub 风格 HTML 标签（如 `<p align="center">`、`<div>`、`<img width height alt>`、`<a>`、`<strong>`、`<em>`、`<code>`、`<hr>` 并跳过 `<!-- ... -->` 注释，同时完整保留反引号代码片段与泛型尖括号字面）；围栏代码块交给 `tokenizeCodeLines`（[`codeSyntax.ts`](../../src/utils/codeSyntax.ts)）按围栏语言着色；非 Markdown 源码预览走同一套 tokenizer。
 
 ### 取数
 
@@ -102,6 +130,8 @@ store 反过来从组件导入值（`pageItemToEvent`、`enterEventFrame`、`Tab
 - **没有 ESLint、Prettier 或任何格式化工具。** `npm run lint` 是 `tsc --noEmit` 加注释门禁（`scripts/lint-comments.mjs`）。
 
 ## 样式约定
+
+复审已有界面和设计新交互时，先确定用户此刻要判断什么，再决定哪些信息常显、哪些按需展开、哪些情形值得打断。具体取舍见[时间与注意力](../product-principles.md)。
 
 - Tailwind 4 工具类为主，语义色经 `index.css` 的 `@theme inline` 映射成 CSS 变量。
 - 四个独立 CSS 文件：`index.css`（令牌与全局）、`styles/motion.css`（动效层）、`components/canvas/canvasWidgets.css`（舷窗内的 `.cvw-*`）、`components/eventGraph.css`（下钻层）。后两个只使用 `--cv-*` 令牌，`canvas-theme.test.ts` 守着画布文件里不出现裸十六进制色值。

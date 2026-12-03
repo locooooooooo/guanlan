@@ -415,7 +415,7 @@ test('SSR：首页渲染晨报与三张递进主卡，无阶段目录时不挂�
   );
 
   assert.ok(html.includes('data-home-brief-line'), '一句话司辰晨报挂载');
-  assert.ok(html.includes('智能体昨日至今'), '晨报含迭代口径短句');
+  assert.ok(html.includes('昨日至今') && !html.includes('智能体昨日至今'), '晨报说明记录时段，未知作者的改动不指派给智能体');
   assert.ok(html.includes('当前暂无待拍板'), '零待决时晨报如实降级');
   assert.ok(
     html.includes('data-brief-card="decision"') || html.includes('data-brief-cards-quiet'),
@@ -423,7 +423,7 @@ test('SSR：首页渲染晨报与三张递进主卡，无阶段目录时不挂�
   );
   assert.ok(
     html.includes('data-brief-card="iteration"') || html.includes('data-brief-cards-quiet'),
-    '智能体每日迭代卡挂载'
+    '项目工作回合卡挂载'
   );
   assert.ok(
     html.includes('data-brief-card="memory"') || html.includes('data-brief-cards-quiet'),

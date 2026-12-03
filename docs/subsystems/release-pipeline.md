@@ -101,7 +101,9 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 
 ## 发布
 
-发布由 `release.yml` 完成，分两个作业。
+准备发布时，在仓库根目录运行 `npm run preflight` 与 `npm run gate -- --full`。版本号和许可索引按上面的步骤一起更新。只改测试的提交可以随下一次发布交付。[版本号](#版本号) · [第三方许可索引](#第三方许可索引)
+
+`release.yml` 分两个作业。[发布工作流](../../.github/workflows/release.yml)
 
 **`build`（Windows）**，推送 `v*` 标签或手动触发时运行：
 
@@ -122,12 +124,14 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 
 ### 发布判定
 
-一次发布算数，要同时满足：
+按标签和实际发布记录逐项核对。
 
-- 标签在 `main` 上，并且是 `origin/main` 的祖先。
-- 标签所在的提交（或之后包含它的提交）有一次完整跑完并且全绿的 `ci`。被下一次推送取消的运行不算。
-- Release 带齐四个资产，`SHA256SUMS` 与文件一致。
-- 它是最高的版本，并且带着 Latest 标记。
+| 核对项 | 验收凭据 |
+| --- | --- |
+| 发布提交 | 标签与版本号相符，且标签所指的提交是 `origin/main` 的祖先。 |
+| 验证 | CI 启用时，标签所指提交的 `ci` 完整通过，满足两份既有规范。取消的运行不计入。只有后继提交通过时，能否作为发布凭据仍待裁定。CI 停用期间，在标签所指提交上运行 `npm run gate -- --full` 并保留运行记录。[两份规范的原文出处](../../LESSONS.md#待处理) |
+| 下载文件 | Release 页面可访问，包含 NSIS、MSI、独立 CLI 和 `SHA256SUMS`。校验和与下载文件一致。 |
+| Latest | 最高版本标记为 Latest，补发旧版本时保留最新版本的标记。 |
 
 **标签不等于 Release。** 打完标签要看 Release 真的存在、资产齐全。构建失败的标签要记下来，不能让下一个标签把它盖过去。打标签之前先看 `git tag` 里下一个空闲的版本号，两个人或两个会话同时打标签会撞车。
 
@@ -143,7 +147,9 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 
 ## CI
 
-**当前状态：GitHub 上的 `ci` 工作流已停用。** 它唯一一次运行（`main` 上）五个作业一个都没启动，注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式，然后在仓库的 Actions 页面重新启用这个工作流。在它恢复之前，**验证以本地为准**：`npm run gate -- --full` 就是在 Windows 上跑下面 `rust-desktop` 与 `smoke` 两个作业的命令，`frontend` 与 `rust-core` 的命令用同样的方式手跑（`rust-core` 在 Windows 上跑过；Ubuntu 特有的部分本机没有对应环境）。
+工作流的启停与历史运行记录在仓库 Actions 中查看。曾因账户额度或付款问题停用的情况及恢复事项记在[待处理问题](../../LESSONS.md#待处理)。CI 停用时的发布凭据见[发布判定](#发布判定)。
+
+在 Windows 本地，安装前端依赖后，`npm run gate` 运行前端检查、安装包配置校验和 Rust 工作区检查。`--full` 追加 release 服务构建、夹具、冒烟与 Node ↔ Rust 写入对拍。运行记录对应实际执行的平台，Ubuntu 作业按其工作流单独核对。[本地门禁步骤](../../scripts/gate.mjs) · [CI 工作流](../../.github/workflows/ci.yml)
 
 `ci.yml` 在推送到 `main`、提 PR 时触发，也可以手动触发，共四个作业：
 

@@ -110,6 +110,11 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
     setIsMobileRightOpen(false);
   };
 
+  const missingSourceRevision = readerAnchor?.revisionId && (
+    readerAnchor.fileId !== activeFile.file_id ||
+    !activeFile.revisions.some((revision) => revision.revision_id === readerAnchor.revisionId)
+  );
+
   return (
     <>
       <div className="xl:hidden relative flex items-center justify-between px-4 py-1.5 bg-card/82 dark:bg-card/88 backdrop-blur-md border-b border-[color:var(--glass-hairline)] shadow-[0_1px_3px_color-mix(in_srgb,var(--ink-strong)_6%,transparent)] text-xs">
@@ -312,10 +317,24 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
                 </div>
               </div>
             )}
-            <ReaderView
-              sourceLine={readerAnchor?.fileId === activeFile.file_id && readerAnchor.revisionId === pinnedRevisionId ? readerAnchor.line : undefined}
-              officeAnchor={readerAnchor?.fileId === activeFile.file_id && readerAnchor.revisionId === pinnedRevisionId ? readerAnchor.officeAnchor : undefined}
-              pdfAnchor={readerAnchor?.fileId === activeFile.file_id && readerAnchor.revisionId === pinnedRevisionId ? readerAnchor.pdfAnchor : undefined}
+            {missingSourceRevision ? (
+              <div role="status" className="m-auto space-y-3 p-4 text-center text-sm text-muted-foreground">
+                <p>暂未取得这条记录所指的版本。</p>
+                <div className="flex justify-center gap-2">
+                  {returnBreadcrumb && (
+                    <Button variant="secondary" size="sm" onClick={handleFollowReturnBreadcrumb}>
+                      {returnBreadcrumb.label}
+                    </Button>
+                  )}
+                  <Button variant="secondary" size="sm" onClick={() => handleOpenFileTimeline(readerAnchor.fileId)}>
+                    查看文件时间线
+                  </Button>
+                </div>
+              </div>
+            ) : <ReaderView
+              sourceLine={readerAnchor?.line}
+              officeAnchor={readerAnchor?.officeAnchor}
+              pdfAnchor={readerAnchor?.pdfAnchor}
               focusSectionId={
                 readerFocusSection && readerFocusSection.fileId === activeFile.file_id
                   ? readerFocusSection.sectionId
@@ -371,7 +390,7 @@ export function AppLibraryStage({ ctx }: { ctx: WorkspaceStoreCtx }) {
               indexGeneration={config.runtimeStatus.indexGeneration}
               stateOverview={stateOverview}
               systemActions={systemActions}
-            />
+            />}
           </div>
 
           {libraryMode === 'overview' && (

@@ -363,14 +363,13 @@ pub fn list_files_tx(
             .query_map(params_from_iter(file_ids.iter()), |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
+                    (row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?),
                 ))
             })
             .map_err(internal_sql)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
-        firsts.extend(rows.into_iter().map(|(fid, rid, occ)| (fid, (rid, occ))));
+        firsts.extend(rows);
     }
 
     let last_ids: Vec<Value> = files
@@ -457,6 +456,7 @@ pub fn list_files_tx(
                 first_source_time: firsts
                     .get(f.file_id.as_str())
                     .and_then(|(_, occ)| occ.clone()),
+                first_revision_id: firsts.get(f.file_id.as_str()).map(|(id, _)| id.clone()),
                 coverage: coverage_of(store, &f.format, current),
                 pdf_status: if f.format == "pdf" {
                     Some(match current {

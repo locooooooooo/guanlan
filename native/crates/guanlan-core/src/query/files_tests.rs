@@ -276,6 +276,11 @@ fn files_summary_fields() {
         Some(format!("{main_id}_r3").as_str())
     );
     assert_eq!(main.first_source_time.as_deref(), Some("2026-01-01"));
+    assert_eq!(
+        main.first_revision_id.as_deref(),
+        Some(format!("{main_id}_r1").as_str()),
+        "矩阵日期与版本标识须来自同一条记录"
+    );
     assert_eq!(main.coverage, "full_text");
     assert!(main.snapshot_available);
     assert_eq!(main.title, "主文件");

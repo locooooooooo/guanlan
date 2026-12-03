@@ -17,6 +17,8 @@
   - L4A 进度 `total = 0` 时置空，不造 100% 的假进度。来源：`src/stores/useWorkspaceStore.tsx`。
   - 状态投影在没有服务端数据时走本地回退，未决计数如实为 `null`，不拿 `0` 冒充已对账。来源：`src/utils/stateProjection.ts`。
 
+- **从历史记录打开原文，要等到文件与版本都匹配再显示正文。** 文件摘要可能先于版本链到达。如果阅读器在这段间隙展示当前版，核对旧方案的人就会看到后来改过的尺寸。移除版本检查后，「阅读每日记录时，版本链未载入也不会短暂展示最新版正文」会读到最新的 150 厘米，恢复检查后读到旧版的 120 厘米。[阅读器回归测试](test/home-sidebar-daily-calendar.test.ts)
+
 ## 缓存与派生数据要跟着事实走
 
 - **事实变了，建立在它上面的缓存要失效。** 磁盘改动带来新版本时若不丢掉旧的详情缓存，阅读器停在旧版本，「标为已读」标错版本，未读永远清不掉。来源：`applyFileSummaries`。
@@ -99,6 +101,7 @@
 
 ## 界面
 
+- **按日期打开原文时，让日期和版本标识来自同一条记录。** 文档矩阵曾按首稿日期摆放文件，点击时却使用当前版本。布展项目里，11 月 27 日的 120 厘米因此被显示为 12 月 1 日修订后的 150 厘米。回归用例同时核对首版、当前版，以及旧摘要缺少标识时的处理。[文件摘要测试](native/crates/guanlan-core/src/query/files_tests.rs) · [矩阵版本选择测试](test/workspace-client-v1.test.ts)
 - **渲染路径里不要裸读本机存储。** 浏览器禁止所有 Cookie 时，首次访问 `localStorage` 就抛异常，顶栏渲染失败等于整棵树白屏。门控 UI 缺席可以接受，白屏不能。来源：`src/utils/safeStorage.ts`。
 - **事件派发结束后不要再读 `currentTarget`。** React 在派发一结束就把它置空，而 `setState` 的更新函数可能拖到渲染期才执行，读它会抛异常并白屏。来源：`src/components/DocumentTimeMachineView.tsx`。
 - **直跳不是开关。** 画布里「再点同值即清空」是 toggle，首页跳转要的是锁定聚焦，不能复用同一个处理器。来源：`src/components/app/AppMainViews.tsx`。
@@ -122,13 +125,14 @@
 
 ## 已在代码规范里的
 
-下面这些从第一天起就写进了 [docs/code-standards.md](docs/code-standards.md)，这里不再重复：一个改动只做一件事；修复要带一个没有它就失败的测试；测试不碰网络；测试用真实输入；不完整的范围不判缺失；解析器要有硬上限；跨实现的规则先改共享向量；超限要明确拒绝；默认值不覆盖用户设置；记录要等运行结束再写；计时测试留余量。
+单一目标、测试与证据、范围完整性、实现兼容和默认值等规则已收入工程规范。查询当前要求时，按任务直接查对应章节。[改动范围](docs/code-standards.md#一个改动包含什么) · [测试规范](docs/code-standards.md#测试) · [验收标准](docs/code-standards.md#验收标准)
 
 ## 待处理
 
 建立这套规范的过程中看到、但按「一个改动一个目标」没有顺手修的问题。每一条都应该有自己的 Issue，修掉之后从这里删掉：
 
 - **需要维护者决定的：**
+  - 发布标签只在后继提交上有绿色 CI 时能否验收，历史文字有两种口径。提交 `74128a6` 的代码规范写「标签所在提交」，同一提交的发布手册也接受「之后包含它的提交」。`09eca03` 明确了 CI 停用期间须在标签提交上跑本地全量门禁。后继提交的适用条件仍待统一。[发布判定](docs/subsystems/release-pipeline.md#发布判定)
   - 桌面应用「一键配置 MCP」写入的宿主配置在应用下次启动后失效：桌面壳每次绑随机端口，配置里的命令 `guanlan` 又不在 `PATH` 上（安装包不改 `PATH`）。
   - 安装包里没有随附许可文件：`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。要不要随安装包带上、以什么形式带，由维护者定。安装包按 `embedBootstrapper` 内嵌了 WebView2 引导程序（微软的安装器，约 1.8 MB），它的再分发条款没有核实过。
   - GitHub 上的 `ci` 工作流已停用。它唯一一次运行（`main` 上）五个作业一个都没启动，失败注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式；恢复之前，验证以本地 `npm run gate -- --full` 为准（见[构建与发布](docs/subsystems/release-pipeline.md#ci)）。

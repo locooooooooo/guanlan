@@ -8,7 +8,9 @@
 
 > Chronos keeps time. Guanlan reveals the trace. Your folders stay local — every change and decision stays traceable.
 
-Guanlan is a local-first file workbench with zero lock-in. Open an existing folder to follow a document through its revisions, trace a decision to the evidence available at the time, or hand selected versions to a coding agent.
+Guanlan is a local-first file workbench with zero lock-in. Open an existing folder of code, research notes or exhibition plans and follow the project through its daily records.
+
+Guanlan helps you spend your attention on decisions that need your judgment. When you return to a project, see which decisions are holding up other work. If two plans disagree, open the version recorded that day, compare revisions to find when they diverged, and give the person making the correction the evidence they need. [Time and attention in product design](docs/product-principles.md)
 
 ## Install on Windows
 
@@ -62,16 +64,9 @@ Indexing and search run locally. Guanlan has no telemetry or cloud sync. On page
 
 The frontend uses React 19, Vite and Tailwind CSS. Three Rust crates under `native/` provide the domain model and SQLite index, the HTTP/SSE service and MCP proxy, and the Tauri v2 desktop shell. The Node pipeline under `server/` provides the write-parity reference and generates fixtures. [Subsystem guide](docs/subsystems/README.md)
 
-The detailed guides are written in Chinese.
+The documentation is in Chinese. The guide links everyday workflows to the CLI manual, subsystem references, data contracts and release instructions. [Documentation guide](docs/README.md)
 
-| Task | Documentation |
-| --- | --- |
-| Find a workflow or guide | [Product and documentation guide](docs/README.md) |
-| Look up commands, environment variables, benchmarks or MCP setup | [Reference manual](docs/reference.md) |
-| Inspect storage or API fields | [Storage contract](native/docs/contract-storage.md) · [Query contract](native/docs/contract-query-api.md) |
-| Change code or contribute | [Repository instructions](AGENTS.md) · [Code standards](docs/code-standards.md) · [Contributor guide](docs/contributors.md) |
-
-Run `npm run gate` before committing. Use `npm run gate -- --full` to include the release build, fixtures, smoke tests and Node ↔ Rust write parity. [Lessons and known issues](LESSONS.md)
+Read the repository instructions before changing code. Run `npm run gate` before committing. The acceptance criteria explain when to add smoke tests and Node ↔ Rust write parity with `npm run gate -- --full`. [Repository instructions](AGENTS.md) · [Acceptance criteria](docs/code-standards.md#验收标准) · [Contributor guide](docs/contributors.md)
 
 ## License
 

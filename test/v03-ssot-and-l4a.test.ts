@@ -6,7 +6,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DecisionRadar } from '../src/components/DecisionRadar';
 import HomeView from '../src/components/HomeView';
-import { buildDecisionRadarView } from '../src/utils/decisionLists';
+import { buildDecisionRadarView, decisionSourceVersionLabel } from '../src/utils/decisionLists';
+import { buildBriefPendingDecisions } from '../src/utils/homeBrief';
 import type { DecisionAssertion } from '../src/types/guanlan';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -100,6 +101,50 @@ test('雷达三种视图排除候选，保留冲突优先、证据文档及无�
   assert.deepEqual(buildDecisionRadarView(decisions, 'review'), {
     mode: 'review', items: [conflict, pending],
   });
+});
+
+test('同一决定在每份证据文档下各出现一次，同一文档的两版保留两条依据', () => {
+  const decision = makePendingDecision(7);
+  decision.evidences = ['展台方案.md', '采购单.md', '展台方案.md'].map((path, i) => ({
+    source_id: `s${i}`, relative_path: path, file_id: path, revision_id: `${path}_r${i === 2 ? 2 : 1}`,
+    lineStart: 8, lineEnd: 8, observed_at: '2026-12-01T09:10:00Z',
+    claimedStatus: decision.status, exactQuote: decision.question, note: '',
+  }));
+  const { groups } = buildDecisionRadarView([decision], 'doc');
+  assert.deepEqual(groups?.map(([path]) => path).sort(), ['展台方案.md', '采购单.md'].sort(), '两份证据都可从文档组进入');
+  assert.ok(groups?.every(([, items]) => items.length === 1 && items[0] === decision));
+  assert.deepEqual(decision.evidences.filter((e) => e.relative_path === '展台方案.md').map(decisionSourceVersionLabel), ['v1', 'v2']);
+  assert.equal(decisionSourceVersionLabel({ file_id: 'f1', revision_id: 'legacy_r2' }), '版本 legacy_r2');
+  assert.equal(decisionSourceVersionLabel({ file_id: 'f1', revision_id: '' }), '未记录版本');
+});
+
+test('首页、雷达优先级与逐项批阅先看冲突和阻塞，同等影响先看等待更久的决定', () => {
+  const nowMs = Date.parse('2026-11-30T12:00:00Z');
+  const withTimes = (idx: number, ...times: string[]) => {
+    const dec = makePendingDecision(idx);
+    dec.evidences = times.map((observed_at, i) => ({
+      source_id: String(i), file_id: 'plan', revision_id: String(i), relative_path: '布展/预算.md',
+      lineStart: 1, lineEnd: 2, observed_at, claimedStatus: dec.status, exactQuote: dec.question, note: '',
+    }));
+    return dec;
+  };
+  const unknown = withTimes(1, '日期待考', '2027-01-01T12:00:00Z');
+  const recent = withTimes(2, '2026-11-29T12:00:00Z');
+  const oldest = withTimes(3, '2026-11-30T09:00:00Z', '2026-11-21T09:00:00Z');
+  const blocked = withTimes(4, '2026-11-30T12:00:00Z');
+  blocked.impactBlocked = ['印刷', '安装'];
+  const conflict = withTimes(5);
+  conflict.status = '来源不一致';
+  conflict.impactBlocked = [];
+  const input = [unknown, recent, oldest, blocked, conflict];
+  const expected = [conflict, blocked, oldest, recent, unknown];
+  const brief = buildBriefPendingDecisions(input, 5, nowMs);
+  assert.deepEqual(brief.map((d) => d.decisionId), expected.map((d) => d.decision_id), '首页焦点顺序');
+  assert.equal(brief[2].stallDays, 9);
+  assert.equal(brief[4].stallDays, null);
+  const priority = buildDecisionRadarView(input, 'priority', nowMs);
+  assert.deepEqual(priority.pending, expected.slice(1), '按优先级查看');
+  assert.deepEqual(buildDecisionRadarView(input, 'review', nowMs).items, expected, '逐项批阅');
 });
 
 test('HomeView counts pending decisions from the same considered list as its card; server total stays off the home surface', () => {

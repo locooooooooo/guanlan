@@ -888,11 +888,11 @@ export function folderOfRelativePath(relativePath: string): string {
 
 /** 文件摘要 → 资产库 FileRecord（镜像 project.ts:189-206 的 active 投影） */
 export function fileSummaryToFileRecord(item: FileSummary): FileRecord {
-  const placeholder: Revision | null = item.current_revision_id
+  const placeholder: Revision | null = item.current_revision_id && item.revision_count > 0
     ? {
         revision_id: item.current_revision_id,
         file_id: item.file_id,
-        versionNumber: item.revision_count || 1,
+        versionNumber: item.revision_count,
         content_sha256: '',
         observed_at: item.last_observed_at,
         source_time: item.first_source_time || undefined,
@@ -911,6 +911,7 @@ export function fileSummaryToFileRecord(item: FileSummary): FileRecord {
     roleProvenance: '来自路径',
     topics: [],
     current_revision_id: item.current_revision_id || '',
+    first_revision_id: item.first_revision_id,
     revisions: placeholder ? [placeholder] : [],
     coverage: item.coverage as CoverageKind,
     pdfStatus: item.format === 'pdf' ? 'unindexed' : undefined,

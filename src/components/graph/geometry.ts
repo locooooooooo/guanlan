@@ -81,6 +81,45 @@ export function computeSafeTrunkEndY(stageHeight: number): number {
   if (!Number.isFinite(stageHeight) || stageHeight <= 0) return 640;
   return Math.max(500, Math.min(640, Math.round(stageHeight - TRUNK_DOCK_CLEARANCE_PX)));
 }
+
+/** 司辰主干动态伸缩参数：活跃日、空档日步长与轴长上下限（px）。 */
+export const TRUNK_ACTIVE_TICK_STEP_PX = 56;
+export const TRUNK_EMPTY_TICK_STEP_PX = 22;
+export const TRUNK_MIN_AXIS_SPAN_PX = 144;
+export const TRUNK_MAX_AXIS_SPAN_PX = 1120;
+
+/** 动态主干底界：按活跃日与空档日数量自适应伸缩，避免少量沉淀拉成固定长轴或大量日期被压扁。 */
+export function computeDynamicTrunkEndY({
+  trunkStartY,
+  activeTickCount,
+  emptyTickCount = 0,
+  safeEndY,
+}: {
+  trunkStartY: number;
+  activeTickCount: number;
+  emptyTickCount?: number;
+  safeEndY: number;
+}): number {
+  const active = Math.max(0, activeTickCount);
+  const empty = Math.max(0, emptyTickCount);
+  const total = active + empty;
+  if (total === 0) {
+    return Math.min(safeEndY, trunkStartY + TRUNK_AXIS_PAD * 2 + 220);
+  }
+  const rawSpan =
+    total <= 1
+      ? TRUNK_MIN_AXIS_SPAN_PX
+      : Math.max(
+          TRUNK_MIN_AXIS_SPAN_PX,
+          active * TRUNK_ACTIVE_TICK_STEP_PX + empty * TRUNK_EMPTY_TICK_STEP_PX
+        );
+  const span = Math.min(TRUNK_MAX_AXIS_SPAN_PX, rawSpan);
+  const dynamicEnd = Math.round(trunkStartY + TRUNK_AXIS_PAD * 2 + span);
+  if (active <= 8 && total <= 10) {
+    return Math.min(safeEndY, dynamicEnd);
+  }
+  return dynamicEnd;
+}
 /** 3.4：点日期/司辰切版本时的运镜时长（ms）——与 index.css 的 --dur-pan 同值 */
 export const PAN_TRANSITION_MS = 500;
 /** 3.2：展开时内部子卡的弹簧交错步长（ms，契约 40ms） */

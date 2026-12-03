@@ -248,6 +248,24 @@
   content: none;
 }
 
+@keyframes glx-deck-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.glx-deck-progress {
+  transform-origin: left center;
+  animation: glx-deck-progress var(--glx-deck-dur, 4800ms) linear 1 both;
+}
+
+.glx-deck-progress[data-paused='true'] {
+  animation-play-state: paused;
+}
+
 .glx-sheen-card:hover::after {
   content: none;
 }
@@ -1247,6 +1265,12 @@
   .glx-machine-lead-flow {
     animation: none;
     display: none;
+  }
+
+  .glx-deck-progress {
+    animation: none;
+    transform: scaleX(1);
+    opacity: 0.35;
   }
 
   /* 块二 · 全局兜底（当前注释停用，使用上方逐类降级；需启用时取消注释即可） */

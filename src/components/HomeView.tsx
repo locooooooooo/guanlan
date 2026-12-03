@@ -1,16 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Hourglass, Orbit, Reply, RotateCw, X } from 'lucide-react';
-import type { DecisionAssertion, FileRecord, RelationEdge, TimelineEvent } from '../types/guanlan';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Clock,
+  Hourglass,
+  Orbit,
+  Reply,
+  RotateCw,
+  Scale,
+  X,
+} from 'lucide-react';
+import type {
+  DecisionAssertion,
+  EvidencePointer,
+  FileRecord,
+  RelationEdge,
+  TimelineEvent,
+} from '../types/guanlan';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
 import { buildStageFlowModel } from '../utils/homeInsights';
-import { unresolvedDecisionCount } from '../utils/stateProjection';
+import { isUnresolvedDecision, unresolvedDecisionCount } from '../utils/stateProjection';
 import {
   buildBriefMemoryEntries,
   buildBriefPendingDecisions,
+  buildBriefProjectTimeline,
   buildBriefResolvedTimeline,
+  buildBurstDispatchPointers,
+  buildDecisionDispatchPointers,
   buildMorningBriefLine,
   countEffectivePrinciples,
+  decisionStallDays,
+  formatElapsedSince,
 } from '../utils/homeBrief';
 import { buildWorkBursts, type RecentCommit } from '../utils/sessionBursts';
 import { handbackChangedFiles, type HandbackRecord } from '../utils/handbackCheck';
@@ -24,9 +46,20 @@ import { useMorningReviewKeys } from '../hooks/useMorningReviewKeys';
 import { rememberReviewFocus, takeReviewFocus } from '../utils/reviewFocusMemory';
 import type { MorningReviewItem } from '../utils/morningReview';
 import { getRevisionContent } from '../utils/revisionContentStore';
-import { fetchRecentCommits } from '../services/workspaceClient';
+import { fetchRecentCommits, fetchRevisionContentsBatch } from '../services/workspaceClient';
+import type { EventDaysResult } from '../services/apiTypes';
+import { computeProjectIterationSummary } from '../utils/projectIteration';
+import {
+  buildFocusBubbleQueue,
+  collectBubblePreviewRevisionIds,
+  focusBubblePreviewFileId,
+} from '../utils/focusBubbles';
 import { Button } from './ui/primitives';
 import HomeBriefCards from './HomeBriefCards';
+import HomeFocusStage from './HomeFocusStage';
+import HomeProjectSidebar from './HomeProjectSidebar';
+
+const MEMORY_CARRIER_PREFETCH_LIMIT = 6;
 
 interface HomeViewProps {
   files: FileRecord[];
@@ -34,9 +67,17 @@ interface HomeViewProps {
   decisions?: DecisionAssertion[];
   edges?: RelationEdge[];
   workspaceKey?: string;
+  projectName?: string | null;
+  rootPath?: string | null;
+  eventDays?: EventDaysResult | null;
+  workspaceEventCount?: number | null;
+  indexGeneration?: number;
   onOpenDoc: (fileId: string) => void;
   onOpenPanorama: () => void;
+  onOpenDailyReview?: () => void;
+  onOpenDailyCalendar?: () => void;
   onOpenDecision?: (decisionId: string) => void;
+  onDispatchToAgent?: (pointers: EvidencePointer[]) => void;
   onQuickResolved?: (p: {
     decisionId: string;
     fileId: string;
@@ -83,9 +124,17 @@ const HomeView: React.FC<HomeViewProps> = ({
   decisions,
   edges,
   workspaceKey,
+  projectName = null,
+  rootPath = null,
+  eventDays = null,
+  workspaceEventCount = null,
+  indexGeneration = 0,
   onOpenDoc,
   onOpenPanorama,
+  onOpenDailyReview,
+  onOpenDailyCalendar,
   onOpenDecision,
+  onDispatchToAgent,
   onQuickResolved,
   onPreviewFile,
   handbackRecord = null,
@@ -98,21 +147,56 @@ const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const { greeting } = greetingHeader();
 
-  const sinceDay = useMemo(yesterdayLocalDay, []);
+  const sinceDay = yesterdayLocalDay();
   const packagesBase = useMemo(() => groupFilesIntoPackages(files), [files]);
   const packages = useMemo(
     () => (events.length > 0 ? enrichPackagesWithEvents(packagesBase, events) : packagesBase),
     [packagesBase, events]
   );
-  const fileById = useMemo(() => new Map(files.map((f) => [f.file_id, f])), [files]);
 
+  const nowMs = useMemo(() => Date.now(), [files.length, decisions?.length, events.length]);
   const decisionList = useMemo(() => decisions ?? [], [decisions]);
-  const pendingDecisions = useMemo(() => buildBriefPendingDecisions(decisionList, 2), [decisionList]);
+  const projectIteration = useMemo(
+    () =>
+      computeProjectIterationSummary({
+        projectName,
+        rootPath,
+        files,
+        events,
+        eventDays,
+        totalEventCount: workspaceEventCount,
+        decisions: decisionList,
+        nowMs,
+      }),
+    [projectName, rootPath, files, events, eventDays, workspaceEventCount, decisionList, nowMs]
+  );
+  const pendingForBubbles = useMemo(
+    () => buildBriefPendingDecisions(decisionList, 5, nowMs),
+    [decisionList, nowMs]
+  );
+  const pendingDecisions = useMemo(() => pendingForBubbles.slice(0, 2), [pendingForBubbles]);
   const resolvedTimeline = useMemo(() => buildBriefResolvedTimeline(decisionList), [decisionList]);
   const anchorIso = useMemo(
     () => (workspaceKey ? loadReviewAnchor(workspaceKey) : null),
     [workspaceKey]
   );
+  const anchorElapsed = useMemo(
+    () => (anchorIso ? formatElapsedSince(anchorIso, nowMs) : null),
+    [anchorIso, nowMs]
+  );
+  const { maxStallDays, blockingDecisionsCount } = useMemo(() => {
+    let maxDays: number | null = null;
+    let blocking = 0;
+    for (const d of decisionList) {
+      if (!isUnresolvedDecision(d)) continue;
+      if (d.impactBlocked.length > 0 || d.status === '来源不一致') blocking += 1;
+      const { stallDays } = decisionStallDays(d, nowMs);
+      if (stallDays !== null && (maxDays === null || stallDays > maxDays)) {
+        maxDays = stallDays;
+      }
+    }
+    return { maxStallDays: maxDays, blockingDecisionsCount: blocking };
+  }, [decisionList, nowMs]);
   const [recentCommits, setRecentCommits] = useState<RecentCommit[]>([]);
   useEffect(() => {
     if (dataSource !== 'real' || files.length === 0) return;
@@ -132,8 +216,37 @@ const HomeView: React.FC<HomeViewProps> = ({
     if (anchorIso) return localDay(anchorIso);
     return sinceDay;
   }, [anchorIso, sinceDay]);
+  const reviewStart = anchorIso ?? `${sinceDay}T00:00:00`;
+  const [carrierLoadTick, setCarrierLoadTick] = useState(0);
+  const allCarriers = useMemo(() => memoryCarriersOf(files), [files]);
+  const carriers = useMemo(() => {
+    const onlyMemory = allCarriers.filter((c) => c.kind === 'memory');
+    return onlyMemory.length > 0 ? onlyMemory : allCarriers;
+  }, [allCarriers]);
+  useEffect(() => {
+    if (dataSource !== 'real' || carriers.length === 0) return;
+    const revIds: string[] = [];
+    const prioritized = carriers.slice(0, MEMORY_CARRIER_PREFETCH_LIMIT);
+    for (const carrier of prioritized) {
+      const file = files.find((f) => f.file_id === carrier.fileId);
+      const rev =
+        file?.revisions.find((r) => r.revision_id === file.current_revision_id) ??
+        file?.revisions[file.revisions.length - 1];
+      if (!rev) continue;
+      if (!getRevisionContent(rev.revision_id)) revIds.push(rev.revision_id);
+    }
+    if (revIds.length === 0) return;
+    let cancelled = false;
+    void fetchRevisionContentsBatch(revIds, {}, 4).then(({ contents }) => {
+      if (cancelled) return;
+      if (Object.keys(contents).length > 0) setCarrierLoadTick((t) => t + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataSource, carriers, files]);
   const ruleWall = useMemo(() => {
-    const carriers = memoryCarriersOf(files);
+    void carrierLoadTick;
     const contents = new Map<string, string | null>();
     for (const carrier of carriers) {
       const file = files.find((f) => f.file_id === carrier.fileId);
@@ -143,7 +256,7 @@ const HomeView: React.FC<HomeViewProps> = ({
       contents.set(carrier.fileId, entry?.state === 'ready' ? entry.text ?? null : null);
     }
     return buildMemoryRuleWall({ carriers, contents, now: new Date() });
-  }, [files]);
+  }, [carriers, files, carrierLoadTick]);
   const memoryEntries = useMemo(
     () =>
       buildBriefMemoryEntries({
@@ -163,20 +276,135 @@ const HomeView: React.FC<HomeViewProps> = ({
         decisions: decisionList,
         edges,
         commits: recentCommits,
-        anchorIso,
+        anchorIso: reviewStart,
         dayLimit: 3,
         resolveRevisionText: (fileId, revisionId) => {
           const entry = getRevisionContent(revisionId);
           return entry?.state === 'ready' ? entry.text ?? null : null;
         },
       }),
-    [events, files, decisionList, edges, recentCommits, anchorIso]
+    [events, files, decisionList, edges, recentCommits, reviewStart]
+  );
+  const timelineBursts = useMemo(() => {
+    const shownKeys = new Set(bursts.map((b) => `${b.startedAt}|${b.headline}`));
+    const history = anchorIso
+      ? buildWorkBursts({
+          events,
+          files,
+          decisions: decisionList,
+          edges,
+          commits: recentCommits,
+          dayLimit: 8,
+          resolveRevisionText: (fileId, revisionId) => {
+            const entry = getRevisionContent(revisionId);
+            return entry?.state === 'ready' ? entry.text ?? null : null;
+          },
+        })
+      : bursts;
+    return history.filter((b) => !shownKeys.has(`${b.startedAt}|${b.headline}`));
+  }, [anchorIso, bursts, events, files, decisionList, edges, recentCommits]);
+  const projectTimeline = useMemo(
+    () =>
+      buildBriefProjectTimeline({
+        decisions: decisionList,
+        bursts: timelineBursts,
+        limit: 6,
+      }),
+    [decisionList, timelineBursts]
   );
   const anchorLabel = useMemo(() => {
     if (!anchorIso) return null;
     const d = new Date(anchorIso);
     return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }, [anchorIso]);
+  const handbackChanged = useMemo(
+    () => handbackChangedFiles(handbackRecord, files),
+    [handbackRecord, files]
+  );
+  const iterationWindowLabel = anchorLabel ? '自上次批阅' : '昨日至今';
+  const resolvedMemoryHint = useMemo(
+    () =>
+      memoryEmptyHint({
+        carrierCount: ruleWall.carriers.length,
+        activeRuleCount: ruleWall.activeCount,
+      }),
+    [ruleWall.carriers.length, ruleWall.activeCount]
+  );
+  const bubblePreviewRevIds = useMemo(
+    () =>
+      collectBubblePreviewRevisionIds({
+        files,
+        events,
+        handbackFiles: handbackChanged,
+        bursts,
+        decisions: decisionList,
+        pendingDecisions: pendingForBubbles,
+      }),
+    [files, events, handbackChanged, bursts, decisionList, pendingForBubbles]
+  );
+  useEffect(() => {
+    if (dataSource !== 'real' || bubblePreviewRevIds.length === 0) return;
+    const missing = bubblePreviewRevIds.filter((id) => !getRevisionContent(id));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void fetchRevisionContentsBatch(missing, {}, 4).then(({ contents }) => {
+      if (cancelled) return;
+      if (Object.keys(contents).length > 0) setCarrierLoadTick((t) => t + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataSource, bubblePreviewRevIds]);
+
+  const focusBubbles = useMemo(() => {
+    void carrierLoadTick;
+    return buildFocusBubbleQueue({
+      files,
+      events,
+      resolveRevisionText: (revisionId) => {
+        const entry = getRevisionContent(revisionId);
+        return entry?.state === 'ready' ? entry.text ?? null : null;
+      },
+      handbackFiles: handbackChanged,
+      pendingDecisions: pendingForBubbles,
+      decisions: decisionList,
+      bursts,
+      principleCount,
+      ruleWall,
+      memoryEntries: memoryEntries.slice(0, 2),
+      memoryHint: resolvedMemoryHint,
+      timelineEntries: projectTimeline,
+      windowLabel: iterationWindowLabel,
+    });
+  }, [
+    carrierLoadTick,
+    files,
+    events,
+    handbackChanged,
+    pendingForBubbles,
+    decisionList,
+    bursts,
+    principleCount,
+    ruleWall,
+    memoryEntries,
+    resolvedMemoryHint,
+    projectTimeline,
+    iterationWindowLabel,
+  ]);
+  const [surfaceMode, setSurfaceMode] = useState<'bubble' | 'overview'>('bubble');
+  const [bubbleIndex, setBubbleIndex] = useState(0);
+  const [clearedAll, setClearedAll] = useState(false);
+  useEffect(() => {
+    if (focusBubbles.length === 0) {
+      setBubbleIndex(0);
+      setClearedAll(false);
+      return;
+    }
+    setBubbleIndex((prev) => (prev >= focusBubbles.length ? focusBubbles.length - 1 : prev));
+  }, [focusBubbles.length]);
+  const safeBubbleIndex =
+    focusBubbles.length > 0 ? Math.min(Math.max(0, bubbleIndex), focusBubbles.length - 1) : 0;
+
   const reviewItems = useMemo<MorningReviewItem[]>(
     () => [
       ...pendingDecisions.map((item) => ({
@@ -215,16 +443,84 @@ const HomeView: React.FC<HomeViewProps> = ({
     const idx = reviewItems.findIndex((item) => item.id === id);
     if (idx >= 0) setFocusIndex(idx);
   };
+  const isBubbleNavActive = surfaceMode === 'bubble' && !clearedAll && focusBubbles.length > 0;
   useMorningReviewKeys({
-    enabled: dataSource === 'real' && reviewItems.length > 0,
-    itemCount: reviewItems.length,
-    focusIndex,
-    onFocusIndex: (next) => setFocusIndex(stepReviewIndex(focusIndex, reviewItems.length, next > focusIndex ? 1 : -1)),
+    enabled:
+      dataSource === 'real' &&
+      (isBubbleNavActive ? focusBubbles.length > 0 : reviewItems.length > 0),
+    itemCount: isBubbleNavActive ? focusBubbles.length : reviewItems.length,
+    focusIndex: isBubbleNavActive ? safeBubbleIndex : focusIndex,
+    onFocusIndex: (next) => {
+      if (isBubbleNavActive) {
+        setClearedAll(false);
+        setBubbleIndex(
+          stepReviewIndex(safeBubbleIndex, focusBubbles.length, next > safeBubbleIndex ? 1 : -1)
+        );
+        return;
+      }
+      setFocusIndex(stepReviewIndex(focusIndex, reviewItems.length, next > focusIndex ? 1 : -1));
+    },
     onPreview: (index) => {
+      if (isBubbleNavActive) {
+        const fid = focusBubblePreviewFileId(focusBubbles[index]);
+        if (fid) onPreviewFile?.(fid);
+        return;
+      }
       const item = reviewItems[index];
       if (item?.previewFileId) onPreviewFile?.(item.previewFileId);
     },
     onOpen: (index) => {
+      if (isBubbleNavActive) {
+        const bubble = focusBubbles[index];
+        if (!bubble) return;
+        if (bubble.kind === 'handback' && bubble.files[0]) {
+          leaveHome();
+          onOpenDoc(bubble.files[0].file_id);
+          return;
+        }
+        if (bubble.kind === 'decision') {
+          leaveHome();
+          onOpenDecision?.(bubble.item.decisionId);
+          return;
+        }
+        if (bubble.kind === 'iteration') {
+          const first = bubble.burst.files[0]?.fileId;
+          if (first) {
+            leaveHome();
+            onOpenDoc(first);
+          }
+          return;
+        }
+        if (bubble.kind === 'memory') {
+          const entry = bubble.entries[0];
+          if (entry?.decisionId) {
+            leaveHome();
+            onOpenDecision?.(entry.decisionId);
+            return;
+          }
+          const fid = entry?.fileId ?? bubble.ruleWall.carriers[0]?.fileId;
+          if (fid) {
+            leaveHome();
+            onOpenDoc(fid);
+          }
+          return;
+        }
+        if (bubble.kind === 'timeline') {
+          const entry = bubble.entries[0];
+          if (entry?.decisionId) {
+            leaveHome();
+            onOpenDecision?.(entry.decisionId);
+            return;
+          }
+          if (entry?.fileId) {
+            leaveHome();
+            onOpenDoc(entry.fileId);
+            return;
+          }
+          (onOpenDailyReview ?? onOpenPanorama)();
+        }
+        return;
+      }
       const item = reviewItems[index];
       if (!item) return;
       if (item.kind === 'decision') {
@@ -232,43 +528,67 @@ const HomeView: React.FC<HomeViewProps> = ({
         onOpenDecision?.(item.refId);
         return;
       }
-      else {
-        const burst = bursts.find((b) => b.id === item.refId);
-        const first = burst?.files[0]?.fileId;
-        if (first) {
-          leaveHome();
-          onOpenDoc(first);
-        }
+      const burst = bursts.find((b) => b.id === item.refId);
+      const first = burst?.files[0]?.fileId;
+      if (first) {
+        leaveHome();
+        onOpenDoc(first);
       }
     },
     onOption: (index, optionIndex) => {
+      if (isBubbleNavActive) {
+        const bubble = focusBubbles[index];
+        if (bubble?.kind === 'decision') {
+          const option = bubble.decision?.options[optionIndex] ?? bubble.item.options[optionIndex];
+          if (option) {
+            setPendingOption((prev) => ({
+              decisionId: bubble.item.decisionId,
+              option: cleanDisplayText(option),
+              seq: (prev?.seq ?? 0) + 1,
+            }));
+          }
+        }
+        return;
+      }
       const item = reviewItems[index];
       if (item?.kind === 'decision') {
         const decision = decisionList.find((d) => d.decision_id === item.refId);
         const option = decision?.options[optionIndex];
         if (option) {
-          setPendingOption({ decisionId: item.refId, option: cleanDisplayText(option) });
+          setPendingOption((prev) => ({
+            decisionId: item.refId,
+            option: cleanDisplayText(option),
+            seq: (prev?.seq ?? 0) + 1,
+          }));
         }
       }
     },
     hasOptionsAt: (index) => {
+      if (isBubbleNavActive) {
+        const bubble = focusBubbles[index];
+        return bubble?.kind === 'decision'
+          ? Boolean(bubble.decision?.options.length || bubble.item.options.length)
+          : false;
+      }
       const item = reviewItems[index];
       return item?.kind === 'decision'
         ? Boolean(decisionList.find((d) => d.decision_id === item.refId)?.options.length)
         : false;
     },
     optionCountAt: (index) => {
+      if (isBubbleNavActive) {
+        const bubble = focusBubbles[index];
+        return bubble?.kind === 'decision'
+          ? bubble.decision?.options.length ?? bubble.item.options.length
+          : 0;
+      }
       const item = reviewItems[index];
       return item?.kind === 'decision'
         ? decisionList.find((d) => d.decision_id === item.refId)?.options.length ?? 0
         : 0;
     },
   });
-  const [pendingOption, setPendingOption] = useState<{ decisionId: string; option: string } | null>(null);
-  const coreAssetCount = useMemo(
-    () => files.filter((f) => !isNoiseFilePath(f.relative_path)).length,
-    [files]
-  );
+  const [pendingOption, setPendingOption] = useState<{ decisionId: string; option: string; seq: number } | null>(null);
   const coreDocCount = useMemo(
     () => files.filter((f) => f.format === 'md').length,
     [files]
@@ -300,12 +620,8 @@ const HomeView: React.FC<HomeViewProps> = ({
     () => stageFlow.nodes.filter((node) => node.stage !== '待分类' && node.docCount > 0),
     [stageFlow]
   );
-  const handbackChanged = useMemo(
-    () => handbackChangedFiles(handbackRecord, files),
-    [handbackRecord, files]
-  );
   const handbackBar =
-    handbackChanged.length > 0 ? (
+    surfaceMode === 'overview' && handbackChanged.length > 0 ? (
       <div
         role="status"
         data-handback-check-bar=""
@@ -329,12 +645,13 @@ const HomeView: React.FC<HomeViewProps> = ({
           type="button"
           data-handback-check-open=""
           onClick={() => {
+            leaveHome();
             onOpenDoc(handbackChanged[0].file_id);
-            onDismissHandback?.();
+            if (handbackChanged.length === 1) onDismissHandback?.();
           }}
           className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[color:color-mix(in_srgb,var(--sem-iteration)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--sem-iteration)_14%,transparent)] px-3 py-1 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-semibold text-[color:var(--sem-iteration-ink)] hover:opacity-90 motion-safe:transition-opacity"
         >
-          去核对第一份
+          {handbackChanged.length > 1 ? '去核对第一份' : '去核对'}
           <ArrowRight className="size-3" aria-hidden="true" />
         </button>
         <button
@@ -450,10 +767,33 @@ const HomeView: React.FC<HomeViewProps> = ({
       </section>
     ) : null;
 
+  const handleDispatchDecision = onDispatchToAgent
+    ? (decisionId: string) => {
+        const target = decisionList.find((d) => d.decision_id === decisionId);
+        onDispatchToAgent(
+          target ? buildDecisionDispatchPointers(target, files, indexGeneration) : []
+        );
+      }
+    : undefined;
+  const handleDispatchBurst = onDispatchToAgent
+    ? (burst: (typeof bursts)[number]) => {
+        onDispatchToAgent(buildBurstDispatchPointers(burst, files, indexGeneration));
+      }
+    : undefined;
+  const handleOpenDecision = (decisionId: string) => {
+    leaveHome();
+    (onOpenDecision ?? noopDecision)(decisionId);
+  };
+  const handleOpenDoc = (fileId: string) => {
+    leaveHome();
+    onOpenDoc(fileId);
+  };
+
   return (
     <div
       ref={homeScrollRef}
       data-home-scroll=""
+      data-home-mode={surfaceMode}
       className="depth-0-surface relative flex-1 min-h-0 overflow-y-auto"
     >
       <div
@@ -461,82 +801,258 @@ const HomeView: React.FC<HomeViewProps> = ({
         data-home-warm-glow=""
         className="pointer-events-none absolute inset-x-0 top-0 h-[220px] bg-[radial-gradient(ellipse_60%_100%_at_50%_0%,rgba(250,246,238,0.9),transparent)] dark:bg-[radial-gradient(ellipse_60%_100%_at_50%_0%,rgba(38,36,30,0.6),transparent)]"
       />
-      <div className="relative mx-auto w-full max-w-[1080px] space-y-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-7">
+      <div className="relative flex min-h-full w-full">
+        <HomeProjectSidebar
+          summary={projectIteration}
+          onOpenCalendar={onOpenDailyCalendar ?? onOpenDailyReview ?? onOpenPanorama}
+          onOpenPanorama={onOpenPanorama}
+        />
+        <div
+          className={`relative mx-auto min-w-0 flex-1 px-4 sm:px-6 ${
+            surfaceMode === 'bubble'
+              ? 'flex min-h-full max-w-[780px] flex-col justify-center py-6 sm:py-10 lg:pr-[72px]'
+              : 'max-w-[1080px] space-y-6 pb-14 pt-6 sm:pt-7'
+          }`}
+        >
+        <div className={surfaceMode === 'bubble' ? 'w-full space-y-5 sm:-mt-6' : 'space-y-6'}>
+        <div
+          data-home-project-compact=""
+          className="flex lg:hidden items-center justify-between gap-2 rounded-xl border border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)]/80 px-3 py-2 text-[11px] text-[color:var(--ink-soft)]"
+        >
+          <span className="truncate font-semibold text-[color:var(--ink-strong)]">
+            {projectIteration.projectName}
+          </span>
+          <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
+            记录跨度 {projectIteration.durationLabel}
+            {projectIteration.startedDay ? ` · 始于 ${projectIteration.startedDay}` : ''}
+          </span>
+        </div>
         <header className="glx-hero-reveal" style={{ '--glx-stagger': 0 } as React.CSSProperties}>
-          <div>
-            <p
-              data-home-brief=""
-              className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-full border border-border/80 bg-card px-3 py-1.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium text-[color:var(--ink-soft)]"
-            >
-              <Hourglass
-                className="size-3.5 shrink-0 text-[color:var(--accent-iris-deep)]"
-                aria-hidden="true"
-              />
-              <span data-home-brief-line="">{briefLine}</span>
-            </p>
-            {pendingDecisionCount > 0 && (
-              <div className="mt-2">
-                <button
-                  type="button"
-                  data-home-start-review=""
-                  onClick={() => {
-                    const first = pendingDecisions[0];
-                    if (first && onOpenDecision) onOpenDecision(first.decisionId);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[color:var(--stage-ink-decision)] bg-[color:var(--stage-ink-decision)] px-3.5 py-1.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-semibold text-white shadow-[0_3px_10px_-3px_rgba(168,118,43,0.4)] hover:opacity-90 motion-safe:transition-opacity"
+          {surfaceMode === 'bubble' ? (
+            <div className="flex flex-col items-center space-y-2 text-center">
+              <div className="flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1">
+                <h1 className="font-serif-claude text-[26px] leading-tight sm:text-[28px] font-bold tracking-[-0.025em] text-[color:var(--ink-strong)]">
+                  {greeting}。
+                </h1>
+                <p
+                  data-home-brief=""
+                  className="inline-flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-[13.5px] leading-6 font-normal text-[color:var(--ink-soft)]"
                 >
-                  <span aria-hidden="true">⚖</span>
-                  <span>开始逐项拍板 ({pendingDecisionCount}) →</span>
-                </button>
+                  <Hourglass
+                    className="size-3.5 shrink-0 text-[color:var(--ink-faint)]"
+                    aria-hidden="true"
+                  />
+                  <span data-home-brief-line="">{briefLine}</span>
+                </p>
               </div>
-            )}
-            <p
-              data-home-asset-scope=""
-              className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-[color:var(--ink-faint)]"
-            >
-              <span className="tabular-nums">核心文档 {coreDocCount} 份</span>
-              <span aria-hidden="true" className="opacity-40">·</span>
-              <span className="tabular-nums">工程源码 {coreSourceCount} 份</span>
-            </p>
-            <h1 className="mt-3 font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-[-0.025em] text-[color:var(--ink-strong)]">
-              {greeting}。
-            </h1>
-            <p className="mt-1 flex items-center gap-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[color:var(--ink-strong)]">
-                <span aria-hidden="true" className="inline-block size-1.5 shrink-0 rounded-full bg-[#E86E3B]" />
-                司辰记时，观澜见脉
-              </span>
-            </p>
-          </div>
+              {(anchorElapsed || (maxStallDays !== null && maxStallDays >= 1) || blockingDecisionsCount > 0) && (
+                <div
+                  data-home-urgency-strip=""
+                  className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] leading-none"
+                >
+                  {anchorElapsed && (
+                    <span
+                      data-home-anchor-elapsed=""
+                      className="inline-flex items-center gap-1 rounded-full bg-muted/55 px-2.5 py-1 font-medium text-[color:var(--ink-soft)] tabular-nums"
+                      title={anchorLabel ? `上次批阅于 ${anchorLabel}` : undefined}
+                    >
+                      <Clock className="size-3 shrink-0 text-[color:var(--ink-faint)]" aria-hidden="true" />
+                      <span>距上次批阅 {anchorElapsed}</span>
+                    </span>
+                  )}
+                  {maxStallDays !== null && maxStallDays >= 1 && (
+                    <span
+                      data-home-max-stall={maxStallDays}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold tabular-nums ${
+                        maxStallDays >= 7
+                          ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-exec)_14%,transparent)] text-[color:var(--stage-ink-exec-text)]'
+                          : 'bg-[color:color-mix(in_srgb,var(--sem-decision)_14%,transparent)] text-[color:var(--sem-decision-ink)]'
+                      }`}
+                    >
+                      <span>最久待决 {maxStallDays} 天</span>
+                    </span>
+                  )}
+                  {blockingDecisionsCount > 0 && (
+                    <span
+                      data-home-blocking-count={blockingDecisionsCount}
+                      className="inline-flex items-center gap-1 rounded-full bg-[color:color-mix(in_srgb,var(--stage-ink-exec)_10%,transparent)] px-2.5 py-1 font-medium text-[color:var(--stage-ink-exec-text)] tabular-nums"
+                    >
+                      <span>阻塞推进 {blockingDecisionsCount} 项</span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h1 className="font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-[-0.025em] text-[color:var(--ink-strong)]">
+                  {greeting}。
+                </h1>
+                {files.length > 0 && (
+                  <p
+                    data-home-asset-scope=""
+                    className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-faint)]"
+                  >
+                    <span className="tabular-nums">核心文档 {coreDocCount} 份</span>
+                    <span aria-hidden="true" className="opacity-40">·</span>
+                    <span className="tabular-nums">工程源码 {coreSourceCount} 份</span>
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <p
+                  data-home-brief=""
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-border/80 bg-card/90 px-3.5 py-1.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-medium text-[color:var(--ink-soft)] shadow-xs"
+                >
+                  <Hourglass
+                    className="size-3.5 shrink-0 text-[color:var(--accent-iris-deep)]"
+                    aria-hidden="true"
+                  />
+                  <span data-home-brief-line="">{briefLine}</span>
+                </p>
+                {pendingDecisionCount > 0 && pendingDecisions[0] && onOpenDecision && (
+                  <button
+                    type="button"
+                    data-home-start-review=""
+                    onClick={() => {
+                      leaveHome();
+                      onOpenDecision(pendingDecisions[0].decisionId);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[color:var(--sem-decision-ink)] px-3.5 py-1.5 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-semibold text-[color:var(--paper-on-ink)] shadow-xs hover:opacity-90 motion-safe:transition-opacity"
+                  >
+                    <Scale className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">开始逐项拍板 ({pendingDecisionCount})</span>
+                    <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+                  </button>
+                )}
+                {(anchorElapsed || (maxStallDays !== null && maxStallDays >= 1) || blockingDecisionsCount > 0) && (
+                  <div
+                    data-home-urgency-strip=""
+                    className="flex flex-wrap items-center gap-1.5 text-[11px] leading-none"
+                  >
+                    {anchorElapsed && (
+                      <span
+                        data-home-anchor-elapsed=""
+                        className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-card/75 px-2.5 py-1 font-medium text-[color:var(--ink-soft)] tabular-nums"
+                        title={anchorLabel ? `上次批阅于 ${anchorLabel}` : undefined}
+                      >
+                        <Clock className="size-3 shrink-0 text-[color:var(--ink-faint)]" aria-hidden="true" />
+                        <span>距上次批阅 {anchorElapsed}</span>
+                      </span>
+                    )}
+                    {maxStallDays !== null && maxStallDays >= 1 && (
+                      <span
+                        data-home-max-stall={maxStallDays}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold tabular-nums ${
+                          maxStallDays >= 7
+                            ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-exec)_14%,transparent)] text-[color:var(--stage-ink-exec-text)]'
+                            : 'bg-[color:color-mix(in_srgb,var(--sem-decision)_14%,transparent)] text-[color:var(--sem-decision-ink)]'
+                        }`}
+                      >
+                        <span>最久待决 {maxStallDays} 天</span>
+                      </span>
+                    )}
+                    {blockingDecisionsCount > 0 && (
+                      <span
+                        data-home-blocking-count={blockingDecisionsCount}
+                        className="inline-flex items-center gap-1 rounded-full bg-[color:color-mix(in_srgb,var(--stage-ink-exec)_10%,transparent)] px-2.5 py-1 font-medium text-[color:var(--stage-ink-exec-text)] tabular-nums"
+                      >
+                        <span>阻塞推进 {blockingDecisionsCount} 项</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </header>
 
         {handbackBar}
 
         <div className="glx-hero-reveal" style={{ '--glx-stagger': 2 } as React.CSSProperties}>
-          <HomeBriefCards
-            pending={pendingDecisions}
-            resolved={resolvedTimeline}
-            bursts={bursts}
-            iterationWindowLabel={anchorLabel ? '自上次批阅' : '昨日至今'}
-            principleCount={principleCount}
-            memoryEntries={memoryEntries.slice(0, 2)}
-            ruleWall={ruleWall}
-            focusId={focusId}
-            onFocusItem={focusItem}
-            pendingOption={pendingOption}
-            memoryHint={memoryEmptyHint({
-              carrierCount: ruleWall.carriers.length,
-              activeRuleCount: ruleWall.activeCount,
-            })}
-            decisions={decisionList}
-            onOpenDecision={onOpenDecision ?? noopDecision}
-            onQuickResolved={onQuickResolved}
-            onOpenDoc={onOpenDoc}
-          />
+          {surfaceMode === 'bubble' ? (
+            <HomeFocusStage
+              bubbles={focusBubbles}
+              activeIndex={safeBubbleIndex}
+              clearedAll={clearedAll}
+              decisions={decisionList}
+              totalPendingCount={pendingDecisionCount}
+              showMemorySeedHint={
+                principleCount === 0 && memoryEntries.length === 0 && ruleWall.activeCount === 0
+              }
+              pendingOption={pendingOption}
+              onSelectIndex={(idx) => {
+                setClearedAll(false);
+                setBubbleIndex(idx);
+              }}
+              onAdvance={() => {
+                if (safeBubbleIndex + 1 < focusBubbles.length) {
+                  setBubbleIndex(safeBubbleIndex + 1);
+                } else {
+                  setClearedAll(true);
+                }
+              }}
+              onPrev={() => {
+                setClearedAll(false);
+                setBubbleIndex(Math.max(0, safeBubbleIndex - 1));
+              }}
+              onResetQueue={() => {
+                setClearedAll(false);
+                setBubbleIndex(0);
+              }}
+              onOpenDoc={handleOpenDoc}
+              onOpenDecision={handleOpenDecision}
+              onOpenDailyReview={onOpenDailyReview ?? onOpenPanorama}
+              onDismissHandback={onDismissHandback}
+              onDispatchDecision={handleDispatchDecision}
+              onDispatchBurst={handleDispatchBurst}
+              onQuickResolved={onQuickResolved}
+              onToggleOverview={() => setSurfaceMode('overview')}
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-home-back-to-bubble=""
+                  onClick={() => setSurfaceMode('bubble')}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/90 px-3 py-1.5 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--ink-strong)] shadow-xs hover:bg-accent motion-safe:transition-colors"
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden="true" />
+                  <span>回到单焦气泡</span>
+                </button>
+                <span className="text-[11px] text-[color:var(--ink-faint)]">全部概览模式</span>
+              </div>
+              <HomeBriefCards
+                pending={pendingDecisions}
+                totalPendingCount={pendingDecisionCount}
+                resolved={resolvedTimeline}
+                bursts={bursts}
+                timelineEntries={projectTimeline}
+                iterationWindowLabel={iterationWindowLabel}
+                principleCount={principleCount}
+                memoryEntries={memoryEntries.slice(0, 2)}
+                ruleWall={ruleWall}
+                focusId={focusId}
+                onFocusItem={focusItem}
+                pendingOption={pendingOption}
+                memoryHint={resolvedMemoryHint}
+                decisions={decisionList}
+                onOpenDecision={handleOpenDecision}
+                onQuickResolved={onQuickResolved}
+                onOpenDoc={handleOpenDoc}
+                onOpenDailyReview={onOpenDailyReview ?? onOpenPanorama}
+                onDispatchDecision={handleDispatchDecision}
+                onDispatchBurst={handleDispatchBurst}
+              />
+            </div>
+          )}
         </div>
 
         {stagePulse}
-
+        </div>
+        </div>
       </div>
     </div>
   );

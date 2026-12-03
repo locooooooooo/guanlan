@@ -31,6 +31,8 @@ export {
   SPRING_STAGGER_MS,
   TRUNK_AXIS_PAD,
   TRUNK_META_TEXT_Y,
+  computeDynamicTrunkEndY,
+  computeSafeTrunkEndY,
   dateCardChronosGap,
   dateCardRailX,
   dateCardTrunkGap,

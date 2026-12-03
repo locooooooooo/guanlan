@@ -667,6 +667,16 @@ test('轻预览与证据篮·队列进度纯函数：进度文案、三级标题
 });
 
 
+test('轻预览等待历史版本时，标题与证据篮不借用当前版元数据', () => {
+  const file = qpFile('plan', '展台方案');
+  file.revisions[0].versionNumber = 9;
+  const target = { fileId: file.file_id, revisionId: 'initial-plan' };
+  const html = renderQuickPreview([target], [file], { onAddEvidencePointer: noop });
+  assert.doesNotMatch(html, /v9|1\.0 KiB/, 'v9 的编号和大小不属于所请求的初稿');
+  assert.match(html, /正在读取所选版本/);
+  assert.match(html, /<button[^>]*disabled[^>]*>[^]*?加入上下文篮/);
+});
+
 test('轻预览与证据篮·QuickPreviewModal SSR：glass-pop + glx-popover-in 统一琉璃入场，底栏队列进度胶囊随队列渲染', () => {
   const { queue, files } = qpQueue([
     ['f_a', '登录方案'],

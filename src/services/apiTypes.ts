@@ -156,6 +156,7 @@ export interface FileSummary {
   first_observed_at: string;
   last_observed_at: string;
   first_source_time: string | null;
+  first_revision_id?: string | null;
   coverage: string;
   pdf_status?: string;
   snapshot_available: boolean;

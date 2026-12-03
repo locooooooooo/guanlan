@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
+import { calendarDocumentRevisionId } from '../src/utils/dailyCalendar';
 
 import {
   extractSvgTextNodes,
@@ -627,6 +628,20 @@ describe('workspaceClient /api/v1（本地 http 桩）', () => {
     assert.equal(record.revisions[0].source_time, '2026-11-05', 'first_source_time = 最早版本发生时间');
     assert.equal(record.revisions[0].snapshotAvailable, true);
     assert.equal(record.pdfStatus, undefined, '非 PDF 不带 pdfStatus');
+  });
+
+  test('文档矩阵按首版打开，多版本旧摘要要等到能确认首版', () => {
+    const first = summaryOf(1);
+    const revised = { ...first, current_revision_id: 'rev_001_v3', revision_count: 3 };
+    const file = fileSummaryToFileRecord({ ...revised, first_revision_id: first.current_revision_id });
+    assert.equal(calendarDocumentRevisionId(file), 'rev_001_v1', '11 月 5 日的记录指向初稿');
+    assert.equal(file.current_revision_id, 'rev_001_v3');
+    const legacy = fileSummaryToFileRecord(revised);
+    assert.equal(calendarDocumentRevisionId(legacy), null, '仅有 v3 摘要时打开文件时间线');
+    assert.equal(calendarDocumentRevisionId(fileSummaryToFileRecord(first)), 'rev_001_v1');
+    assert.equal(calendarDocumentRevisionId(fileSummaryToFileRecord({ ...first, revision_count: 0 })), null);
+    const hydrated = { ...legacy, revisions: [...legacy.revisions, ...fileSummaryToFileRecord(first).revisions] };
+    assert.equal(calendarDocumentRevisionId(hydrated), 'rev_001_v1');
   });
 
   test('wire → 视图模型：revisionsFromHistory 版本号=seq、source_time=occurred_at、changedSections 来自事件 payload', () => {

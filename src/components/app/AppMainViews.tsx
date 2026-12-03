@@ -1,9 +1,11 @@
 
 import React, { useMemo, useState } from 'react';
-import { BookMarked } from 'lucide-react';
+import { BookMarked, CalendarDays, List } from 'lucide-react';
 import HomeView from '../HomeView';
 import { KnowledgeGraph } from '../KnowledgeGraph';
 import DailyReviewStream from '../DailyReviewStream';
+import DailyReviewCalendar from '../DailyReviewCalendar';
+import { calendarDocumentRevisionId } from '../../utils/dailyCalendar';
 import {
   ASSET_ROLE_LABELS,
   ASSET_ROLE_ORDER,
@@ -39,7 +41,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
     systemActions, dataSource, dataError, activeFile, desktopSystemAvailable,
     handleImportIntoFolder, portholeRef, eventTrail, setEventTrail, config,
     handleCanvasThemeChange, panoramaMode, handleOpenFileFromTimelineOrGraph,
-    readerAnchor, setReaderAnchor, setReturnBreadcrumb, setActiveFileId,
+    setReaderAnchor, setReturnBreadcrumb, setActiveFileId,
     setPinnedRevisionId, handleAddEvidencePointer, openContextDrawer, activeDate,
     handleSelectCanvasDate, setActiveDate, dayGranularity, handleGranularityChange, handleDrillToBucket,
     handleJumpToDayInTimeline, selectedEventId, setSelectedEventId, renderPanoramaModeSwitch,
@@ -82,17 +84,75 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
   );
   const [reviewUnit, setReviewUnit] = useState<DailyReviewUnit>('day');
   const [reviewRole, setReviewRole] = useState<'all' | AssetSemanticRole>('all');
-  const reviewDays = useMemo(() => {
+  const [reviewDisplayMode, setReviewDisplayMode] = useState<'stream' | 'calendar'>('stream');
+  const activeProjectName =
+    multiProjects.projects.find((p) => p.project_id === multiProjects.activeProjectId)?.name ??
+    ctx.desktopSession?.workspaceName ??
+    null;
+  const scopedReviewEvents = useMemo(() => {
     const fileById = new Map(domainFiltered.files.map((f) => [f.file_id, f]));
-    const scoped = filterEventsBySemanticRole(domainFiltered.events, fileById, reviewRole);
+    return filterEventsBySemanticRole(domainFiltered.events, fileById, reviewRole);
+  }, [domainFiltered.files, domainFiltered.events, reviewRole]);
+  const reviewDays = useMemo(() => {
     return buildDailyReviewStream({
-      events: scoped,
+      events: scopedReviewEvents,
       decisions,
       files: domainFiltered.files,
       unit: reviewUnit,
       order: eventOrder,
     });
-  }, [domainFiltered.files, domainFiltered.events, decisions, reviewRole, reviewUnit, eventOrder]);
+  }, [domainFiltered.files, scopedReviewEvents, decisions, reviewUnit, eventOrder]);
+  const calendarReviewDays = useMemo(() => {
+    if (reviewDisplayMode !== 'calendar') return [];
+    return buildDailyReviewStream({
+      events: scopedReviewEvents,
+      decisions,
+      files: domainFiltered.files,
+      unit: 'day',
+      order: eventOrder,
+      dayLimit: 365,
+    });
+  }, [reviewDisplayMode, domainFiltered.files, scopedReviewEvents, decisions, eventOrder]);
+
+  const renderReviewDisplaySwitch = () => (
+    <div
+      role="group"
+      aria-label="每日脉络呈现模式"
+      data-review-display-switch=""
+      className="inline-flex items-center rounded-lg border border-border/80 bg-muted/60 p-0.5"
+    >
+      <button
+        type="button"
+        aria-pressed={reviewDisplayMode === 'stream'}
+        data-review-display="stream"
+        onClick={() => setReviewDisplayMode('stream')}
+        className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] leading-none font-medium motion-safe:transition-colors ${
+          reviewDisplayMode === 'stream'
+            ? 'bg-card text-foreground shadow-xs'
+            : 'text-muted-foreground hover:text-foreground'
+        }`}
+      >
+        <List className="size-3" aria-hidden="true" />
+        <span>脉络流</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={reviewDisplayMode === 'calendar'}
+        data-review-display="calendar"
+        data-open-panorama-calendar=""
+        onClick={() => setReviewDisplayMode('calendar')}
+        title="切换为日历模式，按天或按月浏览每日脉络记录"
+        className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] leading-none font-medium motion-safe:transition-colors ${
+          reviewDisplayMode === 'calendar'
+            ? 'bg-card text-foreground shadow-xs'
+            : 'text-muted-foreground hover:text-foreground'
+        }`}
+      >
+        <CalendarDays className="size-3" aria-hidden="true" />
+        <span>日历</span>
+      </button>
+    </div>
+  );
 
   const renderReviewRoleFilter = () => {
     const options: { key: 'all' | AssetSemanticRole; label: string }[] = [
@@ -204,6 +264,22 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
     setPanoramaMode('canvas');
   };
 
+  const readingFromReview = activeTab === 'library' && ctx.navSourceStack.some(
+    (source) => source.activeTab === 'panorama' && source.panoramaMode === 'list'
+  );
+  const openReviewRevision = (fileId: string, revisionId: string) => {
+    handleOpenFileFromTimelineOrGraph(fileId, revisionId, 'read');
+  };
+  const readingFromMatrix = activeTab === 'library' && ctx.navSourceStack.some(
+    (source) => source.activeTab === 'panorama' && source.panoramaMode === 'calendar'
+  );
+  const openMatrixDocument = (fileId: string) => {
+    const file = files.find((item) => item.file_id === fileId);
+    const revisionId = file && calendarDocumentRevisionId(file);
+    if (revisionId) openReviewRevision(fileId, revisionId);
+    else handleOpenFileTimeline(fileId);
+  };
+
   return (
     <>
       {activeTab === 'home' && !(dataSource === 'loading' && files.length === 0 && !dataError) && (
@@ -213,6 +289,11 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             events={events}
             edges={ctx.relations}
             workspaceKey={config.rootKey}
+            projectName={activeProjectName}
+            rootPath={config.rootPath}
+            eventDays={eventDays}
+            workspaceEventCount={workspaceSummary?.counts.events ?? null}
+            indexGeneration={config.runtimeStatus.indexGeneration}
             dataSource={dataSource}
             dataError={dataError}
             retryingConnection={retryingConnection}
@@ -235,7 +316,21 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               setActiveTab('panorama');
               setPanoramaMode('canvas');
             }}
+            onOpenDailyReview={() => {
+              setActiveTab('panorama');
+              setPanoramaMode('list');
+              setReviewDisplayMode('stream');
+            }}
+            onOpenDailyCalendar={() => {
+              setActiveTab('panorama');
+              setPanoramaMode('list');
+              setReviewDisplayMode('calendar');
+            }}
             onPreviewFile={openQuickPreview}
+            onDispatchToAgent={(pointers) => {
+              if (pointers.length > 0) ctx.handleMountPointers(pointers);
+              openContextDrawer();
+            }}
             handbackRecord={ctx.handbackRecord}
             onDismissHandback={ctx.handleDismissHandback}
             hasInitiatives={(stateOverview?.initiatives.length ?? 0) > 0}
@@ -312,7 +407,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
           onOpenChronosDigest={() => ctx.setIsChronosDigestOpen(true)}
           onReadEvidence={(fileId, revisionId, line) => {
             handleOpenFileFromTimelineOrGraph(fileId, revisionId, 'read');
-            setReaderAnchor(line ? { fileId, revisionId, line } : null);
+            setReaderAnchor({ fileId, revisionId, line });
             setReturnBreadcrumb(timelineReturnBreadcrumb('返回刚才的事件链'));
           }}
           files={domainFiltered.files}
@@ -363,25 +458,17 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
         /> </div> : <p className="m-auto text-sm text-[var(--ink-soft)]">当前工程还没有可浏览的资料。</p>}
       </main>
 
-      {activeTab === 'panorama' && panoramaMode === 'list' && (
-        <main key="view-panorama-list" className="glx-view-enter flex-1 flex flex-col min-h-0 overflow-hidden">
+      {panoramaMode === 'list' && (activeTab === 'panorama' || readingFromReview) && (
+        <main key="view-panorama-list" className={readingFromReview ? 'hidden' : 'glx-view-enter flex-1 flex flex-col min-h-0 overflow-hidden'}>
           <div
             data-panorama-topbar="list"
             className="mx-3.5 mt-2.5 px-4 py-1.5 rounded-[14px] depth-2-card flex flex-wrap items-center justify-between gap-2.5 shrink-0"
           >
             <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
               {renderPanoramaModeSwitch()}
-              {renderReviewUnitSwitch()}
+              {renderReviewDisplaySwitch()}
+              {reviewDisplayMode === 'stream' && renderReviewUnitSwitch()}
               {renderReviewRoleFilter()}
-              <button
-                type="button"
-                data-open-panorama-calendar=""
-                onClick={() => setPanoramaMode('calendar')}
-                title="打开月历视图按日核对沉淀"
-                className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border/80 bg-card px-2.5 py-0.5 font-sans text-[11px] leading-none font-medium text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]"
-              >
-                月历
-              </button>
             </div>
             <span className="flex items-center gap-2 font-mono text-[length:var(--text-micro)] tabular-nums text-[color:var(--ink-soft)] shrink-0">
               <span className="whitespace-nowrap">
@@ -402,30 +489,37 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             </span>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto">
-            <DailyReviewStream
-              days={reviewDays}
-              loadingPage={eventPageLoading}
-              hasMore={Boolean(panoramaEventPage?.has_more)}
-              onLoadMore={loadMoreEvents}
-              onRefresh={refreshEvents}
-              unit={reviewUnit}
-              onOpenFile={(fileId) => {
-                const file = domainFiltered.files.find((f) => f.file_id === fileId);
-                handleOpenFileFromTimelineOrGraph(
-                  fileId,
-                  file?.current_revision_id ?? '',
-                  'read'
-                );
-              }}
-              onOpenDecision={handleOpenDecisionReference}
-              onJumpToStarMap={handleJumpFromCalendarToStarMap}
-            />
+            {reviewDisplayMode === 'calendar' ? (
+              <DailyReviewCalendar
+                days={calendarReviewDays}
+                eventDays={reviewRole === 'all' ? panoramaEventDays : null}
+                loadingPage={eventPageLoading}
+                hasMore={Boolean(panoramaEventPage?.has_more)}
+                onLoadMore={loadMoreEvents}
+                onOpenFile={openReviewRevision}
+                onOpenDecision={handleOpenDecisionReference}
+                onJumpToStarMap={handleJumpFromCalendarToStarMap}
+                onOpenMatrixView={() => setPanoramaMode('calendar')}
+              />
+            ) : (
+              <DailyReviewStream
+                days={reviewDays}
+                loadingPage={eventPageLoading}
+                hasMore={Boolean(panoramaEventPage?.has_more)}
+                onLoadMore={loadMoreEvents}
+                onRefresh={refreshEvents}
+                unit={reviewUnit}
+                onOpenFile={openReviewRevision}
+                onOpenDecision={handleOpenDecisionReference}
+                onJumpToStarMap={handleJumpFromCalendarToStarMap}
+              />
+            )}
           </div>
         </main>
       )}
 
-      {activeTab === 'panorama' && panoramaMode === 'calendar' && (
-        <main key="view-panorama-calendar" className="glx-view-enter flex-1 flex flex-col min-h-0 overflow-hidden">
+      {panoramaMode === 'calendar' && (activeTab === 'panorama' || readingFromMatrix) && (
+        <main key="view-panorama-calendar" className={readingFromMatrix ? 'hidden' : 'glx-view-enter flex-1 flex flex-col min-h-0 overflow-hidden'}>
           <div
             data-panorama-topbar="calendar"
             className="mx-3.5 mt-2.5 px-4 py-1.5 rounded-[14px] depth-2-card flex flex-wrap items-center justify-between gap-2.5 shrink-0"
@@ -465,7 +559,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             <CalendarBoardView
               files={domainFiltered.files}
               events={domainFiltered.events}
-              onOpenDocument={openDocFromCalendar}
+              onOpenDocument={openMatrixDocument}
               systemActions={systemActions}
               focusedDate={calendarFocusedDate}
               hoveredDate={calendarHoveredDate}
@@ -477,7 +571,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               files={domainFiltered.files}
               events={domainFiltered.events}
               recentItems={domainFilteredRecent}
-              onOpenDocument={openDocFromCalendar}
+              onOpenDocument={openMatrixDocument}
               systemActions={systemActions}
               focusedDate={calendarFocusedDate}
               hoveredDate={calendarHoveredDate}

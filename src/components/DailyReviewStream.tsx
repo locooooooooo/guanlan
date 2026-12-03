@@ -17,7 +17,7 @@ interface DailyReviewStreamProps {
   onLoadMore?: () => void;
   onRefresh?: () => void;
   unit: DailyReviewUnit;
-  onOpenFile: (fileId: string, revisionId?: string) => void;
+  onOpenFile: (fileId: string, revisionId: string) => void;
   onOpenDecision: (decisionId: string) => void;
   onJumpToStarMap?: (day: string) => void;
 }
@@ -231,11 +231,13 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                               key={file.fileId}
                               type="button"
                               data-review-evidence-file={file.fileId}
-                              onClick={() => onOpenFile(file.fileId)}
-                              title={file.title}
-                              className="max-w-[240px] cursor-pointer truncate rounded-full border border-border/60 bg-muted/35 px-2 py-0.5 text-[10.5px] leading-none text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] hover:border-[color:var(--btn-secondary-border-hover)]"
+                              disabled={!file.revisionId}
+                              onClick={() => file.revisionId && onOpenFile(file.fileId, file.revisionId)}
+                              title={file.revisionId ? `查看记录版本 · ${file.title}` : `${file.title} · 未记录版本`}
+                              className="max-w-[240px] cursor-pointer truncate rounded-full border border-border/60 bg-muted/35 px-2 py-0.5 text-[10.5px] leading-none text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)] hover:border-[color:var(--btn-secondary-border-hover)] disabled:cursor-default"
                             >
                               {file.title}
+                              {!file.revisionId && ' · 未记录版本'}
                             </button>
                           ))}
                         </div>
@@ -303,10 +305,11 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
                         <button
                           type="button"
                           data-review-evidence-memory={m.fileId}
-                          onClick={() => onOpenFile(m.fileId)}
-                          className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] leading-none font-medium text-[color:var(--sem-memory-ink)] hover:underline"
+                          disabled={!m.revisionId}
+                          onClick={() => m.revisionId && onOpenFile(m.fileId, m.revisionId)}
+                          className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] leading-none font-medium text-[color:var(--sem-memory-ink)] enabled:hover:underline disabled:cursor-default"
                         >
-                          查看证据
+                          {m.revisionId ? '查看记录版本' : '未记录版本'}
                         </button>
                       </div>
                     ))}

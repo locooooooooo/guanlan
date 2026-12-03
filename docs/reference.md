@@ -1,6 +1,6 @@
 # 参考手册
 
-`guanlan` 命令行、桌面壳参数、退出码、环境变量、数据目录与 MCP 接入的完整清单。每条规则由哪段代码实现，见[子系统设计参考](subsystems/README.md)。
+`guanlan` 的 CLI、桌面壳参数与本地运行参考。找启动参数看[命令行](#命令行)，找历史或快照看[数据目录](#数据目录)，查异常看[诊断](#诊断)，配置智能体看[MCP 接入](#mcp-接入)。实现归属见[子系统设计参考](subsystems/README.md)。
 
 ## 获取 `guanlan` 命令
 
@@ -221,7 +221,7 @@ guanlan-desktop --unregister-context-menu
 
 ## 开发验证与基准
 
-在仓库根目录运行 `npm run gate` 可完成类型与注释检查、前端单测、构建、安装包配置校验，以及 Rust 格式、Clippy 和测试。`npm run gate -- --full` 还构建 release 服务、生成夹具并运行冒烟和写入对拍。门禁为 Rust 测试创建独立的数据目录。[验收标准](code-standards.md#验收标准)
+常规门禁用 `npm run gate`，追加 release 构建、夹具、冒烟与写入对拍用 `npm run gate -- --full`。两者都从仓库根目录运行。验收适用条件、数据隔离和结果记录在代码规范中维护。[验收标准](code-standards.md#验收标准)
 
 Windows 性能脚本使用 `native/target/release/guanlan.exe`。先在 `native/` 执行 `cargo build --release --locked -p guanlan-service`，再从仓库根目录运行相应命令。
 

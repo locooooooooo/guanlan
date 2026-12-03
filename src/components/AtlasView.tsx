@@ -554,7 +554,7 @@ const FolderCard: React.FC<{
           title: folderRel || '工作区根目录',
         });
       }}
-      className={`group relative mt-3.5 h-[120px] w-[236px] shrink-0 ${
+      className={`group relative mt-3.5 h-[120px] w-full min-w-[244px] ${
         interactive
           ? 'depth-2-card-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:color-mix(in_srgb,var(--accent-iris)_50%,transparent)] rounded-2xl'
           : ''
@@ -592,33 +592,53 @@ const FolderCard: React.FC<{
           <FolderPeekPaper key={p.file.file_id} item={p} index={i} />
         ))}
       </div>
-      <div className="absolute inset-x-0 bottom-0 flex h-[74px] flex-col justify-end overflow-hidden rounded-2xl bg-[var(--depth-2-bg)] shadow-[var(--depth-2-shadow)] px-4 pb-3">
-        <span className="truncate text-[13px] font-semibold text-[var(--ink-strong)]" title={row.folder}>
-          {row.folder.split('/').pop()}
-        </span>
-        <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[length:var(--text-micro)] text-[var(--ink-soft)] tabular-nums">
-          <span>{row.items.length} 份</span>
+      <div
+        data-folder-card-body=""
+        className="absolute inset-x-0 bottom-0 flex h-[74px] flex-col justify-end gap-1.5 overflow-hidden rounded-2xl bg-[var(--depth-2-bg)] shadow-[var(--depth-2-shadow)] px-3.5 pb-3"
+      >
+        <div className="flex items-baseline justify-between gap-2 min-w-0">
+          <span
+            className="truncate text-[13px] font-semibold leading-tight text-[var(--ink-strong)]"
+            title={row.folder}
+          >
+            {row.folder.split('/').pop()}
+          </span>
+          <span
+            data-folder-card-count={row.items.length}
+            className="shrink-0 whitespace-nowrap font-mono text-[11px] leading-tight text-[var(--ink-soft)] tabular-nums"
+          >
+            {row.items.length} 份
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 min-w-0 font-mono text-[10.5px] leading-none text-[var(--ink-soft)] tabular-nums">
           {unreadCount > 0 ? (
             <span
               data-folder-card-unread={unreadCount}
               title={`该目录内直接未读 ${unreadCount} 份`}
-              className="inline-flex items-center gap-1 rounded-full bg-[color:color-mix(in_srgb,var(--accent-wave)_11%,transparent)] border border-[color:color-mix(in_srgb,var(--accent-wave)_24%,transparent)] px-1.5 text-[color:var(--accent-wave)]"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--accent-wave)_11%,transparent)] border border-[color:color-mix(in_srgb,var(--accent-wave)_24%,transparent)] px-1.5 py-0.5 text-[color:var(--accent-wave)]"
             >
               <span aria-hidden="true" className="size-1 rounded-full bg-[color:var(--accent-wave)] shrink-0" />
-              {unreadCount} 未读
+              <span>{unreadCount} 未读</span>
             </span>
           ) : row.items.length > 0 ? (
             <span
               data-folder-card-all-read=""
               title={`该目录全部 ${row.items.length} 份均已读`}
-              className="inline-flex items-center gap-0.5 rounded-full bg-[color:color-mix(in_srgb,var(--status-green)_10%,transparent)] border border-[color:color-mix(in_srgb,var(--status-green)_24%,transparent)] px-1.5 text-[color:var(--stage-ink-deliver-text)] dark:text-[color:var(--success-foreground)]"
+              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--status-green)_10%,transparent)] border border-[color:color-mix(in_srgb,var(--status-green)_24%,transparent)] px-1.5 py-0.5 text-[color:var(--stage-ink-deliver-text)] dark:text-[color:var(--success-foreground)]"
             >
               <Check className="w-2.5 h-2.5 shrink-0" />
               <span>已读</span>
             </span>
-          ) : null}
-          <span className="ml-auto">{latest ? `入库于 ${localDay(latest)}` : '日期待考'}</span>
-        </span>
+          ) : (
+            <span />
+          )}
+          <span
+            data-folder-card-date=""
+            className="ml-auto shrink-0 whitespace-nowrap text-[var(--ink-faint)]"
+          >
+            {latest ? `入库于 ${localDay(latest)}` : '日期待考'}
+          </span>
+        </div>
         {row.items.length > 0 && (
           <div
             aria-hidden="true"
@@ -670,7 +690,7 @@ const FolderWall: React.FC<{
         </div>
       </div>
       <FramePanel className="p-4">
-        <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(244px,1fr))] gap-x-5 gap-y-3 pt-1">
           {shown.map((row) => {
             const latestItem = row.items.reduce(
               (acc, it) => ((it.observedAt || '') > (acc.observedAt || '') ? it : acc),

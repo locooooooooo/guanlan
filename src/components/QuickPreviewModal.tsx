@@ -115,14 +115,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   const activeFile = target ? fileById.get(target.fileId) ?? null : null;
   const resolvedRevisionId =
     target?.revisionId || activeFile?.current_revision_id || '';
-  const activeRevision = useMemo(() => {
-    if (!activeFile) return null;
-    return (
-      activeFile.revisions.find((r) => r.revision_id === resolvedRevisionId) ??
-      activeFile.revisions[activeFile.revisions.length - 1] ??
-      null
-    );
-  }, [activeFile, resolvedRevisionId]);
+  const activeRevision = activeFile?.revisions.find((r) => r.revision_id === resolvedRevisionId);
 
   const currentIndex = useMemo(() => {
     if (!target || queue.length === 0) return -1;
@@ -165,10 +158,10 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
       : null;
 
   const [fetchedPreview, setFetchedPreview] = useState<RevisionPreviewResponse | null>(null);
-  const [extraTextSlices, setExtraTextSlices] = useState<string[]>([]);
+  const sliceRequest = useRef<AbortController | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [showSpinner, setShowSpinner] = useState(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<{ revisionId: string; message: string } | null>(null);
 
   const [imageZoom, setImageZoom] = useState<'fit' | number>('fit');
   const [naturalImageSize, setNaturalImageSize] = useState<{ width: number; height: number } | null>(
@@ -196,7 +189,8 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
       : cachedImmediate;
 
   useEffect(() => {
-    setExtraTextSlices([]);
+    const cancelSlice = () => sliceRequest.current?.abort();
+    sliceRequest.current = null;
     setLoadingMore(false);
     setFetchError(null);
     setImageZoom('fit');
@@ -216,7 +210,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
     if (!isOpen || !resolvedRevisionId) {
       coordinatorRef.current?.cancelInFlight();
       setShowSpinner(false);
-      return;
+      return cancelSlice;
     }
 
     const immediate = getCachedQuickPreview(resolvedRevisionId, 0);
@@ -224,7 +218,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
       coordinatorRef.current?.cancelInFlight();
       setFetchedPreview(immediate);
       setShowSpinner(false);
-      return;
+      return cancelSlice;
     }
 
     setFetchedPreview(null);
@@ -241,12 +235,13 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
         setFetchedPreview(outcome.data);
         setFetchError(null);
       } else if (outcome.status === 'error') {
-        setFetchError(outcome.error || '轻预览读取失败');
+        setFetchError({ revisionId: resolvedRevisionId, message: outcome.error || '轻预览读取失败' });
       }
     });
 
     return () => {
       active = false;
+      cancelSlice();
       window.clearTimeout(spinnerTimer);
       coordinatorRef.current?.cancelInFlight();
     };
@@ -366,26 +361,27 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   ]);
 
   const handleLoadNextSlice = async () => {
-    if (!preview || !preview.truncated || loadingMore) return;
+    if (!preview || !preview.truncated || sliceRequest.current) return;
     const nextOffset = preview.slice_offset + preview.slice_bytes;
     setLoadingMore(true);
-    const res = await fetchRevisionPreview(preview.revision_id, { offset: nextOffset });
+    const request = new AbortController();
+    sliceRequest.current = request;
+    const res = await fetchRevisionPreview(preview.revision_id, { offset: nextOffset, signal: request.signal });
+    if (request.signal.aborted) return;
+    sliceRequest.current = null;
     setLoadingMore(false);
     if (res.ok && res.data.revision_id === preview.revision_id) {
       const nextData = res.data;
-      if (nextData.text_slice) {
-        setExtraTextSlices((prev) => [...prev, nextData.text_slice!]);
-      }
       setFetchedPreview((prev) =>
         prev && prev.revision_id === nextData.revision_id
           ? {
               ...nextData,
-              text_slice: prev.text_slice,
+              text_slice: (prev.text_slice ?? '') + (nextData.text_slice ?? ''),
               slice_offset: prev.slice_offset,
               slice_bytes:
                 nextData.slice_offset + nextData.slice_bytes - prev.slice_offset,
             }
-          : nextData
+          : prev
       );
     }
   };
@@ -394,7 +390,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   const uiMeta = formatUiMeta(formatToken);
   const isHtmlFormat = isPreviewableHtmlFormat(formatToken);
 
-  const combinedText = useMemoTextSlice(preview?.text_slice, extraTextSlices);
+  const combinedText = preview?.text_slice ?? null;
 
   useEffect(() => {
     if (
@@ -481,12 +477,10 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   const displayTitle = preview?.title || activeFile?.title || target.fileId;
   const displayPath = preview?.relative_path || activeFile?.relative_path || '';
   const tierInfo = snapshotTierDescription(formatToken);
-  const snapshotAvailable = preview
-    ? preview.snapshot_available
-    : activeRevision?.snapshotAvailable ?? true;
+  const snapshotAvailable = preview?.snapshot_available;
   const displaySize = preview?.size_bytes ?? activeRevision?.sizeBytes ?? 0;
   const displayHash = preview?.content_hash ?? activeRevision?.content_sha256 ?? '';
-  const displaySeq = preview?.seq ?? activeRevision?.versionNumber ?? 1;
+  const displaySeq = preview?.seq ?? activeRevision?.versionNumber;
   const observedAt = preview?.observed_at ?? activeRevision?.observed_at ?? '';
 
   const isJsonFormat =
@@ -536,7 +530,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   };
 
   const handleAddEvidence = async (ev?: React.MouseEvent<HTMLElement>) => {
-    if (!onAddEvidencePointer || !activeFile || !resolvedRevisionId) return;
+    if (!onAddEvidencePointer || !activeFile || !preview) return;
     const ok = await onAddEvidencePointer({
       file_id: activeFile.file_id,
       revision_id: resolvedRevisionId,
@@ -566,16 +560,22 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   };
 
   const renderBody = () => {
-    if (fetchError && !preview) {
+    if (fetchError?.revisionId === resolvedRevisionId && !preview) {
       return (
         <div className="flex flex-col items-center justify-center py-16 px-6 text-center space-y-3">
           <ShieldAlert className="w-8 h-8 text-[color:var(--stage-ink-exec-text)]" />
           <div className="text-[14px] font-semibold text-[color:var(--ink-strong)]">
             轻预览读取失败
           </div>
-          <p className="text-[12px] text-[color:var(--ink-soft)] max-w-md">{fetchError}</p>
+          <p className="text-[12px] text-[color:var(--ink-soft)] max-w-md">{fetchError.message}</p>
         </div>
       );
+    }
+
+    if (!preview) {
+      return <div role="status" className="m-auto p-6 text-sm text-muted-foreground">
+        {resolvedRevisionId ? '正在读取所选版本…' : '这份文件尚未记录版本。'}
+      </div>;
     }
 
     if (
@@ -694,7 +694,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
                     onClick={() => systemActions.onOpenWithDefaultApp?.(displayPath)}
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>用系统默认应用打开</span>
+                    <span>用系统应用打开磁盘文件</span>
                   </Button>
                 )}
               </div>
@@ -1248,33 +1248,23 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
             <div className="flex items-center gap-2">
               <Binary className="w-4 h-4 text-[color:var(--accent-iris-deep)] shrink-0" />
               <span className="text-[13px] font-semibold text-[color:var(--ink-strong)]">
-                {snapshotAvailable ? '二进制快照体检卡' : 'L0 仅元数据体检卡（免拷大文件字节）'}
+                {snapshotAvailable ? '二进制快照' : '快照正文不可用'}
               </span>
-              <span className="rounded-full bg-[color:var(--depth-1-bg)] px-2 py-0.5 font-mono text-[11px] text-[color:var(--ink-soft)]">
+              {snapshotAvailable && <span className="rounded-full bg-[color:var(--depth-1-bg)] px-2 py-0.5 font-mono text-[11px] text-[color:var(--ink-soft)]">
                 {tierInfo.title}
-              </span>
+              </span>}
             </div>
             <p className="text-[12px] text-[color:var(--ink-soft)] leading-relaxed">
               {snapshotAvailable
-                ? '该格式暂不按纯文本内联渲染；已保留去重快照身份、魔数头与历史体积轨迹。'
-                : `${tierInfo.title}；观澜全程采用 64 KiB 恒定内存流式校验 SHA-256，绝不复制大文件字节撑爆本地存储。`}
+                ? '可核对这个版本的文件头、内容指纹和历次体积变化。'
+                : '仍可核对这个版本的采集时间、大小和内容指纹。'}
             </p>
           </div>
-          {systemActions?.desktopSystemSupported && systemActions.onOpenWithDefaultApp && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => systemActions.onOpenWithDefaultApp?.(displayPath)}
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>用系统默认应用打开</span>
-            </Button>
-          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-[var(--r-ctl)] border border-[color:var(--glass-hairline)] bg-card/80 p-3 space-y-1">
-            <div className="text-[11px] text-[color:var(--ink-soft)]">当前体积</div>
+            <div className="text-[11px] text-[color:var(--ink-soft)]">所选版本大小</div>
             <div className="text-[14px] font-mono font-semibold text-[color:var(--ink-strong)] tabular-nums">
               {formatByteSize(displaySize)}
             </div>
@@ -1301,14 +1291,14 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
               {preview?.revision_count ?? activeFile?.revisions.length ?? 1} 版
             </div>
             <div className="text-[11px] font-mono text-[color:var(--ink-soft)]">
-              当前 v{displaySeq} · {observedAt ? formatRelativeObservedAt(observedAt) : '刚刚'}
+              所选 v{displaySeq}{observedAt && ` · ${formatRelativeObservedAt(observedAt)}`}
             </div>
           </div>
 
           <div className="rounded-[var(--r-ctl)] border border-[color:var(--glass-hairline)] bg-card/80 p-3 space-y-1">
             <div className="text-[11px] text-[color:var(--ink-soft)]">魔数签名 / 快照状态</div>
             <div className="text-[12.5px] font-medium text-[color:var(--ink-strong)] truncate">
-              {preview?.magic_signature || (snapshotAvailable ? '已存去重快照' : 'L0 仅记指纹')}
+              {preview?.magic_signature || (snapshotAvailable ? '已存去重快照' : '仅有版本记录')}
             </div>
             <div className="text-[11px] font-mono text-[color:var(--ink-soft)]">
               {snapshotAvailable ? 'snapshot_available = 1' : 'snapshot_available = 0'}
@@ -1451,15 +1441,15 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
                 >
                   {displayTitle}
                 </h2>
-                <span className="shrink-0 rounded bg-[color:var(--depth-1-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[color:var(--ink-soft)] tabular-nums">
+                {displaySeq != null && <span className="shrink-0 rounded bg-[color:var(--depth-1-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[color:var(--ink-soft)] tabular-nums">
                   v{displaySeq}
-                </span>
+                </span>}
                 {showSpinner && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[color:var(--accent-iris-deep)] shrink-0" />
                 )}
               </div>
               <div className="font-mono text-[11px] text-[color:var(--ink-soft)] truncate">
-                {displayPath} · {formatByteSize(displaySize)}
+                {displayPath}{(preview || activeRevision?.content_sha256) && ` · ${formatByteSize(displaySize)}`}
               </div>
             </div>
           </div>
@@ -1553,7 +1543,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
 
           <div className="flex items-center gap-2">
             {onAddEvidencePointer && activeFile && (
-              <Button variant="ghost" size="sm" onClick={(ev) => void handleAddEvidence(ev)}>
+              <Button variant="ghost" size="sm" disabled={!preview} onClick={(ev) => void handleAddEvidence(ev)}>
                 {copiedEvidence ? (
                   <Check className="w-3.5 h-3.5 text-[color:var(--stage-ink-deliver-text)]" />
                 ) : (
@@ -1579,7 +1569,7 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
                 onClick={() => systemActions.onOpenWithDefaultApp?.(displayPath)}
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>默认打开</span>
+                <span>打开磁盘文件</span>
               </Button>
             )}
             <Button
@@ -1599,15 +1589,6 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
     </div>
   );
 };
-
-function useMemoTextSlice(firstSlice: string | undefined, extraSlices: string[]): string | null {
-  return useMemo(() => {
-    if (firstSlice === undefined) return null;
-    if (extraSlices.length === 0) return firstSlice;
-    return [firstSlice, ...extraSlices].join('');
-  }, [firstSlice, extraSlices]);
-}
-
 
 /** 「3 / 18」式进度文案；索引非法或队列为空返回空串（调用方据此不渲染胶囊）。 */
 export function formatQuickQueueProgressLabel(index: number, total: number): string {

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Archive, ArrowRight, Compass, FileText, FileCode, FileSpreadsheet, Info, Sparkles, X } from 'lucide-react';
 import type { FileRecord, TimelineEvent, FileFormat } from '../types/guanlan';
 import { localDay } from '../utils/timeFormat';
+import { calendarDocumentRevisionId } from '../utils/dailyCalendar';
 import type { DesktopFileActionCallbacks } from './FileContextMenu';
 import { getCalendarFormatColor } from '../utils/formatMeta';
 import { Badge, ScrollArea } from './ui';
@@ -318,7 +319,7 @@ export function CalendarSidePanels({
                       key={f.file_id}
                       type="button"
                       onClick={() => onOpenDocument(f.file_id)}
-                      title={`${f.relative_path} · 点击打开`}
+                      title={`${f.relative_path} · 核对首个记录版本`}
                       style={{ '--glx-row-idx': idx } as React.CSSProperties}
                       className="group/fdoc glx-row-in flex w-full items-center gap-2 rounded-[8px] px-2 py-1 text-left bg-card/75 hover:bg-card cursor-pointer motion-safe:transition-colors"
                     >
@@ -381,6 +382,7 @@ export function CalendarSidePanels({
                         title: targetFile.title,
                         fileId: targetFile.file_id,
                         revisionId: targetFile.current_revision_id,
+                        readRevisionId: calendarDocumentRevisionId(targetFile),
                       });
                     }}
                     style={{ '--glx-row-idx': idx } as React.CSSProperties}

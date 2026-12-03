@@ -106,7 +106,7 @@ describe('buildDailyReviewStream 每日三轨复盘流', () => {
     assert.equal(top.packageId, '01-方案文档/产品需求与任务包/Win32兼容');
     assert.equal(top.name, 'Win32兼容');
     assert.equal(top.fileCount, 1);
-    assert.deepEqual(top.files, [{ fileId: 'f-plan', title: 'Win32 兼容方案' }]);
+    assert.deepEqual(top.files, [{ fileId: 'f-plan', title: 'Win32 兼容方案', revisionId: 'f-plan_r2' }]);
     assert.ok(days[0].theme.includes('Win32兼容'));
 
     assert.equal(days[0].decisions.length, 2);
@@ -129,6 +129,43 @@ describe('buildDailyReviewStream 每日三轨复盘流', () => {
     assert.equal(days.length, 1);
     assert.equal(days[0].key, '2026-11-23', '2026-11-25 是周三，归到周一');
     assert.ok(days[0].label.includes('当周'));
+  });
+
+  it('复盘普通资料和记忆文件时，证据指向所选时段内对应的版本', () => {
+    const files = [
+      fileOf({ file_id: 'plan', relative_path: '布展/动线.md', current_revision_id: 'plan-v5' }),
+      fileOf({ file_id: 'notes', relative_path: 'AGENTS.md', current_revision_id: 'notes-v5' }),
+    ];
+    const events = files.flatMap(({ file_id }) => [
+      ['v2', '2026-11-25T10:00:00', '2026-11-25T15:00:00'],
+      ['v5', '2026-12-01T10:00:00', '2026-12-01T10:00:00'],
+      ['v3', '2026-11-25T13:00:00', '2026-11-25T14:00:00'],
+      ['v4', '2026-11-27T10:00:00', '2026-11-27T10:00:00'],
+    ].map(([version, source_time, observed_at]) => eventOf({
+      event_id: file_id + version, file_id, revision_id: file_id + '-' + version, source_time, observed_at,
+    })));
+    for (const [unit, order, key, version] of [
+      ['day', 'occurred', '2026-11-25', 'v3'],
+      ['day', 'observed', '2026-11-25', 'v2'],
+      ['week', 'occurred', '2026-11-23', 'v4'],
+    ] as const) {
+      for (const rows of [events, [...events].reverse()]) {
+        const day = buildDailyReviewStream({ events: rows, files, decisions: [], unit, order })
+          .find((d) => d.key === key)!;
+        assert.equal(day.iterations[0].files[0].revisionId, 'plan-' + version, '资料应打开记录所指的版本');
+        assert.equal(day.memory[0].revisionId, 'notes-' + version, '记忆应打开记录所指的版本');
+      }
+    }
+  });
+
+  it('时段的最后一条记录没有版本时保留文件名并标明无法定位', () => {
+    const events = ['f-plan', 'f-agents'].flatMap((file_id) => [
+      eventOf({ event_id: file_id + '-1', file_id, observed_at: '2026-11-25T09:00:00' }),
+      eventOf({ event_id: file_id + '-2', file_id, observed_at: '2026-11-25T10:00:00', revision_id: '' }),
+    ]);
+    const [day] = buildDailyReviewStream({ events, files: FILES, decisions: [] });
+    assert.equal(day.iterations[0].files[0].revisionId, null);
+    assert.equal(day.memory[0].revisionId, null);
   });
 
   it('observed 口径按采集时间归日', () => {

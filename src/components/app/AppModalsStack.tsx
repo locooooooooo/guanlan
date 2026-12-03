@@ -72,6 +72,7 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
     <>
 
       <FileTimelineDrawer
+        key={historyFileId}
         isOpen={historyFileId !== ''}
         fileId={historyFileId}
         onClose={() => setHistoryFileId('')}

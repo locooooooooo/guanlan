@@ -62,12 +62,16 @@ function MarkdownImage({
   activeFile,
   files,
   block = false,
+  width,
+  height,
 }: {
   alt: string;
   src: string;
   activeFile?: FileRecord;
   files?: FileRecord[];
   block?: boolean;
+  width?: number;
+  height?: number;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -89,8 +93,17 @@ function MarkdownImage({
       </span>
     );
   }
+  const isCompactSized =
+    (width !== undefined && width <= 160) || (height !== undefined && height <= 160);
+  const sizeStyle: React.CSSProperties | undefined =
+    width !== undefined || height !== undefined
+      ? {
+          ...(width !== undefined ? { width: `${width}px` } : {}),
+          ...(height !== undefined ? { height: `${height}px` } : {}),
+        }
+      : undefined;
   return (
-    <span className={block ? 'my-5 flex flex-col items-center' : 'inline-flex align-middle'}>
+    <span className={block ? 'my-4 flex flex-col items-center' : 'inline-flex align-middle'}>
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -105,16 +118,21 @@ function MarkdownImage({
         <img
           src={resolved.url}
           alt={alt}
+          width={width}
+          height={height}
+          style={sizeStyle}
           loading="lazy"
           onError={() => setFailed(true)}
           className={
             block
-              ? 'max-h-[520px] w-auto max-w-full rounded-lg object-contain shadow-[0_10px_30px_-20px_rgba(30,28,58,0.35)] ring-1 ring-[color:var(--glass-hairline)]'
+              ? isCompactSized
+                ? 'max-w-full rounded-xl object-contain'
+                : 'max-h-[520px] w-auto max-w-full rounded-lg object-contain shadow-[0_10px_30px_-20px_rgba(30,28,58,0.35)] ring-1 ring-[color:var(--glass-hairline)]'
               : 'inline-block max-h-[1.6em] max-w-[12em] rounded align-baseline'
           }
         />
       </button>
-      {block && alt && (
+      {block && alt && !isCompactSized && (
         <span className="mt-1.5 text-center text-[11.5px] leading-4 text-[color:var(--ink-faint)]">
           {alt}
         </span>
@@ -295,6 +313,12 @@ export function useReaderRender(
             {token.text}
           </strong>
         );
+      } else if (token.kind === 'italic') {
+        nodes.push(
+          <em key={`${keyPrefix}-i-${token.at}`} className="italic">
+            {token.text}
+          </em>
+        );
       } else {
         nodes.push(
           <code
@@ -324,6 +348,8 @@ export function useReaderRender(
             key={part.key}
             alt={part.alt}
             src={part.src}
+            width={part.width}
+            height={part.height}
             activeFile={activeFile}
             files={workspaceFiles}
           />
@@ -805,16 +831,33 @@ export function useReaderRender(
         if (decisionItemP) {
           return wrapLine(block.line, renderDecisionItemRow(decisionItemP), block.excerpt);
         }
+        const meaningfulParts = block.parts.filter(
+          (part) => !(part.kind === 'inline' && !part.text.trim())
+        );
         const onlyImage =
-          block.parts.length === 1 && block.parts[0].kind === 'image' ? block.parts[0] : null;
+          meaningfulParts.length === 1 && meaningfulParts[0].kind === 'image'
+            ? meaningfulParts[0]
+            : null;
+        const alignCls =
+          block.align === 'center'
+            ? 'text-center'
+            : block.align === 'right'
+              ? 'text-right'
+              : '';
         if (onlyImage) {
           return wrapLine(
             block.line,
-            <figure className="my-5 text-center" data-markdown-figure="">
+            <figure
+              className={`my-4 ${alignCls || 'text-center'}`}
+              data-markdown-figure=""
+              data-markdown-align={block.align}
+            >
               <MarkdownImage
                 block
                 alt={onlyImage.alt}
                 src={onlyImage.src}
+                width={onlyImage.width}
+                height={onlyImage.height}
                 activeFile={activeFile}
                 files={workspaceFiles}
               />
@@ -824,7 +867,7 @@ export function useReaderRender(
         }
         return wrapLine(
           block.line,
-          <p className="my-[0.9em]">
+          <p className={`my-[0.9em] ${alignCls}`.trim()} data-markdown-align={block.align}>
             {renderLinkParts(block.parts, activeSectionId)}
           </p>,
           block.excerpt

@@ -12,9 +12,9 @@ import {
   fetchRevisionContent,
   revisionRawUrl,
   type FileHistory,
-  type FileHistoryRevision,
 } from '../services/workspaceClient';
-import { formatLocalDateTime, timeBasisLabel } from '../utils/timeFormat';
+import { formatLocalDateTime, timeBasisLabel, type EventTimeOrder } from '../utils/timeFormat';
+import { buildFileTimelineNodes, fileEventRevisionId, fileTimelineTimestamp } from '../utils/fileTimeline';
 import { formatByteSize, isPreviewableHtmlFormat } from '../utils/formatMeta';
 import { buildHtmlSandboxDocument } from '../utils/htmlPreview';
 import { Button } from './ui/primitives';
@@ -33,23 +33,6 @@ interface FileTimelineDrawerProps {
   fileId: string;
   onClose: () => void;
   onOpenRevision: (fileId: string, revisionId: string) => void;
-}
-
-type HistoryEvent = FileHistory['events'][number];
-
-interface TimelineNode {
-  key: string;
-  revision: FileHistoryRevision | null;
-  events: HistoryEvent[];
-  anchorAt: string;
-}
-
-function anchorOfRevision(rev: FileHistoryRevision): string {
-  return rev.occurred_at || rev.observed_at;
-}
-
-function anchorOfEvent(ev: HistoryEvent): string {
-  return ev.occurred_at || ev.observed_at;
 }
 
 function kindLabel(kind: string): string {
@@ -95,10 +78,9 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
   const [previewRevisionId, setPreviewRevisionId] = useState<string>('');
-  const [previewText, setPreviewText] = useState<string>('');
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string>('');
+  const [preview, setPreview] = useState<{ revisionId: string; text?: string; error?: string } | null>(null);
   const [entered, setEntered] = useState(false);
+  const [timeOrder, setTimeOrder] = useState<EventTimeOrder>('occurred');
 
   useEffect(() => {
     if (!isOpen) {
@@ -116,13 +98,12 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
     setError('');
     setHistory(null);
     setPreviewRevisionId('');
-    setPreviewText('');
-    setPreviewError('');
+    setPreview(null);
     void fetchFileHistory(fileId).then((result) => {
       if (cancelled) return;
       setLoading(false);
       if (!result) {
-        setError('读取文件历史失败（/history 无响应或返回错误）');
+        setError('暂时无法读取这份文件的版本记录。');
         return;
       }
       setHistory(result);
@@ -132,101 +113,35 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
     };
   }, [isOpen, fileId]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  const nodes = useMemo<TimelineNode[]>(() => {
-    if (!history) return [];
-    const revisions = [...history.revisions].sort((a, b) => {
-      const ta = anchorOfRevision(a);
-      const tb = anchorOfRevision(b);
-      if (ta !== tb) return ta < tb ? -1 : 1;
-      return a.seq - b.seq;
-    });
-
-    const eventsByRevision = new Map<string, HistoryEvent[]>();
-    const leading: HistoryEvent[] = [];
-    const orphanByRevision = new Map<string, HistoryEvent[]>();
-    const revisionIds = new Set(revisions.map((r) => r.revision_id));
-
-    for (const ev of history.events) {
-      if (ev.revision_id && revisionIds.has(ev.revision_id)) {
-        const list = eventsByRevision.get(ev.revision_id) || [];
-        list.push(ev);
-        eventsByRevision.set(ev.revision_id, list);
-        continue;
-      }
-      const t = anchorOfEvent(ev);
-      const host = revisions
-        .filter((r) => anchorOfRevision(r) <= t)
-        .sort((a, b) => (anchorOfRevision(a) < anchorOfRevision(b) ? -1 : 1))
-        .pop();
-      if (host) {
-        const list = orphanByRevision.get(host.revision_id) || [];
-        list.push(ev);
-        orphanByRevision.set(host.revision_id, list);
-      } else {
-        leading.push(ev);
-      }
-    }
-
-    const bySeq = (a: HistoryEvent, b: HistoryEvent) => a.seq - b.seq;
-    const out: TimelineNode[] = [];
-    if (leading.length > 0) {
-      out.push({
-        key: 'leading-events',
-        revision: null,
-        events: [...leading].sort(bySeq),
-        anchorAt: anchorOfEvent(leading[0]!),
-      });
-    }
-    for (const rev of revisions) {
-      out.push({
-        key: rev.revision_id,
-        revision: rev,
-        events: [
-          ...(eventsByRevision.get(rev.revision_id) || []),
-          ...(orphanByRevision.get(rev.revision_id) || []),
-        ].sort(bySeq),
-        anchorAt: anchorOfRevision(rev),
-      });
-    }
-    return out;
-  }, [history]);
+  const nodes = useMemo(
+    () => history ? buildFileTimelineNodes(history, timeOrder) : [],
+    [history, timeOrder]
+  );
 
   useEffect(() => {
-    if (!previewRevisionId || !history) return;
+    if (!isOpen || !previewRevisionId || !history) return;
     const rev = history.revisions.find((r) => r.revision_id === previewRevisionId);
     if (!rev || !rev.snapshot_available) return;
     if (history.file.format === 'pdf') return;
     let cancelled = false;
-    setPreviewLoading(true);
-    setPreviewError('');
-    setPreviewText('');
+    setPreview(null);
     void fetchRevisionContent(previewRevisionId).then((result) => {
       if (cancelled) return;
-      setPreviewLoading(false);
       if (!result.ok) {
-        setPreviewError(
-          result.code === 'SNAPSHOT_UNAVAILABLE'
-            ? '此版本正文已过保留期（快照未内联且已被淘汰），仅保留版本元数据。'
-            : result.error || '按版本读取正文失败'
-        );
+        setPreview({
+          revisionId: previewRevisionId,
+          error: result.code === 'SNAPSHOT_UNAVAILABLE'
+            ? '这个版本的快照不可用，仍可核对版本记录。'
+            : result.error || '按版本读取正文失败',
+        });
         return;
       }
-      setPreviewText(result.text || '');
+      setPreview({ revisionId: previewRevisionId, text: result.text });
     });
     return () => {
       cancelled = true;
     };
-  }, [previewRevisionId, history]);
+  }, [isOpen, previewRevisionId, history]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -244,6 +159,8 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
 
   const isPdf = history?.file.format === 'pdf';
   const isHtml = isPreviewableHtmlFormat(history?.file.format);
+  const selectedPreview = preview?.revisionId === previewRevisionId ? preview : null;
+  const previewText = selectedPreview?.text;
 
   return (
     <div
@@ -318,40 +235,22 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
           {!loading && history && (
             <>
               <div className="space-y-2">
-                <div className="grid grid-cols-4 gap-2 font-mono tabular-nums">
-                  {[
-                    { label: '版本快照', value: history.revisions.length, tone: 'var(--accent-iris-deep)' },
-                    { label: '相关事件', value: history.events.length, tone: 'var(--stage-ink-plan-text)' },
-                    { label: '决策陈述', value: history.statements.length, tone: 'var(--stage-ink-decision-text)' },
-                    { label: '血缘引用', value: history.edges.length, tone: 'var(--stage-ink-deliver-text)' },
-                  ].map((stat) => (
-                    <div
-                      key={stat.label}
-                      className="depth-1-group px-3 py-2 flex flex-col justify-between"
-                    >
-                      <span className="font-sans text-[10.5px] text-[color:var(--ink-soft)]">
-                        {stat.label}
-                      </span>
-                      <span
-                        className="mt-0.5 text-[17px] leading-tight font-semibold"
-                        style={{ color: stat.tone }}
-                      >
-                        {stat.value}
-                      </span>
-                    </div>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium tabular-nums">{history.revisions.length} 个版本 · {history.events.length} 条事件</span>
+                  <div role="group" aria-label="文件时间线排序依据" className="inline-flex rounded-lg border border-border bg-muted/70 p-0.5">
+                    {(['occurred', 'observed'] as const).map((basis) => (
+                      <button key={basis} type="button" aria-pressed={timeOrder === basis}
+                        onClick={() => setTimeOrder(basis)}
+                        className="rounded-md px-2.5 py-1 text-xs text-muted-foreground aria-pressed:bg-card aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs">
+                        {basis === 'occurred' ? '发生时间' : '采集时间'}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between px-1 font-mono text-[11px] text-[color:var(--ink-soft)]">
-                  <span>格式 · {history.file.format.toUpperCase()}</span>
-                  <span title="版本与事件按发生/采集时间混排（时间轴序·自新到旧），与版本时光机的修订链序（seq 降序）是两套口径">
-                    排序 · 时间轴自新到旧（非修订链）
-                  </span>
-                </div>
-                <div
-                  className="px-1 text-[11px] text-[color:var(--ink-soft)]"
-                  data-timeline-order-note=""
-                >
-                  内容演进请看版本时光机（按修订链）；本抽屉按时间轴混排版本与事件，仅作史迹回溯。
+                <div data-timeline-order-note="" className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground" title="内容演进请看版本时光机（按修订链）">
+                  <span>{timeOrder === 'occurred' ? '按发生时间从新到旧，缺少日期时用采集时间。' : '按观澜取得证据的时间从新到旧。'}</span>
+                  {history.statements.length > 0 && <span>{history.statements.length} 条决策陈述</span>}
+                  {history.edges.length > 0 && <span>{history.edges.length} 条引用</span>}
                 </div>
               </div>
 
@@ -381,6 +280,9 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                 />
                 {nodes.map((node, nodeIdx) => {
                   const rev = node.revision;
+                  const record = rev ?? node.events[0];
+                  const shownAt = fileTimelineTimestamp(record, timeOrder);
+                  const showingOccurrence = timeOrder === 'occurred' && Boolean(record.occurred_at);
                   const available = rev ? rev.snapshot_available : false;
                   const isActivePreview = rev && rev.revision_id === previewRevisionId;
                   return (
@@ -408,30 +310,27 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                         }`}
                       >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                           {rev ? (
                             <span
                               className="px-1.5 py-0.5 rounded bg-muted/80 border border-border font-mono text-[length:var(--text-micro)] text-[color:var(--accent-iris-deep)] shrink-0"
-                              title={`版本 v${rev.seq} · ${formatByteSize(rev.size_bytes)}${rev.snapshot_available ? '' : ' · 快照已淘汰（仅保留元数据）'}`}
+                              title={`版本 v${rev.seq} · ${formatByteSize(rev.size_bytes)}${rev.snapshot_available ? '' : ' · 快照不可用'}`}
                             >
                               v{rev.seq}
                             </span>
                           ) : (
                             <span className="px-1.5 py-0.5 rounded bg-muted/80 border border-border font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)] shrink-0">
-                              前导事件
+                              {fileEventRevisionId(node.events[0]) ? '所指版本未载入' : '未记录版本'}
                             </span>
                           )}
                           <span className="font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)] tabular-nums flex items-center gap-1">
                             <CalendarClock className="w-3.5 h-3.5 text-[color:var(--ink-soft)] shrink-0" />
-                            {formatLocalDateTime(node.anchorAt)}
+                            {formatLocalDateTime(shownAt)}
                           </span>
-                          {rev && (
-                            <span className="font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)]">
-                              {rev.occurred_at
-                                ? `${timeBasisLabel(rev.occurred_source)} · ${rev.occurred_precision === 'day' ? '仅日期' : '含时刻'}`
-                                : '日期待考'}
-                            </span>
-                          )}
+                          <span className="text-xs text-muted-foreground">
+                            {showingOccurrence ? timeBasisLabel(record.occurred_source) : '采集时间'}
+                            {!record.occurred_at && ' · 发生日期待考'}
+                          </span>
                         </div>
 
                         {rev && (
@@ -461,41 +360,44 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                             ) : (
                               <span
                                 className="px-2 py-1 rounded-[var(--r-ctl)] font-medium text-[length:var(--text-micro)] border-[color:color-mix(in_srgb,var(--stage-ink-decision)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_10%,transparent)] text-[color:var(--stage-ink-decision-text)] flex items-center gap-1"
-                                title="该版本快照已超出保留配额被清理，只能查看版本元数据"
+                                title="已保留版本记录，当前无法读取快照正文"
                               >
                                 <AlertTriangle className="w-3 h-3 shrink-0" />
-                                <span>已过保留期 · 无法点开</span>
+                                <span>快照不可用</span>
                               </span>
                             )}
                           </div>
                         )}
                       </div>
 
-                      {node.events.length > 0 && (
-                        <div className="mt-2.5 pt-2.5 border-t border-[#26243D]/10 space-y-2">
-                          {node.events.map((ev) => (
-                            <div key={ev.event_id} className="text-xs">
-                              <div className="flex flex-wrap items-center gap-2 font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)]">
-                                <span className="text-[color:var(--accent-iris-deep)]">{kindLabel(ev.kind)}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{formatLocalDateTime(anchorOfEvent(ev))}</span>
-                                {rev && !ev.revision_id && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="text-[color:var(--ink-soft)]">按时间挂载</span>
-                                  </>
-                                )}
-                              </div>
-                              <div className="mt-0.5 text-[color:var(--ink-strong)] leading-relaxed">
-                                {ev.headline}
-                              </div>
-                              {ev.detail && (
-                                <div className="mt-0.5 text-[length:var(--text-micro)] text-[color:var(--ink-soft)] leading-relaxed">
-                                  {ev.detail}
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                      {record.occurred_at && record.observed_at !== record.occurred_at && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {showingOccurrence ? `采集于 ${formatLocalDateTime(record.observed_at)}` : `${timeBasisLabel(record.occurred_source)} · ${formatLocalDateTime(fileTimelineTimestamp(record, 'occurred'))}`}
+                        </p>
+                      )}
+                      {rev && node.events.length > 0 && (
+                        <details className="mt-2 border-t border-border/70 pt-2">
+                          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                            相关事件（{node.events.length}）
+                          </summary>
+                          <ul className="mt-2 space-y-2 text-xs">
+                            {node.events.map((ev) => (
+                              <li key={ev.event_id}>
+                                <span className="text-muted-foreground">
+                                  {kindLabel(ev.kind)} · {timeOrder === 'observed' || !ev.occurred_at ? '采集时间' : timeBasisLabel(ev.occurred_source)} {formatLocalDateTime(fileTimelineTimestamp(ev, timeOrder))}
+                                </span>
+                                <p className="text-foreground">{ev.headline}</p>
+                                {ev.detail && <p className="text-muted-foreground">{ev.detail}</p>}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                      {!rev && (
+                        <div className="mt-2 text-sm">
+                          <span className="text-xs text-muted-foreground">{kindLabel(node.events[0].kind)}</span>
+                          <p>{node.events[0].headline}</p>
+                          {node.events[0].detail && <p className="text-xs text-muted-foreground">{node.events[0].detail}</p>}
                         </div>
                       )}
 
@@ -514,17 +416,17 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                               src={`${revisionRawUrl(rev.revision_id)}#toolbar=0&navpanes=0&view=FitH`}
                               className="w-full h-72 rounded border border-[#26243D]/10 bg-white"
                             />
-                          ) : previewLoading ? (
+                          ) : !selectedPreview ? (
                             <div role="status" className="flex flex-col items-center gap-2.5 py-4 w-full">
                               <GlassSkeleton lines={2} className="w-full max-w-md" />
                               <span className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--ink-soft)]">
                                 正在按版本读取正文…
                               </span>
                             </div>
-                          ) : previewError ? (
+                          ) : selectedPreview.error ? (
                             <div className="text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] text-[color:var(--stage-ink-decision-text)] flex items-start gap-1.5">
                               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                              <span>{previewError}</span>
+                              <span>{selectedPreview.error}</span>
                             </div>
                           ) : isHtml && previewText ? (
                             (() => {
@@ -544,7 +446,7 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                             })()
                           ) : (
                             <pre className="p-3 rounded border border-border bg-muted/70 font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)] whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
-                              {previewText || '（该版本正文为空）'}
+                              {selectedPreview.text === undefined ? '此格式可在阅读器中查看。' : selectedPreview.text || '（该版本正文为空）'}
                             </pre>
                           )}
                         </div>
@@ -559,10 +461,6 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
         </div>
         </ScrollArea>
 
-        <div className="px-5 py-3 border-t border-border/80 bg-card/80 text-[11px] text-muted-foreground shrink-0">
-          版本正文一律按 revision_id 从持久快照读取（/revisions/&lt;id&gt;/content），
-          绝不用磁盘当前内容冒充历史版本；「已过保留期」版本仅保留元数据。
-        </div>
       </div>
     </div>
   );

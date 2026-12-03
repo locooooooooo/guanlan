@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
+import type { FileHistoryEvent, FileHistoryRevision } from '../src/services/workspaceClient';
+import { buildFileTimelineNodes, fileTimelineTimestamp } from '../src/utils/fileTimeline';
 
 import {
   CHRONOS_FOLLOW_MAX,
@@ -1342,7 +1344,7 @@ test('检查器·时间语义·三口径绝不合并一行 + 只读边界零基�
     drawerSrc.includes('内容演进请看版本时光机（按修订链）'),
     '历史抽屉常显文案明示两套口径不可统一',
   );
-  assert.ok(drawerSrc.includes('排序 · 时间轴自新到旧（非修订链）'), '排序口径行如实自述');
+  assert.ok(drawerSrc.includes('aria-label="文件时间线排序依据"'), '抽屉提供可操作的时间依据');
   assert.ok(
     drawerSrc.includes('onOpenRevision(fileId, rev.revision_id)'),
     '抽屉「阅读器打开」仍走钉到该 revision 的只读入口',
@@ -1426,10 +1428,31 @@ test('检查器·抽屉精简·冗余技术字段收纳 + 竖轴节点锚点在�
   assert.ok(drawerSrc.includes('data-timeline-node='), '节点行锚点');
   assert.ok(drawerSrc.includes('data-timeline-node-kind='), '节点类型锚点（版本/事件）');
 
-  assert.ok(drawerSrc.includes('timeBasisLabel(rev.occurred_source)'), 'occurred 依据标注在位');
-  assert.ok(drawerSrc.includes("'仅日期' : '含时刻'"), 'occurred 精度标注在位');
-  assert.ok(
-    drawerSrc.includes('已过保留期 · 无法点开'),
-    '快照淘汰诚实提示在位（绝不以当前内容冒充历史版本）',
-  );
+  assert.ok(drawerSrc.includes('快照不可用'), '快照缺失时仍可核对版本记录');
+});
+
+test('文件时间线按所选时间倒序，只把带有匹配版本标识的事件归入版本', () => {
+  const v1: FileHistoryRevision = {
+    revision_id: 'v1', seq: 1, prev_revision_id: null, content_hash: 'draft', size_bytes: 120,
+    occurred_at: '2026-12-01T11:30:00', occurred_precision: 'day', occurred_source: 'document_self',
+    observed_at: '2026-11-28T10:00:00Z', snapshot_available: false,
+  };
+  const v2 = { ...v1, revision_id: 'v2', seq: 2, prev_revision_id: 'v1', occurred_at: '2026-11-27', observed_at: '2026-12-02T10:00:00Z' };
+  const linked: FileHistoryEvent = {
+    event_id: 'linked', revision_id: 'v1', kind: 'modified', seq: 1, headline: '修改展台尺寸',
+    detail: '', payload: {}, observed_at: v2.observed_at, occurred_at: null,
+    occurred_precision: 'unknown', occurred_source: null,
+  };
+  const noVersion = { ...linked, event_id: 'unlinked', revision_id: null, observed_at: '2026-11-29T08:00:00Z' };
+  const notLoaded = { ...noVersion, event_id: 'missing', payload: { revision_id: 'v0' }, observed_at: '2026-11-30T08:00:00Z' };
+  const raised = { ...linked, event_id: 'raised', kind: 'decision_raised', revision_id: null, payload: { revision_id: 'v1' }, seq: 2 };
+  const history = { revisions: [v1, v2], events: [noVersion, linked, notLoaded, raised] };
+  const occurred = buildFileTimelineNodes(history, 'occurred');
+  assert.deepEqual(occurred.map((n) => n.key), ['v1', 'missing', 'unlinked', 'v2']);
+  assert.deepEqual(occurred[0].events.map((e) => e.event_id), ['raised', 'linked'], '决定来源的版本可以记录在事件载荷中');
+  assert.equal(occurred[1].revision, null, '目标版本未载入');
+  assert.equal(occurred[2].revision, null, '未记录版本标识');
+  assert.deepEqual(buildFileTimelineNodes(history, 'observed').map((n) => n.key), ['v2', 'missing', 'unlinked', 'v1']);
+  assert.equal(fileTimelineTimestamp(v1, 'occurred'), '2026-12-01', '日期精度的记录不显示时分');
+  assert.equal(fileTimelineTimestamp(noVersion, 'occurred'), noVersion.observed_at);
 });

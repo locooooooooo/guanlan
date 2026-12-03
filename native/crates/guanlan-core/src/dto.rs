@@ -220,6 +220,8 @@ pub struct FileSummary {
     pub last_observed_at: String,
     /// 最早版本发生时间（revisions 按 seq ASC 首条 occurred_at；契约 §1.3 与 §5 风险 1）
     pub first_source_time: Option<String>,
+    /// 与 first_source_time 取自同一条版本记录，即使发生时间未知也保留版本标识。
+    pub first_revision_id: Option<String>,
     /// full_text | svg_text | pdf_page_text | filename_only | unindexed（`project.ts:180-187`）
     pub coverage: String,
     /// PDF 保持明确覆盖状态（`project.ts:201-205`）；非 PDF 不出现（FileRecord.pdfStatus

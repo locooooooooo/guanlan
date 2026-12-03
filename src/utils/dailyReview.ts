@@ -2,7 +2,7 @@ import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guan
 import { cleanDisplayText } from './displayText';
 import { basenameOf } from './documentIdentity';
 import { isNoiseFilePath, semanticRoleOfPath } from './assetRoles';
-import { localDay } from './timeFormat';
+import { localDay, type EventTimeOrder } from './timeFormat';
 import {
   groupFilesIntoPackages,
   stageOfPath,
@@ -30,6 +30,7 @@ export type DailyReviewUnit = 'day' | 'week';
 export interface DailyReviewFileRef {
   fileId: string;
   title: string;
+  revisionId: string | null;
 }
 
 export interface DailyReviewIterationCard {
@@ -49,9 +50,7 @@ export interface DailyReviewDecisionCard {
   status: string;
 }
 
-export interface DailyReviewMemoryCard {
-  fileId: string;
-  title: string;
+export interface DailyReviewMemoryCard extends DailyReviewFileRef {
   kind: string;
 }
 
@@ -79,9 +78,36 @@ function mondayOf(dateStr: string): string | null {
   ).padStart(2, '0')}`;
 }
 
-function eventDayOf(ev: TimelineEvent, order: 'occurred' | 'observed'): string {
-  const basis = order === 'occurred' ? ev.source_time || ev.observed_at : ev.observed_at;
-  return localDay(basis);
+function reviewTime(ev: TimelineEvent, order: EventTimeOrder): string {
+  return order === 'occurred' && ev.source_time ? ev.source_time : ev.observed_at;
+}
+
+function compareReviewTime(a: TimelineEvent, b: TimelineEvent, order: EventTimeOrder): number {
+  return Date.parse(reviewTime(a, order)) - Date.parse(reviewTime(b, order)) ||
+    Date.parse(a.observed_at) - Date.parse(b.observed_at) ||
+    a.event_id.localeCompare(b.event_id);
+}
+
+function activityByFile(events: readonly TimelineEvent[], order: EventTimeOrder) {
+  const groups = new Map<string, { latest: TimelineEvent; count: number }>();
+  for (const event of events) {
+    const group = groups.get(event.file_id);
+    if (group) {
+      group.count++;
+      if (compareReviewTime(event, group.latest, order) > 0) group.latest = event;
+    } else {
+      groups.set(event.file_id, { latest: event, count: 1 });
+    }
+  }
+  return groups;
+}
+
+function reviewFileRef(file: FileRecord, event: TimelineEvent): DailyReviewFileRef {
+  return {
+    fileId: file.file_id,
+    title: file.title || basenameOf(file.relative_path),
+    revisionId: event.revision_id || null,
+  };
 }
 
 /** 语义角色过滤：只保留文件语义角色命中的事件；记忆/决策等角色由路径与格式判定。 */
@@ -155,7 +181,7 @@ export function buildDailyReviewStream(input: {
   for (const ev of events) {
     const file = fileById.get(ev.file_id);
     if (!file || isNoiseFilePath(file.relative_path)) continue;
-    const date = eventDayOf(ev, order);
+    const date = localDay(reviewTime(ev, order));
     const w = workingFor(date);
     if (!w) continue;
     if (DECISION_EVENT_KINDS.has(ev.kind)) {
@@ -175,38 +201,23 @@ export function buildDailyReviewStream(input: {
   const days: DailyReviewDay[] = bucketOrder.map((key) => {
     const w = buckets.get(key)!;
 
-    const touchedFileIds: string[] = [];
-    const eventsByFile = new Map<string, TimelineEvent[]>();
-    for (const ev of w.iterationEvents) {
-      if (!eventsByFile.has(ev.file_id)) {
-        eventsByFile.set(ev.file_id, []);
-        touchedFileIds.push(ev.file_id);
-      }
-      eventsByFile.get(ev.file_id)!.push(ev);
-    }
-
     const packageAgg = new Map<
       string,
-      { files: DailyReviewFileRef[]; eventCount: number; topHeadline: string }
+      { files: DailyReviewFileRef[]; eventCount: number; latest: TimelineEvent }
     >();
-    for (const fileId of touchedFileIds) {
+    for (const [fileId, { latest, count }] of activityByFile(w.iterationEvents, order)) {
       const file = fileById.get(fileId);
       if (!file) continue;
       const pkg = packageById.get(taskPackageOf(file.relative_path).id);
       if (!pkg) continue;
       let agg = packageAgg.get(pkg.id);
       if (!agg) {
-        agg = { files: [], eventCount: 0, topHeadline: '' };
+        agg = { files: [], eventCount: 0, latest };
         packageAgg.set(pkg.id, agg);
       }
-      if (!agg.files.some((f) => f.fileId === fileId))
-        agg.files.push({ fileId, title: file.title || basenameOf(file.relative_path) });
-      const evs = eventsByFile.get(fileId) ?? [];
-      agg.eventCount += evs.length;
-      if (!agg.topHeadline) {
-        const headline = evs.map((e) => cleanDisplayText(e.headline)).find(Boolean);
-        if (headline) agg.topHeadline = headline;
-      }
+      agg.files.push(reviewFileRef(file, latest));
+      agg.eventCount += count;
+      if (compareReviewTime(latest, agg.latest, order) > 0) agg.latest = latest;
     }
     const iterations: DailyReviewIterationCard[] = [...packageAgg.entries()]
       .map(([packageId, agg]) => {
@@ -227,7 +238,7 @@ export function buildDailyReviewStream(input: {
           stage,
           fileCount: agg.files.length,
           eventCount: agg.eventCount,
-          headline: agg.topHeadline || cleanDisplayText(pkg.latestConclusion),
+          headline: cleanDisplayText(agg.latest.headline),
           files: agg.files.slice(0, 8),
         };
       })
@@ -266,13 +277,9 @@ export function buildDailyReviewStream(input: {
     }
 
     const memory: DailyReviewMemoryCard[] = [];
-    const seenMemoryFiles = new Set<string>();
-    for (const ev of w.memoryEvents) {
-      if (seenMemoryFiles.has(ev.file_id)) continue;
-      const file = fileById.get(ev.file_id);
-      if (!file) continue;
-      seenMemoryFiles.add(ev.file_id);
-      memory.push({ fileId: ev.file_id, title: file.title || basenameOf(file.relative_path), kind: ev.kind });
+    for (const [fileId, { latest }] of activityByFile(w.memoryEvents, order)) {
+      const file = fileById.get(fileId)!;
+      memory.push({ ...reviewFileRef(file, latest), kind: latest.kind });
     }
 
     const theme =

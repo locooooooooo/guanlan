@@ -234,28 +234,28 @@ describe('buildMorningBriefLine 一句话晨报', () => {
   it('有活动时输出完整三段句', () => {
     assert.equal(
       buildMorningBriefLine({ dateLabel: '11月28日', iterationCount: 2, memoryCount: 1, pendingCount: 2 }),
-      '11月28日 · 智能体昨日至今完成 2 项迭代，新增 1 条记忆，当前有 2 项待你拍板。'
+      '11月28日 · 昨日至今记录了 2 个工作回合，新增 1 条记忆，当前有 2 项待你拍板。'
     );
   });
 
   it('零活动与零待决如实降级，不造数字', () => {
     assert.equal(
       buildMorningBriefLine({ dateLabel: '11月28日', iterationCount: 0, memoryCount: 0, pendingCount: 0 }),
-      '11月28日 · 智能体昨日至今暂无迭代，当前暂无待拍板。'
+      '11月28日 · 昨日至今暂无迭代，当前暂无待拍板。'
     );
   });
 
   it('待拍板统计未就绪时如实说就绪中，不拿 0 冒充已对账', () => {
     assert.equal(
       buildMorningBriefLine({ dateLabel: '11月28日', iterationCount: 1, memoryCount: 0, pendingCount: null }),
-      '11月28日 · 智能体昨日至今完成 1 项迭代，待拍板统计就绪中。'
+      '11月28日 · 昨日至今记录了 1 个工作回合，待拍板统计就绪中。'
     );
   });
 
   it('负数与 NaN 计数钳为 0（诚实下界）', () => {
     assert.equal(
       buildMorningBriefLine({ dateLabel: '11月28日', iterationCount: -3, memoryCount: Number.NaN, pendingCount: 1 }),
-      '11月28日 · 智能体昨日至今暂无迭代，当前有 1 项待你拍板。'
+      '11月28日 · 昨日至今暂无迭代，当前有 1 项待你拍板。'
     );
   });
   it('锚点措辞：自上次批阅以来', () => {
@@ -267,7 +267,7 @@ describe('buildMorningBriefLine 一句话晨报', () => {
         pendingCount: 2,
         anchorLabel: '11-25 14:00',
       }),
-      '11月28日 · 自上次批阅（11-25 14:00）以来完成 2 项迭代，新增 1 条记忆，当前有 2 项待你拍板。'
+      '11月28日 · 自上次批阅（11-25 14:00）以来记录了 2 个工作回合，新增 1 条记忆，当前有 2 项待你拍板。'
     );
   });
 

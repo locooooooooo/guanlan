@@ -46,6 +46,10 @@
 
 处理器解析参数后调用 `run_query`，进入有界查询通道并在只读连接上执行 core 查询，细节见[服务运行时](service-runtime.md)。成功响应直接是 DTO；失败经 `ApiError::into_response` 变成错误包络。
 
+### 文件摘要里的首版
+
+文件摘要同时给出当前版本和首个记录版本。`first_revision_id` 与 `first_source_time` 来自同一文件修订序号最小的那一行。该行的发生时间可以未知，仍可凭版本标识读取快照。文件还没有版本时两项均为 `null`。文档矩阵用这两个字段将日期关联到原文。[文件摘要查询](../../native/crates/guanlan-core/src/query/files.rs) · [查询契约](../../native/docs/contract-query-api.md)
+
 ### 正文的三种形态
 
 `GET /revisions/{id}/content` 按格式与参数分三条路：

@@ -801,7 +801,7 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
     })
   );
   assert.ok(
-    quietHomeHtml.includes('✓ 决策已全部收口') || quietHomeHtml.includes('全部已定案，✓ 当前无阻塞卡点'),
+    quietHomeHtml.includes('当前记录中没有需要批阅的事项') || quietHomeHtml.includes('全部已定案，✓ 当前无阻塞卡点'),
     '0 项待拍板时采用冷静语义文案'
   );
   assert.ok(

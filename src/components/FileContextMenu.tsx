@@ -34,6 +34,7 @@ export type FileContextMenuTarget =
       title: string;
       fileId?: string;
       revisionId?: string;
+      readRevisionId?: string | null;
     }
   | {
       kind: 'folder';
@@ -171,6 +172,9 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   if (!menu) return null;
 
   const { target } = menu;
+  const readRevisionId = target.kind === 'file' && target.readRevisionId !== undefined
+    ? target.readRevisionId
+    : target.kind === 'file' ? target.revisionId : undefined;
   const runAndClose = (fn: () => void) => {
     fn();
     onClose();
@@ -194,13 +198,13 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
         {target.title}
       </div>
 
-      {target.kind === 'file' && target.fileId && onQuickPreview && (
+      {target.kind === 'file' && target.fileId && readRevisionId !== null && onQuickPreview && (
         <button
           type="button"
           role="menuitem"
           data-menu-action="quick-preview"
           className={MENU_ITEM_CLS}
-          onClick={() => runAndClose(() => onQuickPreview(target.fileId!, target.revisionId))}
+          onClick={() => runAndClose(() => onQuickPreview(target.fileId!, readRevisionId))}
         >
           <Eye className="w-3.5 h-3.5 text-[color:var(--accent-iris-deep)] shrink-0" />
           <span className="flex-1">轻预览</span>
@@ -208,13 +212,13 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
         </button>
       )}
 
-      {target.kind === 'file' && target.fileId && onOpenRead && (
+      {target.kind === 'file' && target.fileId && readRevisionId !== null && onOpenRead && (
         <button
           type="button"
           role="menuitem"
           data-menu-action="open-read"
           className={MENU_ITEM_CLS}
-          onClick={() => runAndClose(() => onOpenRead(target.fileId!, target.revisionId))}
+          onClick={() => runAndClose(() => onOpenRead(target.fileId!, readRevisionId))}
         >
           <BookOpen className="w-3.5 h-3.5 text-[color:var(--accent-iris-deep)] shrink-0" />
           <span>打开阅读</span>

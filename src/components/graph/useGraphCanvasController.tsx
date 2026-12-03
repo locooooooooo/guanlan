@@ -85,6 +85,7 @@ import {
   SOURCES_PANEL_SAFE_LEFT,
   PAN_TRANSITION_MS,
   TRUNK_AXIS_PAD,
+  computeDynamicTrunkEndY,
   computeSafeTrunkEndY,
   dateCardRailX,
   fanOutHeaderCapsuleWidth,
@@ -200,7 +201,7 @@ export function useGraphCanvasController({
     nodeId?: string;
     fileId?: string;
   } | null>(null);
-  const [canvasTool, setCanvasTool] = useState<'pointer' | 'pan'>('pointer');
+  const [canvasTool, setCanvasTool] = useState<'pointer' | 'pan'>('pan');
   const [versionView, setVersionView] = useState<'latest' | 'evolution'>('latest');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -345,7 +346,19 @@ export function useGraphCanvasController({
   const mainHubPos = nodePositions.main_hub || DEFAULT_NODE_POSITIONS.main_hub;
   const trunkX = mainHubPos.x + 62;
   const trunkStartY = mainHubPos.y + 74;
-  const trunkEndY = computeSafeTrunkEndY(stageHeight);
+  const safeTrunkEndY = computeSafeTrunkEndY(stageHeight);
+  const activeTrunkTickCount = scene.hasRealEvents
+    ? trunkTicks.filter((t) => t.hasEvents && !t.isGap && !t.isTruncation).length
+    : 0;
+  const emptyTrunkTickCount = scene.hasRealEvents
+    ? Math.max(0, trunkTicks.length - activeTrunkTickCount)
+    : 0;
+  const trunkEndY = computeDynamicTrunkEndY({
+    trunkStartY,
+    activeTickCount: activeTrunkTickCount,
+    emptyTickCount: emptyTrunkTickCount,
+    safeEndY: safeTrunkEndY,
+  });
   const TRUNK_AXIS_TOP = trunkStartY + TRUNK_AXIS_PAD;
   const TRUNK_AXIS_BOTTOM = trunkEndY - TRUNK_AXIS_PAD;
   const chronosIdx = trunkTicks.findIndex((t) => t.date === scene.activeDate);
@@ -376,7 +389,7 @@ export function useGraphCanvasController({
   const rulerLabelStep = useMemo(() => {
     const n = trunkTicks.length;
     if (n <= 1) return 1;
-    const span = Math.max(240, TRUNK_AXIS_BOTTOM - TRUNK_AXIS_TOP);
+    const span = Math.max(120, TRUNK_AXIS_BOTTOM - TRUNK_AXIS_TOP);
     const perDay = span / (n - 1);
     return [1, 2, 3, 5, 7, 10, 14, 30, 60, 90, 180, 365].find(
       (step) => step * perDay >= 30

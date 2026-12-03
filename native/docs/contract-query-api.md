@@ -165,8 +165,8 @@
     "current_revision_id": "…",       // files.last_revision_id
     "revision_count": 3,
     "first_observed_at": "…", "last_observed_at": "…",
-    "first_source_time": "2026-11-04|",
-      // 最早版本 occurred_at（revisions 按 seq ASC 的第一条 occurred_at），供日历 recentItems 使用
+    "first_revision_id": "…",         // 最小 seq 对应的版本，无版本时为 null
+    "first_source_time": "2026-11-04", // 同一版本的 occurred_at，发生时间未知时为 null
     "coverage": "full_text|svg_text|pdf_page_text|office_structured|filename_only|unindexed",
     "pdf_status": "unindexed",        // PDF 明确覆盖状态（见 §7）
     "snapshot_available": true        // 当前版快照可用
@@ -549,7 +549,7 @@ Markdown = 模式 A `<guanlan_context>` XML；payload = 模式 B `guanlan-mcp/v1
 
 ## 3. 前端取数路径与游标纪律
 
-1. **初始化与分页**：前端通过 `GET /api/v1/bootstrap` 一次取得首屏所需的 `event_days / events / time_range / counts / baseline / files 首批摘要 / decisions`，文件摘要按 `file_id` 建缓存 Map 并按需后台续页；侧栏筛选计数来自 `/api/v1/files` 的 `total_matched / facets`；日历近期文件使用摘要字段 `first_source_time`。
+1. **初始化与分页**。前端通过 `GET /api/v1/bootstrap` 取得首屏的 `event_days / events / time_range / counts / baseline / files 首批摘要 / decisions`。文件摘要按 `file_id` 缓存并按需续页，侧栏筛选计数来自 `/api/v1/files` 的 `total_matched / facets`。文档矩阵和近期文件按 `first_source_time` 定位日期，打开同一条记录的 `first_revision_id`。连接旧服务时，能从版本号确认首版就打开该版，否则进入文件时间线。
 2. **正文与版本按需加载**：阅读器先展示版本元数据，再按 `revision_id` 经 `GET /api/v1/revisions/{revision_id}/content`（或 `/preview`、`/office`、`/pdf`）拉取正文；`fetchRevisionContentsBatch` 仅限当前文件版本链范围，不再全库批量下载正文。
 3. **SSE 增量同步**：`subscribeWorkspaceStream` 收到 `workspace-change` 后仅按当前窗口重取 `events / event_days` 或按 `file_id` 合并摘要，不整工作区替换状态。
 4. **游标纪律**：续页必须携带完整筛选指纹；`order / undated` 切换即放弃旧游标重取首页；筛选竞态丢弃过期响应；收到 `CURSOR_STALE` 时保留已显示数据并回首页重取。

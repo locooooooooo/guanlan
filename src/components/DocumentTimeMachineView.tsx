@@ -29,6 +29,7 @@ import { formatByteSize } from '../utils/formatMeta';
 import { parseMarkdownOutline } from '../utils/guanlanEngine';
 import { stageOfPath, taskPackageOf } from '../utils/taskPackages';
 import { applyCanvasTheme, getCanvasTheme, subscribeCanvasTheme, type CanvasTheme } from '../utils/canvasThemeStore';
+import { applyAppTheme } from '../stores/appThemeStore';
 import {
   buildMarkdownHumanDiff,
   buildSvgDiff,
@@ -361,6 +362,7 @@ export function DocumentTimeMachineView({
       porthole.dataset.canvasTheme = next;
     }
     applyCanvasTheme(next);
+    applyAppTheme(next === 'xray-dark' ? 'dark' : 'light');
   };
 
   const isMd = file.format === 'md';

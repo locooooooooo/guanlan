@@ -150,32 +150,93 @@ export function resolveMarkdownHref(
   return out;
 }
 
-/** 行内 **bold** / `code` 预切分令牌：at 为令牌在片段内的偏移（用于生成稳定 React key）。 */
+/** 行内 **bold** / *italic* / `code` 与安全 HTML 行内标签预切分令牌。 */
 export type InlineToken =
   | { kind: 'plain'; text: string }
   | { kind: 'bold'; text: string; at: number }
+  | { kind: 'italic'; text: string; at: number }
   | { kind: 'code'; text: string; at: number };
+
+const SAFE_STRIP_HTML_TAG_RE =
+  /<\/?(?:p|div|span|center|section|header|footer|figure|figcaption|details|summary|small|sub|sup|ins|del|u|s|mark|font)(?:\s+[^<>]*)?\/?>/gi;
+
+function parseHtmlAttr(attrs: string, name: string): string | null {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + '`' + `]+))`, 'i');
+  const match = re.exec(attrs);
+  if (!match) return null;
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+}
+
+function parseHtmlDimension(attrs: string, name: 'width' | 'height'): number | undefined {
+  const raw = parseHtmlAttr(attrs, name);
+  if (!raw) return undefined;
+  const match = /^(\d+)(?:px)?$/i.exec(raw);
+  if (!match) return undefined;
+  const val = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(val) || val <= 0 || val > 2048) return undefined;
+  return val;
+}
+
+function parseHtmlAlign(attrs: string): 'left' | 'center' | 'right' | undefined {
+  const raw = parseHtmlAttr(attrs, 'align')?.toLowerCase();
+  if (raw === 'left' || raw === 'center' || raw === 'right') return raw;
+  return undefined;
+}
+
+function stripSafeInlineHtmlTags(text: string): string {
+  return text
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(SAFE_STRIP_HTML_TAG_RE, '');
+}
+
+function parseHtmlImageTag(
+  attrs: string,
+  key: string
+): Extract<LinkPart, { kind: 'image' }> | null {
+  const src = parseHtmlAttr(attrs, 'src');
+  if (!src) return null;
+  const alt = parseHtmlAttr(attrs, 'alt') ?? '';
+  const width = parseHtmlDimension(attrs, 'width');
+  const height = parseHtmlDimension(attrs, 'height');
+  return {
+    kind: 'image',
+    key,
+    alt,
+    src,
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  };
+}
 
 /** 行内格式化模型期：纯切分，不构建 React 元素。 */
 export function tokenizeInline(textSegment: string): InlineToken[] {
-  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const tokenRegex =
+    /(`[^`]+`|\*\*[^*]+\*\*|<(strong|b)>([\s\S]*?)<\/\2>|<(em|i)>([\s\S]*?)<\/\4>|<(code|kbd)>([\s\S]*?)<\/\6>)/gi;
   const tokens: InlineToken[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = tokenRegex.exec(textSegment)) !== null) {
     if (m.index > last) {
-      tokens.push({ kind: 'plain', text: textSegment.slice(last, m.index) });
+      const plain = stripSafeInlineHtmlTags(textSegment.slice(last, m.index));
+      if (plain) tokens.push({ kind: 'plain', text: plain });
     }
     const token = m[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      tokens.push({ kind: 'bold', text: token.slice(2, -2), at: m.index });
-    } else if (token.startsWith('`') && token.endsWith('`')) {
+    if (token.startsWith('`') && token.endsWith('`')) {
       tokens.push({ kind: 'code', text: token.slice(1, -1), at: m.index });
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      tokens.push({ kind: 'bold', text: token.slice(2, -2), at: m.index });
+    } else if (m[3] !== undefined) {
+      tokens.push({ kind: 'bold', text: stripSafeInlineHtmlTags(m[3]), at: m.index });
+    } else if (m[5] !== undefined) {
+      tokens.push({ kind: 'italic', text: stripSafeInlineHtmlTags(m[5]), at: m.index });
+    } else if (m[7] !== undefined) {
+      tokens.push({ kind: 'code', text: m[7], at: m.index });
     }
     last = m.index + token.length;
   }
   if (last < textSegment.length) {
-    tokens.push({ kind: 'plain', text: textSegment.slice(last) });
+    const tail = stripSafeInlineHtmlTags(textSegment.slice(last));
+    if (tail) tokens.push({ kind: 'plain', text: tail });
   }
   return tokens;
 }
@@ -186,7 +247,7 @@ export function tokenizeInline(textSegment: string): InlineToken[] {
  */
 export type LinkPart =
   | { kind: 'inline'; key: string; text: string; tokens: InlineToken[] }
-  | { kind: 'image'; key: string; alt: string; src: string }
+  | { kind: 'image'; key: string; alt: string; src: string; width?: number; height?: number }
   | {
       kind: 'link';
       key: string;
@@ -197,22 +258,37 @@ export type LinkPart =
       pdfAnchor?: PdfEvidenceAnchor;
     };
 
-/** 链接行渲染的模型期：正则切分图片/链接并解析目标文件。 */
+/** 链接行渲染的模型期：正则切分 Markdown 与安全 HTML 图片/链接并解析目标文件。 */
 export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): LinkPart[] {
-  const linkRegex = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)/g;
+  const linkRegex =
+    /`[^`]+`|!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|<a\b([^>]*)>([\s\S]*?)<\/a>|<img\b([^>]*?)\/?>/gi;
   const parts: LinkPart[] = [];
   let lastIdx = 0;
   let match: RegExpExecArray | null;
 
+  const pushInline = (segText: string, key: string) => {
+    if (!segText) return;
+    const tokens = tokenizeInline(segText);
+    const cleaned = tokens.map((t) => t.text).join('');
+    if (!cleaned && segText.trim() && SAFE_STRIP_HTML_TAG_RE.test(segText)) {
+      SAFE_STRIP_HTML_TAG_RE.lastIndex = 0;
+      return;
+    }
+    SAFE_STRIP_HTML_TAG_RE.lastIndex = 0;
+    parts.push({
+      kind: 'inline',
+      key,
+      text: segText,
+      tokens,
+    });
+  };
+
   while ((match = linkRegex.exec(lineText)) !== null) {
+    if (match[0].startsWith('`')) {
+      continue;
+    }
     if (match.index > lastIdx) {
-      const segText = lineText.slice(lastIdx, match.index);
-      parts.push({
-        kind: 'inline',
-        key: `seg-${match.index}`,
-        text: segText,
-        tokens: tokenizeInline(segText),
-      });
+      pushInline(lineText.slice(lastIdx, match.index), `seg-${match.index}`);
     }
     if (match[1] !== undefined) {
       parts.push({
@@ -221,7 +297,7 @@ export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): Link
         alt: match[1],
         src: match[2].trim(),
       });
-    } else {
+    } else if (match[3] !== undefined) {
       const label = match[3];
       const href = match[4];
       const resolved = resolveMarkdownHref(href, index);
@@ -234,18 +310,39 @@ export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): Link
         officeAnchor: resolved?.officeAnchor,
         pdfAnchor: resolved?.pdfAnchor,
       });
+    } else if (match[5] !== undefined) {
+      const href = parseHtmlAttr(match[5], 'href') ?? '';
+      const inner = match[6] ?? '';
+      const innerImg = /<img\b([^>]*?)\/?>/i.exec(inner);
+      const parsedImg = innerImg ? parseHtmlImageTag(innerImg[1], `img-${match.index}`) : null;
+      if (parsedImg) {
+        parts.push(parsedImg);
+      } else if (href) {
+        const label = stripSafeInlineHtmlTags(inner).trim() || href;
+        const resolved = resolveMarkdownHref(href, index);
+        parts.push({
+          kind: 'link',
+          key: `${href}-${match.index}`,
+          label,
+          href,
+          target: resolved?.file ?? null,
+          officeAnchor: resolved?.officeAnchor,
+          pdfAnchor: resolved?.pdfAnchor,
+        });
+      } else {
+        pushInline(stripSafeInlineHtmlTags(inner), `seg-${match.index}`);
+      }
+    } else if (match[7] !== undefined) {
+      const parsedImg = parseHtmlImageTag(match[7], `img-${match.index}`);
+      if (parsedImg) {
+        parts.push(parsedImg);
+      }
     }
     lastIdx = match.index + match[0].length;
   }
 
   if (lastIdx < lineText.length) {
-    const segText = lineText.slice(lastIdx);
-    parts.push({
-      kind: 'inline',
-      key: 'seg-end',
-      text: segText,
-      tokens: tokenizeInline(segText),
-    });
+    pushInline(lineText.slice(lastIdx), 'seg-end');
   }
   if (parts.length === 0) {
     parts.push({
@@ -263,6 +360,8 @@ export function buildLinkParts(lineText: string, index: MarkdownLinkIndex): Link
  * data-event-source-line 锚点行）；excerpt=「+引用此段」按钮的摘录文案
  * （与旧 wrapLine 第三参逐字一致；h1/hr 无摘录）。
  */
+export type MarkdownBlockAlign = 'left' | 'center' | 'right';
+
 export type MarkdownBlock =
   | { kind: 'code'; line: number; text: string; excerpt: string; lang?: string }
   | {
@@ -272,15 +371,51 @@ export type MarkdownBlock =
       rows: Array<{ line: number; cells: LinkPart[][] }>;
       excerpt: string;
     }
-  | { kind: 'h1'; line: number; title: string }
-  | { kind: 'h2'; line: number; title: string; excerpt: string }
-  | { kind: 'h3'; line: number; title: string; excerpt: string }
+  | { kind: 'h1'; line: number; title: string; align?: MarkdownBlockAlign }
+  | { kind: 'h2'; line: number; title: string; excerpt: string; align?: MarkdownBlockAlign }
+  | { kind: 'h3'; line: number; title: string; excerpt: string; align?: MarkdownBlockAlign }
   | { kind: 'task'; line: number; checked: boolean; text: string; parts: LinkPart[]; excerpt: string }
   | { kind: 'quote'; line: number; parts: LinkPart[]; excerpt: string }
   | { kind: 'hr'; line: number }
   | { kind: 'ul'; line: number; parts: LinkPart[]; excerpt: string }
   | { kind: 'ol'; line: number; marker: string; parts: LinkPart[]; excerpt: string }
-  | { kind: 'p'; line: number; parts: LinkPart[]; excerpt: string };
+  | { kind: 'p'; line: number; parts: LinkPart[]; excerpt: string; align?: MarkdownBlockAlign };
+
+function foldMultilineHtmlTags(lines: string[]): string[] {
+  const out: string[] = [];
+  let idx = 0;
+  while (idx < lines.length) {
+    const raw = lines[idx];
+    const trimmed = raw.trim();
+    if (/^<(?:img|a)\b/i.test(trimmed) && !trimmed.includes('>')) {
+      const merged = [trimmed];
+      idx += 1;
+      while (idx < lines.length) {
+        const piece = lines[idx].trim();
+        merged.push(piece);
+        idx += 1;
+        if (piece.includes('>')) break;
+      }
+      out.push(merged.join(' '));
+      continue;
+    }
+    out.push(raw);
+    idx += 1;
+  }
+  return out;
+}
+
+function excerptFromParts(parts: LinkPart[], fallback: string): string {
+  const pieces = parts
+    .map((part) => {
+      if (part.kind === 'inline') return part.tokens.map((t) => t.text).join('');
+      if (part.kind === 'link') return part.label;
+      return part.alt;
+    })
+    .join('')
+    .trim();
+  return pieces || fallback;
+}
 
 /**
  * markdownContent → 行模型（纯函数）：按块切分围栏代码块、表格（滤除分隔行）、
@@ -357,6 +492,165 @@ export function buildMarkdownBlocks(
 
     if (!trimmed) {
       i++;
+      continue;
+    }
+
+    if (trimmed.startsWith('<!--')) {
+      if (!trimmed.includes('-->')) {
+        i++;
+        while (i < rawLines.length && !rawLines[i].includes('-->')) {
+          i++;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    if (/^<hr\b[^>]*\/?>$/i.test(trimmed)) {
+      blocks.push({ kind: 'hr', line: lineNum });
+      i++;
+      continue;
+    }
+
+    if (/^<\/?(?:details|section|header|footer|figure|figcaption)(?:\s+[^>]*)?>$/i.test(trimmed) ||
+      /^<\/(?:p|div|center|summary)>\s*$/i.test(trimmed)) {
+      i++;
+      continue;
+    }
+
+    const htmlHeadingMatch = /^<h([1-3])(\s+[^>]*)?>([\s\S]*?)<\/h\1>\s*$/i.exec(trimmed);
+    if (htmlHeadingMatch) {
+      const level = htmlHeadingMatch[1];
+      const align = parseHtmlAlign(htmlHeadingMatch[2] ?? '');
+      const titleText = stripSafeInlineHtmlTags(htmlHeadingMatch[3]).trim();
+      if (titleText) {
+        if (level === '1') {
+          blocks.push({ kind: 'h1', line: lineNum, title: titleText, ...(align ? { align } : {}) });
+        } else if (level === '2') {
+          blocks.push({
+            kind: 'h2',
+            line: lineNum,
+            title: titleText,
+            excerpt: titleText,
+            ...(align ? { align } : {}),
+          });
+        } else {
+          blocks.push({
+            kind: 'h3',
+            line: lineNum,
+            title: titleText,
+            excerpt: titleText,
+            ...(align ? { align } : {}),
+          });
+        }
+      }
+      i++;
+      continue;
+    }
+
+    const htmlContainerOpen = /^<(p|div|center)(\s+[^>]*)?>([\s\S]*)$/i.exec(trimmed);
+    if (htmlContainerOpen) {
+      const tagName = htmlContainerOpen[1].toLowerCase();
+      const attrs = htmlContainerOpen[2] ?? '';
+      const align: MarkdownBlockAlign | undefined =
+        tagName === 'center' ? 'center' : parseHtmlAlign(attrs);
+      const closeRe = new RegExp(`<\\/${tagName}>`, 'i');
+      const openRe = new RegExp(`<${tagName}(?:\\s+[^>]*)?>`, 'gi');
+      const collected: string[] = [];
+      const firstRest = htmlContainerOpen[3];
+      const closeInFirst = closeRe.exec(firstRest);
+      if (closeInFirst) {
+        collected.push(firstRest.slice(0, closeInFirst.index));
+        i++;
+      } else {
+        if (firstRest.trim()) collected.push(firstRest);
+        let depth = 1;
+        i++;
+        while (i < rawLines.length && depth > 0) {
+          const cur = rawLines[i];
+          const opens = (cur.match(openRe) ?? []).length;
+          const closeMatch = closeRe.exec(cur);
+          if (closeMatch && depth - 1 + opens <= 0) {
+            const beforeClose = cur.slice(0, closeMatch.index);
+            if (beforeClose.trim()) collected.push(beforeClose);
+            i++;
+            break;
+          }
+          depth += opens - (closeMatch ? 1 : 0);
+          collected.push(cur);
+          i++;
+        }
+      }
+      const folded = foldMultilineHtmlTags(collected)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      if (folded.length > 0) {
+        const innerText = folded.join(' ');
+        const innerHeading = /^<h([1-3])(\s+[^>]*)?>([\s\S]*?)<\/h\1>$/i.exec(innerText);
+        if (innerHeading) {
+          const hLevel = innerHeading[1];
+          const hAlign = parseHtmlAlign(innerHeading[2] ?? '') ?? align;
+          const hTitle = stripSafeInlineHtmlTags(innerHeading[3]).trim();
+          if (hTitle) {
+            if (hLevel === '1') {
+              blocks.push({ kind: 'h1', line: lineNum, title: hTitle, ...(hAlign ? { align: hAlign } : {}) });
+            } else if (hLevel === '2') {
+              blocks.push({
+                kind: 'h2',
+                line: lineNum,
+                title: hTitle,
+                excerpt: hTitle,
+                ...(hAlign ? { align: hAlign } : {}),
+              });
+            } else {
+              blocks.push({
+                kind: 'h3',
+                line: lineNum,
+                title: hTitle,
+                excerpt: hTitle,
+                ...(hAlign ? { align: hAlign } : {}),
+              });
+            }
+          }
+        } else {
+          const parts = buildLinkParts(innerText, linkIndex);
+          const hasMeaningful = parts.some(
+            (part) =>
+              part.kind !== 'inline' ||
+              part.tokens.some((t) => t.text.trim().length > 0)
+          );
+          if (hasMeaningful) {
+            blocks.push({
+              kind: 'p',
+              line: lineNum,
+              parts,
+              excerpt: excerptFromParts(parts, innerText),
+              ...(align ? { align } : {}),
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    if (/^<img\b/i.test(trimmed) && !trimmed.includes('>')) {
+      const imgStart = lineNum;
+      const merged = [trimmed];
+      i++;
+      while (i < rawLines.length) {
+        const piece = rawLines[i].trim();
+        merged.push(piece);
+        i++;
+        if (piece.includes('>')) break;
+      }
+      const joined = merged.join(' ');
+      const parts = buildLinkParts(joined, linkIndex);
+      blocks.push({
+        kind: 'p',
+        line: imgStart,
+        parts,
+        excerpt: excerptFromParts(parts, joined),
+      });
       continue;
     }
 

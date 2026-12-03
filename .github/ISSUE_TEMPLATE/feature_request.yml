@@ -6,7 +6,8 @@ body:
     id: want
     attributes:
       label: 你想做成什么
-      description: 写要达到的结果，不用写实现方式。
+      description: 说说在哪个项目场景里，你想看清哪次变化、决定先做什么，或更快找到问题的源头。[产品原则与取舍](https://github.com/locooooooooo/guanlan/blob/main/docs/product-principles.md)
+      placeholder: 例如，布展下单前我想找出展台宽度是哪次改的，好核对采购单上的尺寸。
     validations:
       required: true
 
@@ -14,7 +15,7 @@ body:
     id: today
     attributes:
       label: 现在你是怎么做的
-      description: 没有这个功能时你用什么办法绕过去，哪里最别扭。
+      description: 你现在要翻哪些资料、在哪一步被打断或需要重新核对？怎样就算解决了？
 
   - type: input
     id: version

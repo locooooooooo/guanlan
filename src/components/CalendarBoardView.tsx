@@ -2,6 +2,7 @@ import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Compass, Search, X } from 'lucide-react';
 import type { FileRecord, TimelineEvent, FileFormat } from '../types/guanlan';
 import { localDay } from '../utils/timeFormat';
+import { calendarDocumentRevisionId } from '../utils/dailyCalendar';
 import { basenameOf, groupByIdentity, minimalDirPrefix } from '../utils/documentIdentity';
 import { Button, Chip } from './ui/primitives';
 import {
@@ -1719,9 +1720,10 @@ export function CalendarBoardView({
                                         title: f.title,
                                         fileId: f.file_id,
                                         revisionId: f.current_revision_id,
+                                        readRevisionId: calendarDocumentRevisionId(f),
                                       });
                                     }}
-                                    title={`${f.title} · ${date}`}
+                                    title={`${f.title} · ${date} · 核对首个记录版本`}
                                     className={`glx-doc-pill absolute top-1/2 rounded-full border cursor-pointer hover:z-20 ${
                                       isColActive ? 'ring-2 ring-[color:color-mix(in_srgb,var(--accent-iris)_36%,transparent)]' : ''
                                     } ${

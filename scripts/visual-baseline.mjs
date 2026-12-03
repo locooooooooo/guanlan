@@ -591,6 +591,15 @@ async function clickButtonByTitle(cdp, titlePrefix) {
   assert.ok(ok, `未找到 title 前缀为「${titlePrefix}」的按钮`);
 }
 
+async function openDocumentMatrix(cdp) {
+  await clickButtonIn(cdp, '[aria-label="每日脉络呈现模式"]', '日历');
+  await waitFor(
+    () => cdp.eval(`return Boolean(document.querySelector('[data-daily-calendar-scale]'));`),
+    { timeoutMs: 30000, label: 'daily calendar' }
+  );
+  await clickButtonIn(cdp, '[data-daily-calendar-scale]', '文档矩阵 →');
+}
+
 async function clickButtonByAria(cdp, ariaLabel) {
   const ok = await cdp.eval(`
     const btn = document.querySelector('button[aria-label="${ariaLabel}"]');
@@ -845,8 +854,6 @@ async function captureAllShots(endpoint, gate) {
       { label: 'porthole xray-light' }
     );
     shots.set('graph-paper', await captureShot(cdp));
-    await clickButtonByAria(cdp, '切换画布为夜航主题');
-    await settleFrames(cdp, 400);
 
     await clickButtonIn(cdp, '[aria-label="全景溯源视图切换"]', '每日脉络');
     await waitFor(
@@ -856,7 +863,7 @@ async function captureAllShots(endpoint, gate) {
         ),
       { timeoutMs: 30000, label: 'daily review view' }
     );
-    await clickButtonByTitle(cdp, '打开月历视图按日核对沉淀');
+    await openDocumentMatrix(cdp);
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-cal-sticky-header]'));`),
       { timeoutMs: 30000, label: 'calendar sticky header' }
@@ -1319,7 +1326,7 @@ async function captureAllShots(endpoint, gate) {
       () => cdp.eval(`return Boolean(document.querySelector('[data-open-chronos-digest]'));`),
       { timeoutMs: 30000, label: 'daily view in dark' }
     );
-    await clickButtonByTitle(cdp, '打开月历视图按日核对沉淀');
+    await openDocumentMatrix(cdp);
     await waitFor(
       () => cdp.eval(`return Boolean(document.querySelector('[data-cal-sticky-header]'));`),
       { timeoutMs: 30000, label: 'dark calendar sticky header' }
