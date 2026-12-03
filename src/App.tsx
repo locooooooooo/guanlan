@@ -74,6 +74,11 @@ function AppContent() {
   } = ctx;
 
   const switchingProjectId = ctx.multiProjects.activatingProjectId;
+  const showDirectory = activeTab !== 'home';
+  const [directoryOpened, setDirectoryOpened] = React.useState(false);
+  React.useEffect(() => {
+    if (showDirectory) setDirectoryOpened(true);
+  }, [showDirectory]);
   const switchingProjectName =
     ctx.multiProjects.projects.find((p) => p.project_id === switchingProjectId)?.name ?? null;
 
@@ -209,9 +214,9 @@ function AppContent() {
           className="flex-1 flex min-h-0 overflow-hidden relative"
           aria-busy={switchingProjectId ? true : undefined}
         >
-          <div className={activeTab === 'home' ? 'hidden' : 'contents'}>
+          {(showDirectory || directoryOpened) && <div className={showDirectory ? 'contents' : 'hidden'}>
             <GlobalDirectorySidebar ctx={ctx} />
-          </div>
+          </div>}
 
           <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
             <AppBanners ctx={ctx} />

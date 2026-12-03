@@ -832,29 +832,38 @@ impl Writer {
         workspace_id: &str,
         include_missing: bool,
     ) -> Result<Vec<FileRow>, GuanlanError> {
+        self.list_files_matching(workspace_id, include_missing, |_| true)
+    }
+
+    pub(super) fn list_files_matching(
+        &self,
+        workspace_id: &str,
+        include_missing: bool,
+        keep: impl Fn(&FileRow) -> bool,
+    ) -> Result<Vec<FileRow>, GuanlanError> {
         let sql = if include_missing {
             "SELECT * FROM files WHERE workspace_id = ?"
         } else {
             "SELECT * FROM files WHERE workspace_id = ? AND status = ?"
         };
         let mut stmt = self.conn.prepare(sql).map_err(internal_sql)?;
-        let mapper = |row: &rusqlite::Row<'_>| file_row(row);
-        let rows = if include_missing {
-            stmt.query_map(params![workspace_id], mapper)
-                .map_err(internal_sql)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(internal_sql)?
+        let mut rows = if include_missing {
+            stmt.query(params![workspace_id])
         } else {
-            stmt.query_map(params![workspace_id, "active"], mapper)
-                .map_err(internal_sql)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(internal_sql)?
-        };
-        Ok(rows)
+            stmt.query(params![workspace_id, "active"])
+        }
+        .map_err(internal_sql)?;
+        let mut files = Vec::new();
+        while let Some(row) = rows.next().map_err(internal_sql)? {
+            let file = file_row(row).map_err(internal_sql)?;
+            if keep(&file) {
+                files.push(file);
+            }
+        }
+        Ok(files)
     }
 
-    /// 全库 `(current_path, file_id)` 轻量映射（供 reconcile 派生索引路径表专用：
-    /// 只取两列，避免整表 FileRow 反序列化；与 `list_files(.., true)` 行集同口径）
+    /// 返回工作区全部状态的原始路径与文件 ID，供对账识别身份和解析引用使用。
     pub fn all_path_ids(&self, workspace_id: &str) -> Result<Vec<(String, String)>, GuanlanError> {
         let mut stmt = self
             .conn

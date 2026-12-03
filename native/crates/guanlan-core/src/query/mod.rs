@@ -143,6 +143,7 @@ pub struct EventDaysQuery {
 #[derive(Debug, Clone, Default)]
 pub struct FileListQuery {
     pub cursor: Option<String>,
+    pub omit_facets: bool,
     /// 默认 100，上限 500
     pub limit: Option<u32>,
     /// 目录前缀（相对路径，含子目录）

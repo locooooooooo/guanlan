@@ -201,6 +201,7 @@ async function requestJson(path: string, signal?: AbortSignal): Promise<RawRespo
         if (!res.ok) errorBody = body as unknown as ErrorEnvelopeBody;
       }
     } catch {
+      if (signal?.aborted) return { status: 0, data: null, errorBody: null, aborted: true };
     }
     return { status: res.status, data: body, errorBody };
   } catch (err) {
@@ -333,7 +334,7 @@ export interface BootstrapQuery {
 }
 
 export async function fetchBootstrap(
-  query: BootstrapQuery = {}
+  query: BootstrapQuery = {}, signal?: AbortSignal
 ): Promise<ApiResult<BootstrapResponse>> {
   const params = new URLSearchParams();
   if (query.daysLimit) params.set('days_limit', String(query.daysLimit));
@@ -343,11 +344,12 @@ export async function fetchBootstrap(
   if (query.eventsLimit) params.set('events_limit', String(query.eventsLimit));
   const qs = params.toString();
   const suffix = qs ? `?${qs}` : '';
-  return toResult<BootstrapResponse>(await requestJson(`/api/v1/bootstrap${suffix}`));
+  return toResult<BootstrapResponse>(await requestJson(`/api/v1/bootstrap${suffix}`, signal));
 }
 
 
 export interface FileSummariesQuery {
+  facets?: boolean;
   dir?: string;
   format?: FileFormat;
   matter?: string;
@@ -359,7 +361,7 @@ export interface FileSummariesQuery {
 
 /** 单页文件摘要；snapshot_generation 与当前代际不符时服务端返回 CURSOR_STALE */
 export async function fetchFileSummaries(
-  query: FileSummariesQuery = {}
+  query: FileSummariesQuery = {}, signal?: AbortSignal
 ): Promise<ApiResult<FileSummaryPage>> {
   const params = new URLSearchParams();
   if (query.dir) params.set('dir', query.dir);
@@ -369,9 +371,10 @@ export async function fetchFileSummaries(
   if (query.status) params.set('status', query.status);
   if (query.limit) params.set('limit', String(query.limit));
   if (query.cursor) params.set('cursor', query.cursor);
+  if (query.facets === false) params.set('facets', '0');
   const qs = params.toString();
   const suffix = qs ? `?${qs}` : '';
-  return toResult<FileSummaryPage>(await requestJson(`/api/v1/files${suffix}`));
+  return toResult<FileSummaryPage>(await requestJson(`/api/v1/files${suffix}`, signal));
 }
 
 export interface AllFileSummariesResult {
@@ -386,14 +389,15 @@ export interface AllFileSummariesResult {
 /**
  * 遍历拉取全部分页文件摘要（后台续载用：bootstrap 只带首批）。
  * 游标失效（CURSOR_STALE）时保留已取回页并从头重走（可变列表游标语义）；
- * onPage 在每页到达时回调，供调用方增量合并缓存。
+ * onPage 在每页到达时回调。已有缓存的调用方传 collectItems=false，只接收逐页结果和首份筛选统计。
  */
 export async function fetchAllFileSummaries(
   query: FileSummariesQuery = {},
-  onPage?: (page: FileSummaryPage) => void
+  onPage?: (page: FileSummaryPage) => void,
+  { signal, collectItems = true }: { signal?: AbortSignal; collectItems?: boolean } = {}
 ): Promise<AllFileSummariesResult> {
   const items: FileSummary[] = [];
-  const seenIds = new Set<string>();
+  const seenIds = collectItems ? new Set<string>() : null;
   let total_matched: number | undefined;
   let facets: FileFacets | undefined;
   const startCursor = query.cursor ?? null;
@@ -401,7 +405,8 @@ export async function fetchAllFileSummaries(
     let cursor: string | null = attempt === 0 ? startCursor : null;
     let failed: ApiResult<FileSummaryPage> | null = null;
     for (let pageGuard = 0; pageGuard < 1000; pageGuard++) {
-      const page = await fetchFileSummaries({ ...query, cursor });
+      const facetsForPage = !collectItems && cursor ? false : query.facets;
+      const page = await fetchFileSummaries({ ...query, cursor, facets: facetsForPage }, signal);
       if (!page.ok) {
         failed = page;
         break;
@@ -410,13 +415,19 @@ export async function fetchAllFileSummaries(
       total_matched = data.total_matched;
       facets = data.facets ?? facets;
       if (onPage) onPage(data);
-      for (const item of data.items) {
-        if (seenIds.has(item.file_id)) continue;
-        seenIds.add(item.file_id);
-        items.push(item);
+      if (seenIds) {
+        for (const item of data.items) {
+          if (seenIds.has(item.file_id)) continue;
+          seenIds.add(item.file_id);
+          items.push(item);
+        }
       }
-      if (!data.has_more || !data.next_cursor) {
+      if (signal?.aborted) return { ok: false, items, total_matched, facets, code: 'ABORTED' };
+      if (!data.has_more) {
         return { ok: true, items, total_matched, facets };
+      }
+      if (!data.next_cursor) {
+        return { ok: false, items, total_matched, facets, error: '文件清单尚未取全，服务未返回续页游标' };
       }
       cursor = data.next_cursor;
     }
@@ -1154,13 +1165,15 @@ export async function updateStoragePolicy(
 /** 四视图唯一数据源（专项卡片 / 专项详情下拉 / 星图节点 / 文档顶栏）；
  *  initiative_id 缺省 = 全量专项。 */
 export async function fetchStateOverview(
-  initiativeId?: string
+  initiativeId?: string,
+  { artifacts = true, signal }: { artifacts?: boolean; signal?: AbortSignal } = {}
 ): Promise<ApiResult<StateOverviewResponse>> {
-  const suffix = initiativeId
-    ? `?initiative_id=${encodeURIComponent(initiativeId)}`
-    : '';
+  const params = new URLSearchParams();
+  if (initiativeId) params.set('initiative_id', initiativeId);
+  if (!artifacts) params.set('artifacts', '0');
+  const suffix = params.size ? `?${params}` : '';
   return toResult<StateOverviewResponse>(
-    await requestJson(`/api/v1/state-overview${suffix}`)
+    await requestJson(`/api/v1/state-overview${suffix}`, signal)
   );
 }
 
@@ -1674,10 +1687,10 @@ export function diagnosticZipDownloadUrl(): string {
 
 
 /** GET /api/v1/folders —— 获取工作区全部真实目录（含空文件夹） */
-export async function fetchWorkspaceFolders(): Promise<
+export async function fetchWorkspaceFolders(signal?: AbortSignal): Promise<
   ApiResult<import('./apiTypes').FolderListResponseDto>
 > {
-  return toResult<import('./apiTypes').FolderListResponseDto>(await requestJson('/api/v1/folders'));
+  return toResult<import('./apiTypes').FolderListResponseDto>(await requestJson('/api/v1/folders', signal));
 }
 
 /** POST /api/v1/folders —— 在工作区新建真实文件夹 */
@@ -1939,11 +1952,11 @@ export async function postMoveFileInProject(
 }
 
 
-export async function fetchServerReadingStates(): Promise<
+export async function fetchServerReadingStates(signal?: AbortSignal): Promise<
   ApiResult<import('./apiTypes').ReadingStateListResponseDto>
 > {
   return toResult<import('./apiTypes').ReadingStateListResponseDto>(
-    await requestJson('/api/v1/reading-state')
+    await requestJson('/api/v1/reading-state', signal)
   );
 }
 

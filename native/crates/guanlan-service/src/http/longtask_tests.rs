@@ -313,6 +313,12 @@ async fn state_overview_returns_projection() {
     assert_eq!(json["artifacts"][0]["stage"], "决策");
     assert_eq!(json["artifacts"][0]["file_id"], "f_doc");
 
+    let (status, summary) = get(&app, "/api/v1/state-overview?artifacts=0").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(summary["initiatives"], json["initiatives"]);
+    assert_eq!(summary["index_generation"], json["index_generation"]);
+    assert_eq!(summary["artifacts"], serde_json::json!([]));
+
     let (_, filtered) = get(
         &app,
         &format!("/api/v1/state-overview?initiative_id={initiative_id}"),

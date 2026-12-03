@@ -50,6 +50,12 @@
 
 文件摘要同时给出当前版本和首个记录版本。`first_revision_id` 与 `first_source_time` 来自同一文件修订序号最小的那一行。该行的发生时间可以未知，仍可凭版本标识读取快照。文件还没有版本时两项均为 `null`。文档矩阵用这两个字段将日期关联到原文。[文件摘要查询](../../native/crates/guanlan-core/src/query/files.rs) · [查询契约](../../native/docs/contract-query-api.md)
 
+### 首屏与时间线聚合
+
+首页从 `GET /state-overview?artifacts=0` 取得专项摘要。文件清单的目录、格式和事项计数随 bootstrap 首批返回。后台续页传 `facets=0`，同一代际的筛选条件、排序、总数和游标继续生效。两个参数的缺省值均返回完整投影。[查询契约](../../native/docs/contract-query-api.md)
+
+`GET /bootstrap` 的 `event_days` 与 `GET /events/days` 都调用 `query_event_days_tx`。每次请求在一个读事务里完成分桶、取样和文件计数。事件总数包含已折叠的桶，每个可见桶只读取入选样本的详情。同一文件入选多次时，共用引用、版本和陈述计数。[查询实现](../../native/crates/guanlan-core/src/query/events.rs) · [分桶与取样契约](../../native/docs/contract-query-api.md#15-get-apiv1eventsdays)
+
 ### 正文的三种形态
 
 `GET /revisions/{id}/content` 按格式与参数分三条路：

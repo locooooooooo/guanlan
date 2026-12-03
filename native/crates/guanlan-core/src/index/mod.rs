@@ -429,12 +429,28 @@ fn reconcile_collected(
     let mut unchanged: Vec<UnchangedUpdate> = Vec::new();
     let workspace_root = Path::new(&workspace.root_path);
     let mut missing_candidates: Vec<FileRow> = writer.list_recovery_candidates(&workspace_id)?;
+    let mut path_index = HashMap::new();
+    let mut ambiguous_paths = HashSet::new();
+    for (path, id) in writer.all_path_ids(&workspace_id)? {
+        let canonical = normalize_rel_path(&path);
+        if path != canonical || path_index.contains_key(&canonical) {
+            ambiguous_paths.insert(canonical.clone());
+        }
+        path_index.insert(canonical, id);
+    }
 
     for file in &collected.files {
         check_cancelled(options, "身份识别")?;
         let rel_path = normalize_rel_path(&file.relative_path);
 
-        let mut file_row = match writer.find_file_by_path(&workspace_id, &rel_path)? {
+        let exact = if ambiguous_paths.contains(&rel_path) {
+            writer.find_file_by_path(&workspace_id, &rel_path)?
+        } else if let Some(id) = path_index.get(&rel_path) {
+            writer.get_file(id)?
+        } else {
+            None
+        };
+        let mut file_row = match exact {
             Some(row) => Some(row),
             None => writer
                 .resolve_file_by_alias(&workspace_id, &rel_path)?
@@ -489,7 +505,7 @@ fn reconcile_collected(
         };
         let latest = writer.latest_revision(&file_id)?;
 
-        if let Some(latest) = latest.clone() {
+        if let Some(latest) = &latest {
             if latest.content_hash == file.sha256 {
                 let row = file_row.as_ref().expect("有最新版本必有文件行");
                 let was_trashed = row.status == "trashed";
@@ -618,10 +634,6 @@ fn reconcile_collected(
     }
 
     check_cancelled(options, "事务提交前")?;
-    let mut path_index: HashMap<String, String> = HashMap::new();
-    for (current_path, file_id) in writer.all_path_ids(&workspace_id)? {
-        path_index.insert(normalize_rel_path(&current_path), file_id);
-    }
     for plan in &pending {
         path_index.insert(
             normalize_rel_path(&plan.file.relative_path),
@@ -637,23 +649,21 @@ fn reconcile_collected(
         .filter(|dir| !dir.is_empty())
         .collect();
     let missing_files = if collected_complete {
-        Some(
-            writer
-                .list_files(&workspace_id, false)?
-                .into_iter()
-                .filter(|row| !is_under_skipped_subtree(&row.current_path, &skipped_prefixes))
-                .collect::<Vec<_>>(),
-        )
+        let seen = SeenFiles::new(
+            collected
+                .files
+                .iter()
+                .map(|file| normalize_rel_path(&file.relative_path)),
+            pending.iter().map(|plan| plan.file_id.clone()),
+        );
+        writer.list_files_matching(&workspace_id, false, |row| {
+            let path = normalize_rel_path(&row.current_path);
+            !seen.contains(&path, &row.file_id)
+                && !is_under_skipped_subtree(&path, &skipped_prefixes)
+        })?
     } else {
-        None
+        Vec::new()
     };
-    let seen = SeenFiles::new(
-        collected
-            .files
-            .iter()
-            .map(|file| normalize_rel_path(&file.relative_path)),
-        pending.iter().map(|plan| plan.file_id.clone()),
-    );
 
     let mut new_statements: Vec<StatementRow> = Vec::new();
     let mut derived_statements = 0usize;
@@ -988,42 +998,36 @@ fn reconcile_collected(
             }
         }
 
-        if let Some(missing_files) = &missing_files {
-            for row in missing_files {
-                let current_path = normalize_rel_path(&row.current_path);
-                if seen.contains(&current_path, &row.file_id) {
-                    continue;
-                }
-                writer.mark_file_status(&row.file_id, "missing")?;
-                report.missing += 1;
-                let event = NewEvent {
-                    event_id: format!(
-                        "evt_missing_{}_{}",
-                        row.file_id,
-                        clock::date_part(&observed_at)
-                    ),
-                    workspace_id: workspace_id.clone(),
-                    kind: "missing".to_owned(),
-                    subject_kind: "file".to_owned(),
-                    subject_id: row.file_id.clone(),
-                    revision_id: row.last_revision_id.clone(),
-                    occurred_at: None,
-                    occurred_precision: "unknown".to_owned(),
-                    occurred_source: None,
-                    observed_at: observed_at.clone(),
-                    headline: format!("路径在本轮完整扫描中不可访问：{}", row.current_path),
-                    detail: "范围完整遍历后确认该路径消失；已有版本与决策依据仍可查阅。".to_owned(),
-                    payload_json: derive::json_object(&[(
-                        "path",
-                        derive::json_string(&row.current_path),
-                    )]),
-                    batch_id: None,
-                };
-                if writer.insert_event(&event)? {
-                    report.events_inserted += 1;
-                } else {
-                    report.events_skipped += 1;
-                }
+        for row in &missing_files {
+            writer.mark_file_status(&row.file_id, "missing")?;
+            report.missing += 1;
+            let event = NewEvent {
+                event_id: format!(
+                    "evt_missing_{}_{}",
+                    row.file_id,
+                    clock::date_part(&observed_at)
+                ),
+                workspace_id: workspace_id.clone(),
+                kind: "missing".to_owned(),
+                subject_kind: "file".to_owned(),
+                subject_id: row.file_id.clone(),
+                revision_id: row.last_revision_id.clone(),
+                occurred_at: None,
+                occurred_precision: "unknown".to_owned(),
+                occurred_source: None,
+                observed_at: observed_at.clone(),
+                headline: format!("路径在本轮完整扫描中不可访问：{}", row.current_path),
+                detail: "范围完整遍历后确认该路径消失；已有版本与决策依据仍可查阅。".to_owned(),
+                payload_json: derive::json_object(&[(
+                    "path",
+                    derive::json_string(&row.current_path),
+                )]),
+                batch_id: None,
+            };
+            if writer.insert_event(&event)? {
+                report.events_inserted += 1;
+            } else {
+                report.events_skipped += 1;
             }
         }
 

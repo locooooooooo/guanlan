@@ -22,14 +22,14 @@ import type {
   InitiativeStateView,
   MountedWorkspaceDto,
 } from '../services/apiTypes';
-import type { ReadingState } from '../types/guanlan';
+import type { FileRecord, ReadingState } from '../types/guanlan';
 
 const SEARCH_DEBOUNCE_MS = 130;
 const RESULT_LIMIT = 30;
 const EMPTY_PALETTE_ITEMS: PaletteItem[] = [];
 
 export interface UseCommandPaletteOptions {
-  files: PaletteFileLite[];
+  files: FileRecord[];
   readingStates: Record<string, ReadingState | undefined>;
   initiatives: InitiativeStateView[];
   artifacts: ArtifactStateView[];
@@ -171,12 +171,22 @@ export function useCommandPalette(options: UseCommandPaletteOptions): UseCommand
   }, [enabled]);
 
   const parsed = useMemo(() => parsePaletteQuery(query), [query]);
+  const paletteFiles = useMemo<PaletteFileLite[]>(() => isOpen ? files.map((file) => ({
+    file_id: file.file_id,
+    relative_path: file.relative_path,
+    title: file.title,
+    format: file.format,
+    current_revision_id: file.current_revision_id,
+    coverage: file.coverage,
+    last_observed_at: file.revisions[0]?.observed_at,
+    status: 'active',
+  })) : [], [files, isOpen]);
   const items = useMemo(
     () =>
       isOpen
         ? assemblePaletteResults({
             query: parsed,
-            files,
+            files: paletteFiles,
             readingStates,
             serverItems,
             crossItems,
@@ -187,7 +197,7 @@ export function useCommandPalette(options: UseCommandPaletteOptions): UseCommand
             limit: RESULT_LIMIT,
           })
         : EMPTY_PALETTE_ITEMS,
-    [isOpen, parsed, files, readingStates, serverItems, crossItems, initiatives, artifacts, recentWorkspaces, pendingDecisions]
+    [isOpen, parsed, paletteFiles, readingStates, serverItems, crossItems, initiatives, artifacts, recentWorkspaces, pendingDecisions]
   );
 
   return { isOpen, open, close, toggle, query, setQuery, items, searching };

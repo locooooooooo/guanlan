@@ -752,6 +752,7 @@ async fn files(
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<FileSummaryPage>, ApiError> {
     let q = query::FileListQuery {
+        omit_facets: param(&params, "facets") == Some("0"),
         cursor: param(&params, "cursor").map(str::to_owned),
         limit: parse_limit(&params, "limit"),
         dir: param(&params, "dir").map(str::to_owned),
@@ -1789,9 +1790,15 @@ async fn state_overview(
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<StateOverviewResponse>, ApiError> {
     let initiative_id = param(&params, "initiative_id").map(str::to_owned);
+    let include_artifacts = param(&params, "artifacts") != Some("0");
     let resp = run_query(&state, move |store| {
         let ws = store.workspace()?;
-        let overview = query::state_overview(store, &ws.workspace_id, initiative_id.as_deref())?;
+        let overview = query::state_overview(
+            store,
+            &ws.workspace_id,
+            initiative_id.as_deref(),
+            include_artifacts,
+        )?;
         Ok(StateOverviewResponse {
             ok: true,
             index_generation: ws.index_generation,

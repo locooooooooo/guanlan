@@ -25,11 +25,11 @@
 
 ### 启动
 
-`main.tsx` 先 `initAppThemeSync()` 再渲染，避免首帧闪烁。全站明暗主题（`appThemeStore`）与画布舷窗主题（`canvasThemeStore` + `.dark-porthole[data-canvas-theme]`）双向联动：浅色壳层恒配纸面画布、深色壳层恒配夜航画布，从顶栏或画布分段钮任一入口切换都会同步整站与画布。`App` 调用一次 store，拿到 `ctx` 后：
+`main.tsx` 先 `initAppThemeSync()` 再渲染，避免首帧闪烁。全站明暗主题（`appThemeStore`）与画布舷窗主题（`canvasThemeStore` + `.dark-porthole[data-canvas-theme]`）双向联动：浅色壳层恒配纸面画布、深色壳层恒配夜航画布，从顶栏或画布分段钮任一入口切换都会同步整站与画布。首屏可以直接使用本机字体，Google Fonts 样式表加载完成后才应用到屏幕。`App` 调用一次 store，拿到 `ctx` 后：
 
 1. 顶栏 `TopHeader`。
 2. 没有可用后端且处于桌面会话时，渲染 `WorkspaceGateModal`（首启引导、切换工作区、`ROOT_IN_USE` 恢复）。
-3. 否则渲染常驻目录侧栏、横幅栈与主视图；资产库页签下再渲染 `AppLibraryStage`。
+3. 有后端时渲染横幅栈与主视图。首次进入全景或资产库时挂载目录侧栏，此后保留展开与筛选状态。资产库页签同时渲染 `AppLibraryStage`。
 4. 最后是抽屉与弹窗栈 `AppModalsStack`。
 5. 切换聚焦项目期间，额外渲染 `ProjectSwitchTransition`（见下）。
 
@@ -95,13 +95,15 @@
 
 所有请求经 `workspaceClient.ts` 的 `requestJson` 与 `requestJsonPost`。两者**不抛异常**：`toResult` 只在状态码 2xx 且包络 `ok === true` 时算成功，网络层失败映射为 `code: 'ABORTED'` 或一句连接提示。基址默认同源；桌面壳通过 `window.__GUANLAN_API__` 注入内嵌服务的随机端口。
 
-首屏流程在 store 的 bootstrap 效应里：`fetchBootstrap` → `fetchAllFileSummaries` 逐页续拉并 `applyFileSummaries` 合并进缓存 → `fetchRelations` → `fetchWorkspaceStatus`。续拉过程中若后台对账恰好完成（`status` 报的代际比首屏新），把 `bootstrapNonce` 加一，重新取一遍。
+首页从 bootstrap 取得前 100 条文件摘要及全库计数，与阅读状态合并后即可显示。专项摘要独立加载，进入资产库、全景、命令面板或上下文抽屉时取完整产物状态。前端在目录界面或文件操作需要时请求 `/folders`。
+
+有后续游标时，`fetchAllFileSummaries` 每页最多读取 500 条，直接并入 `fileCacheRef`。续页复用首批筛选统计。游标失效时从新首页读取统计，工作区切换或启动请求被替换时取消在途分页。只有同一代际收齐全部文件 ID 才清理缓存和阅读进度。随后读取关联与服务状态，发现更新的代际就重新取数。[文件分页契约](../../native/docs/contract-query-api.md#13-get-apiv1files)
 
 实时更新靠 `subscribeWorkspaceStream` 订阅 `GET /api/v1/stream`。它为 `hello` 与 `workspace-change` **显式注册命名事件监听器**，因为 `EventSource.onmessage` 只收未命名事件。
 
 ### 状态如何流动
 
-- **事实放在 ref 里，React 状态是它的投影。** `fileCacheRef` 是文件清单的事实源；`files` 是它排序后的投影，由 `publishFiles` 以 150 毫秒尾沿防抖合批发布。单篇详情水合（`ensureFileDetail`）与 Markdown 正文补齐在目录元数据未变时仅写入局部 `hydratedFilesById`（`activeFile` 经 `fileById` + `hydratedFilesById` 以 O(1) 读取），避免选中文件触发整表重排与全站 `useMemo` 级联失效；`applyFileSummaries` 发现新版本或删除时同步失效 `hydratedFilesById`。
+- **事实放在 ref 里，React 状态是它的投影。** `fileCacheRef` 存放文件清单。`files` 在首批和加载结束时立即更新，中间页由 `publishFiles` 以 150 毫秒尾沿防抖合批发布。目录元数据未变时，单篇详情水合与 Markdown 正文补齐只更新 `hydratedFilesById`。`activeFile` 通过 `fileById` 和详情缓存取值。`applyFileSummaries` 遇到新版本或删除时同步失效旧详情。
 - **SVG 封面正文补齐走目标化行替换。** `publishContentFor` 只替换一行，其余行保持引用身份，让首页/画廊卡片上的 memo 不失效。
 - **关闭态浮层与非 Markdown 链接索引按需惰性计算。** 命令面板（`useCommandPalette`）、轻预览队列（`useQuickPreview`）、文件/目录移动选项（`useFileOps` / `fileOpFolderOptions`）、筛选下拉（`FilterDropdown`）、增量聚光灯（`spotlightItems`）、阅读岛明细表（`ReadingIsland`）及阅读器 Markdown 路径索引（`useReaderController`）在未开启或非 Markdown 文件时跳过全量扫描。
 - **代际计数当竞态守卫。** `eventFetchGenRef` 让旧窗口的在途请求作废；`dayQueryRef` 配合 `sameDayQuery` 防止日期窗口串页。

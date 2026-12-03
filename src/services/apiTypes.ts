@@ -178,7 +178,7 @@ export interface FileSummaryPage {
   next_cursor: string | null;
   has_more: boolean;
   total_matched: number;
-  facets: FileFacets;
+  facets?: FileFacets;
 }
 
 
@@ -349,7 +349,7 @@ export interface BootstrapResponse {
   time_range: EventTimeRange;
   event_days: EventDaysResult;
   events: EventPage;
-  files: FileSummaryPage;
+  files: FileSummaryPage & { facets: FileFacets };
   files_total: number;
   decisions: DecisionAssertion[];
   decisions_unresolved_total?: number;

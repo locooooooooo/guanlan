@@ -13,7 +13,7 @@ use crate::dto::{ArtifactOverview, InitiativeOverview, StateOverview};
 use crate::error::GuanlanError;
 use crate::storage::{artifact_state_row, initiative_row, internal_sql, ReadonlyStore};
 
-/// 三级状态投影：`initiative_id` 缺省为全部专项；给定时只返回该专项及其文档。
+/// 读取全部或指定专项的状态。仅当 `include_artifacts` 为真时读取对应产物。
 ///
 /// 排序：initiatives 按 initiative_id、artifacts 按 current_path（输出稳定，
 /// 可直接分页或整包返回）。
@@ -21,6 +21,7 @@ pub fn state_overview(
     store: &ReadonlyStore,
     workspace_id: &str,
     initiative_id: Option<&str>,
+    include_artifacts: bool,
 ) -> Result<StateOverview, GuanlanError> {
     if store.schema_version()? < 2 {
         return Ok(StateOverview::default());
@@ -41,10 +42,9 @@ pub fn state_overview(
                 params![workspace_id, initiative_id, initiative_id],
                 initiative_row,
             )
-            .map_err(internal_sql)?
-            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
         for row in rows {
+            let row = row.map_err(internal_sql)?;
             initiatives.push(InitiativeOverview {
                 initiative_id: row.initiative_id,
                 name: row.name,
@@ -61,7 +61,7 @@ pub fn state_overview(
     }
 
     let mut artifacts: Vec<ArtifactOverview> = Vec::new();
-    {
+    if include_artifacts {
         let mut stmt = conn
             .prepare(
                 "SELECT a.*, f.current_path, f.title
@@ -80,10 +80,9 @@ pub fn state_overview(
                     row.get::<_, String>("title")?,
                 ))
             })
-            .map_err(internal_sql)?
-            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
-        for (row, current_path, title) in rows {
+        for row in rows {
+            let (row, current_path, title) = row.map_err(internal_sql)?;
             artifacts.push(ArtifactOverview {
                 file_id: row.file_id,
                 initiative_id: row.initiative_id,
@@ -119,7 +118,7 @@ mod tests {
         let root = fixture.root();
         let ws_id = fixture.workspace(&root, 1, None);
         let store = crate::test_support::open_store(&fixture, &root);
-        let overview = state_overview(&store, &ws_id, None).expect("v1 库应返回空投影");
+        let overview = state_overview(&store, &ws_id, None, true).expect("v1 库应返回空投影");
         assert!(overview.initiatives.is_empty());
         assert!(overview.artifacts.is_empty());
         cleanup_dir(&fixture.dir);
