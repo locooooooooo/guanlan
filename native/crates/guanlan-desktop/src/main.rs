@@ -170,7 +170,7 @@ impl DesktopRuntime {
             prev.service.shutdown().await;
         }
 
-        match guanlan_service::start_service_with_projects_file(
+        let mut start_result = guanlan_service::start_service_with_projects_file(
             guanlan_service::ServeConfig {
                 root: root.clone(),
                 port: 0,
@@ -179,8 +179,22 @@ impl DesktopRuntime {
             },
             self.projects_file_path(),
         )
-        .await
+        .await;
+        if matches!(start_result, Err(guanlan_service::GuanlanError::RootInUse))
+            && guanlan_service::runtime::registry::try_yield_headless_for_root(&target_key)
         {
+            start_result = guanlan_service::start_service_with_projects_file(
+                guanlan_service::ServeConfig {
+                    root: root.clone(),
+                    port: 0,
+                    cors_desktop: true,
+                    background_index: true,
+                },
+                self.projects_file_path(),
+            )
+            .await;
+        }
+        match start_result {
             Ok(svc) => {
                 eprintln!(
                     "guanlan-desktop 已接入工作区 instance_id={} endpoint={} root={}",
@@ -658,6 +672,9 @@ fn main() {
         None => None,
     };
     let runtime = DesktopRuntime::new(default_config_path());
+    if let Err(err) = guanlan_service::runtime::registry::ensure_stable_cli_shim(None) {
+        eprintln!("guanlan-desktop shim 初始化提示：{err}");
+    }
     let hotkey_raw = runtime
         .hotkey_config()
         .unwrap_or_else(|| config::DEFAULT_HOTKEY.to_owned());

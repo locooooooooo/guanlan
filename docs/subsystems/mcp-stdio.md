@@ -6,19 +6,20 @@
 
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
-| 端点发现 | `resolve_endpoint`：`--endpoint <url>` 或 `--endpoint=<url>` 优先，其次环境变量 `GUANLAN_ENDPOINT`。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
+| 端点发现与路由 | `parse_mcp_cli_args` 与 `DynamicHttpBackend`：支持 `--endpoint`（`is_loopback_http_endpoint` 强校验回环）或 `--workspace <auto\|目录>` 经 `runtime.json` 探活、热挂载与 `spawn.lock` 无头自启汇聚。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs)、[`runtime/registry.rs`](../../native/crates/guanlan-service/src/runtime/registry.rs) |
+| Worktree 归一与双根沙箱 | `resolve_workspace_target` 鉴别真实 Git Worktree（`commondir` + `worktrees` 父目录）并归一回主仓 `rootKey`（Submodule 绝不穿透父仓）；`remap_dual_root_path` 归一 Worktree 与主仓绝对路径。 | [`mcp/worktree.rs`](../../native/crates/guanlan-service/src/mcp/worktree.rs) |
 | stdio 传输 | `serve_stdio` 逐行读 JSON-RPC 2.0，有响应就写一行；诊断只走 stderr。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
 | 消息分发 | `handle_message` 与 `dispatch_request` 处理 `initialize`、`ping`、`tools/list`、`tools/call`。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
-| HTTP 客户端 | `HttpBackend` 是手写的最小 HTTP/1.1 客户端，没有引入任何 crate。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
+| HTTP 客户端 | `HttpBackend` 与 `DynamicHttpBackend` 手写最小 `TcpStream` HTTP/1.1 客户端（免疫代理劫持），动态模式每请求附带 `X-Guanlan-Root-Key` 并在断连时自动重连重试一次。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
 | 工具清单 | `TOOL_NAMES` 与 `tool_definitions`。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
 | 路径沙箱 | `validate_mcp_rel_path`、`validate_mcp_dir_prefix`、`is_sensitive_secret_path`。 | [`storage/sandbox.rs`](../../native/crates/guanlan-core/src/storage/sandbox.rs)、[`application/context.rs`](../../native/crates/guanlan-core/src/application/context.rs) |
-| 宿主配置生成 | HTTP 端点 `mcp_host_config` 替 ZCode、Claude Code、Cursor 写好 `.mcp.json`。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
+| 宿主配置生成 | HTTP 端点 `mcp_host_config` 替 `orca`、`claude_code`、`codex`、`cursor`、`zcode`、`antigravity` 合并写入宿主配置（`.mcp.json` / `.cursor/mcp.json` / `.codex/config.toml`）。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 
 ## 运行路径
 
 ### 启动
 
-`guanlan mcp` 调用 `run`。端点缺失时向 stderr 打一行错误包络并以 1 退出；**不猜端口**，因为 `serve` 默认绑随机端口，权威值只在它启动时输出的 `GUANLAN_ENDPOINT` 行里。只接受 `http://` 开头、主机非空、端口是数字的端点。
+`guanlan mcp` 调用 `run` 并解析 `--endpoint` / `GUANLAN_ENDPOINT` 或 `--workspace <auto|目录>`（含 `--exact-root`、`--no-auto-spawn`、`--mode <readonly|collaborate|privileged>`）。均缺失时向 stderr 打一行错误包络并以 1 退出，参数非法以 2 退出；显式端点同样只接受本地回环 `http://(127.0.0.1|localhost|[::1]):<port>`。在 `--workspace` 模式下，先解析主仓权威 `rootKey`，再按「`runtime.json` 精确命中 + 防伪探活 → 已有实例热挂载 `ensure-mounted` → 争抢 `runtime.spawn.lock` 静默自启无头服务」三级发现接通服务。
 
 ### 一次工具调用
 
@@ -54,10 +55,9 @@
 - **路径先过沙箱，再发任何 HTTP 请求。** `resolve_file` 在调用后端之前先 `validate_mcp_rel_path`，拒绝路径逃逸、绝对路径、UNC、编码穿越与敏感凭据文件。`search_workspace` 的 `path_prefix` 走 `validate_mcp_dir_prefix`。
 - **敏感凭据路径被拒。** 判定以 `is_sensitive_secret_path` 为准，包括 `.env` 与 `.env.*`（`.example`、`.sample`、`.template` 结尾的除外）、`.npmrc`、`.pypirc`、`.netrc`、`id_rsa` 一类私钥、`credentials.json`、`secrets.*`、`service-account.json`、`.pem`、`.key`、`.p12`、`.pfx`、`.keystore`，以及 `.ssh/`、`.aws/` 下的任何路径。命中返回 `SECRET_PATH_DENIED`。检索结果还会再过滤一遍，即使这些路径历史上曾入库也不透出。
 - **标识符不能夹带路径分隔符。** `revision_id`、`statement_id`、`file_id` 经 `validate_identifier_segment`，防止把 `/`、`..` 或控制字符注入 URL 路径。
-- **端点缺失就失败。** 不回退到某个默认端口。
-- **`resolve_endpoint` 不校验主机是否为回环地址。** 模块注释写的是「端点恒为本地」，但代码只检查了 `http://` 前缀与端口格式；回环限制只在 HTTP 端的宿主配置生成器里强制。
-- **写宿主配置的端点**（`POST /api/v1/mcp/host-config`）默认端点是 `http://127.0.0.1:39120`，只有 `serve` 恰好以这个端口启动时才可用。它只接受回环主机。
-- **桌面应用里一键写入的宿主配置不会一直有效。** 两个原因：桌面壳每次启动都把内嵌服务绑在随机端口上（`switch_to` 传的是 `port: 0`），写进配置的 `GUANLAN_ENDPOINT` 在应用下次启动后就过期；配置里的 `command` 又是不带路径的 `guanlan`，而安装包不修改 `PATH`。界面在写入那一刻传的是当前真实的端点（`getActiveLoopbackEndpoint`）。用固定端口启动 `guanlan serve` 并自己配好 `PATH` 的命令行方式不受影响。
+- **端点与工作区均缺失就失败。** 不猜测固定默认端口；`resolve_endpoint` 与发现通道强制校验 `is_loopback_http_endpoint`（仅允许 `127.0.0.1`、`localhost`、`[::1]`）。
+- **Worktree 归一与 Submodule 隔离。** 仅当 `.git` 文件指向 `.../.git/worktrees/<name>` 且存在 `commondir` 时归一回主仓库 `rootKey`；Git Submodule（`.../.git/modules/<name>`）保持独立工作区不向上穿透。
+- **写宿主配置的端点**（`POST /api/v1/mcp/host-config`）支持 `orca`、`claude_code`、`codex`、`cursor`、`zcode`、`antigravity`。未传 `endpoint` 时写入 `runtime_dir()/bin/` 下的稳定入口并带 `["mcp", "--workspace", "auto", "--mode", "collaborate"]`（自动清除历史陈旧 `GUANLAN_ENDPOINT`）；显式传入 `endpoint` 时仅接受回环地址并保留 `GUANLAN_ENDPOINT` 兼容格式。
 
 ## 验证
 
@@ -65,6 +65,7 @@
 cd native
 cargo test --locked -p guanlan-service --lib -- mcp::
 cargo test --locked -p guanlan-service --test e05_concurrent_mcp_audit
+cargo test --locked -p guanlan-service --test ma01_ma02_runtime_worktree
 ```
 
 `mcp_tests.rs` 用 mock 后端逐字断言每个工具发出的 method、path 与 body，另有对真实本地 TCP 监听的端到端用例。`e05_concurrent_mcp_audit.rs` 起真实的 `guanlan serve` 与多个 MCP 子进程，覆盖并发、沙箱与账本审计。

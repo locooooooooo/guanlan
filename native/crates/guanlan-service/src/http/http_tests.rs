@@ -760,6 +760,7 @@ fn app_for(fixture: &Fixture, root: &str, instance: &str) -> axum::Router {
         watcher: None,
         notices: None,
         dist: None,
+        runtime_ctl: None,
     })
 }
 
@@ -1327,6 +1328,7 @@ async fn content_response_byte_budget_and_streaming_raw() {
         watcher: None,
         notices: None,
         dist: None,
+        runtime_ctl: None,
     });
     let ra = guanlan_core::domain::revision_id_of("f_a", 1);
 
@@ -1377,6 +1379,7 @@ async fn content_response_byte_budget_and_streaming_raw() {
         watcher: None,
         notices: None,
         dist: None,
+        runtime_ctl: None,
     });
     let (status, over) = get(&tiny_budget_app, &format!("/api/v1/revisions/{ra}/content")).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{over}");
@@ -1430,6 +1433,7 @@ async fn content_uses_actual_file_size_not_db_size() {
         watcher: None,
         notices: None,
         dist: None,
+        runtime_ctl: None,
     });
     let ra = guanlan_core::domain::revision_id_of("f_a", 1);
     let (status, json) = get(&app, &format!("/api/v1/revisions/{ra}/content")).await;
@@ -2184,6 +2188,7 @@ async fn dist_static_mounting() {
         watcher: None,
         notices: None,
         dist: Some(dist_dir.clone()),
+        runtime_ctl: None,
     });
 
     let (status, headers, bytes) = send(
@@ -2394,6 +2399,7 @@ async fn generation_cached_for_error_envelope_on_first_request() {
         watcher: None,
         notices: None,
         dist: None,
+        runtime_ctl: None,
     });
     let (status, _h, bytes) = send(
         &app,
@@ -2458,6 +2464,7 @@ fn app_with_jobs(tag: &str) -> (axum::Router, String, std::path::PathBuf) {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
     (app, root, base)
 }
@@ -2573,6 +2580,7 @@ async fn b01_open_formats_storage_stats_and_policy_roundtrip() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st_ts, j_ts) = get(&app, "/api/v1/files?format=ts").await;
@@ -2716,6 +2724,7 @@ async fn b02_quick_preview_and_thumbnail_endpoints() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st_files, j_files) = get(&app, "/api/v1/files?limit=20").await;
@@ -2981,6 +2990,7 @@ async fn b03_office_endpoints_and_decision_evidence_anchoring() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st_files, j_files) = get(&app, "/api/v1/files?limit=50").await;
@@ -3177,6 +3187,7 @@ async fn b04_pdf_page_extracts_and_decision_evidence_anchoring() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st_files, j_files) = get(&app, "/api/v1/files?limit=50").await;
@@ -3345,6 +3356,7 @@ async fn c01_initiative_candidates_weave_adopt_and_exclude() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st_submit, j_submit) = post_json(
@@ -3534,6 +3546,7 @@ async fn c02_search_hybrid_index_and_rebuild_end_to_end() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st, j) = get(
@@ -3734,6 +3747,7 @@ async fn c05_mounts_cross_search_and_guardrails_end_to_end() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st, j) = get(&app, "/api/v1/mounts").await;
@@ -3973,6 +3987,7 @@ async fn quiet_md_folder_ops_create_doc_batch_and_mount_tree_end_to_end() {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     });
 
     let (st, j) = get(&app, "/api/v1/folders").await;

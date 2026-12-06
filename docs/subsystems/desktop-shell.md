@@ -40,7 +40,7 @@
 1. 目录不存在返回 `NOT_FOUND`。
 2. 目标与当前是同一个 `rootKey` 时直接复用现役服务，不重启。
 3. 否则先 `shutdown` 旧服务：先向全部项目写线程发送协作取消信号（中止含大体积音视频的在途扫描），再关闭 SSE、停机 HTTP 监听（2 秒超时兜底），最后在阻塞线程池 join 写线程并释放端口、监听与排他锁。
-4. `start_service_with_projects_file` 启动新服务：端口为 0（随机）、`cors_desktop: true`、`background_index: true`，项目表文件放在 `desktop.json` 旁边。
+4. `start_service_with_projects_file` 启动新服务：端口为 0（随机）、`cors_desktop: true`、`background_index: true`，项目表文件放在 `desktop.json` 旁边。若遇 `ROOT_IN_USE`，先调用 `try_yield_headless_for_root` 礼貌通知占用锁的无头 `guanlan serve --headless` 实例排空释放并退出，成功后自动重试接入；桌面壳启动时亦会刷新 `runtime_dir()/bin/` 下的稳定 CLI shim 入口。
 5. 成功则把该工作区置顶写进最近列表（至多 10 条）。
 6. 新工作区遇 `ROOT_IN_USE` 时不报错，而是返回 `root_in_use` 状态，附带数据目录、锁文件路径与锁诊断（pid、取锁时间），以及 `previousRoot`，让前端给出恢复选项。
 

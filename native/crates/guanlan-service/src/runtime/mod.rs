@@ -11,6 +11,8 @@
 //! 查询侧的有界队列与饱和反馈（INDEX_BUSY，契约 §0.2）在
 //! [`crate::http::query_exec`]；写侧的任务队列在 [`crate::index_jobs`]。
 
+pub mod registry;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

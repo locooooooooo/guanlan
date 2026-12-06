@@ -998,3 +998,54 @@ fn urlencode_keeps_path_chars_and_escapes_cjk_space() {
         "docs/%E5%BE%85%20%E7%A1%AE%E8%AE%A4.md"
     );
 }
+
+#[test]
+fn resolve_endpoint_rejects_non_loopback_hosts() {
+    for bad in [
+        "http://192.168.1.5:8787",
+        "http://10.0.0.1:8787",
+        "http://evil.example:8787",
+        "http://user:pass@127.0.0.1:8787",
+    ] {
+        assert!(
+            resolve_endpoint(&[], Some(bad)).is_err(),
+            "应拒绝非回环或带凭据端点：{bad}"
+        );
+    }
+}
+
+#[test]
+fn parse_mcp_cli_args_supports_workspace_auto_and_modes() {
+    let cfg = parse_mcp_cli_args(
+        &[
+            "--workspace".to_owned(),
+            "auto".to_owned(),
+            "--mode".to_owned(),
+            "readonly".to_owned(),
+            "--no-auto-spawn".to_owned(),
+        ],
+        None,
+        None,
+    )
+    .expect("应成功解析 --workspace auto");
+    assert_eq!(cfg.mode, McpPermissionMode::Readonly);
+    assert_eq!(
+        cfg.target,
+        McpCliTarget::Workspace {
+            workspace: "auto".to_owned(),
+            exact_root: false,
+            allow_auto_spawn: false,
+        }
+    );
+
+    let bad_mode = parse_mcp_cli_args(
+        &["--workspace=auto".to_owned(), "--mode=admin".to_owned()],
+        None,
+        None,
+    )
+    .expect_err("非法 mode 应退出码 2");
+    assert_eq!(bad_mode.0, 2);
+
+    let missing = parse_mcp_cli_args(&[], None, None).expect_err("缺少端点与工作区应退出码 1");
+    assert_eq!(missing.0, 1);
+}

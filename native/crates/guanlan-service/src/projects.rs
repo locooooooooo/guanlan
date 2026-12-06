@@ -434,6 +434,109 @@ impl ProjectHub {
             .unwrap_or(false)
     }
 
+    /// 列出全部在线且已挂载的项目工作区（供 `runtime.json` 同步与多项目隔离校验）。
+    pub fn mounted_workspaces(&self) -> Vec<crate::runtime::registry::RuntimeWorkspaceEntry> {
+        let slots = self.slots.lock().expect("项目表锁");
+        slots
+            .iter()
+            .filter(|s| s.runtime.is_some())
+            .map(|s| crate::runtime::registry::RuntimeWorkspaceEntry {
+                root_key: s.project_id.clone(),
+                canonical_root: s.root_path.clone(),
+            })
+            .collect()
+    }
+
+    /// 按需在当前运行实例中热挂载目标工作区（绝不改变 UI 当前聚焦的 `active_project_id`）。
+    pub async fn ensure_mounted(&self, root_path: &str) -> Result<(String, bool), GuanlanError> {
+        let normalized = normalize_mount_root(root_path)?;
+        let path_buf = PathBuf::from(&normalized);
+        if !path_buf.is_dir() {
+            return Err(GuanlanError::NotFound(format!(
+                "项目目录不存在或无法访问：{normalized}"
+            )));
+        }
+        let target_id = guanlan_core::domain::root_key_of(&normalized)?;
+        let existing_offline: Option<String> = {
+            let slots = self.slots.lock().expect("项目表锁");
+            if let Some(slot) = slots.iter().find(|s| s.project_id == target_id) {
+                if slot.runtime.is_some() {
+                    return Ok((target_id, true));
+                }
+                Some(slot.raw_root.clone())
+            } else {
+                None
+            }
+        };
+
+        if let Some(raw_root) = existing_offline {
+            let mut opened = open_secondary_project_runtime(
+                &raw_root,
+                self.background_index,
+                self.notices.clone(),
+                true,
+            )
+            .await;
+            if let Err((ref status, _)) = opened {
+                if status == "root_in_use"
+                    && crate::runtime::registry::try_yield_headless_for_root(&target_id)
+                {
+                    opened = open_secondary_project_runtime(
+                        &raw_root,
+                        self.background_index,
+                        self.notices.clone(),
+                        true,
+                    )
+                    .await;
+                }
+            }
+            match opened {
+                Ok(rt) => {
+                    let mut slots = self.slots.lock().expect("项目表锁");
+                    if let Some(slot) = slots.iter_mut().find(|s| s.project_id == target_id) {
+                        slot.runtime = Some(rt);
+                        slot.status = "ready".to_owned();
+                        slot.error = None;
+                    }
+                    return Ok((target_id, false));
+                }
+                Err((status, msg)) => {
+                    return Err(if status == "root_in_use" {
+                        GuanlanError::RootInUse
+                    } else {
+                        GuanlanError::Internal(msg)
+                    });
+                }
+            }
+        }
+
+        match self
+            .add_project(AddProjectInput {
+                root_path: normalized.clone(),
+                name: None,
+                readonly: false,
+                activate: false,
+            })
+            .await
+        {
+            Ok(_) => Ok((target_id, false)),
+            Err(GuanlanError::RootInUse)
+                if crate::runtime::registry::try_yield_headless_for_root(&target_id) =>
+            {
+                self.add_project(AddProjectInput {
+                    root_path: normalized,
+                    name: None,
+                    readonly: false,
+                    activate: false,
+                })
+                .await?;
+                Ok((target_id, false))
+            }
+            Err(GuanlanError::Conflict(_)) => Ok((target_id, true)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// 按 project_id 列出全部受管项目的实时视图（GET /api/v1/projects）
     pub async fn list_projects(&self) -> ProjectListResponse {
         let active = self.active_project_id();
@@ -1395,6 +1498,7 @@ mod multi_project_tests {
             notices: Some(notices),
             mounts: mounts_a,
             projects: Some(Arc::clone(&hub)),
+            runtime_ctl: None,
         });
 
         let (st, list1) = json_req(&app, "GET", "/api/v1/projects", None).await;
@@ -1633,6 +1737,7 @@ ReadonlyGuardToken 内容说明。
             notices: None,
             mounts: mounts_a,
             projects: Some(Arc::clone(&hub)),
+            runtime_ctl: None,
         });
 
         let (st_resolve, err_resolve) = json_req(
@@ -1687,6 +1792,140 @@ ReadonlyGuardToken 内容说明。
             st_dry,
             StatusCode::FORBIDDEN,
             "dry_run 预览不写盘，不应被只读护栏拦截：{body_dry}"
+        );
+
+        hub.shutdown_all().await;
+    }
+
+    #[tokio::test]
+    async fn x_guanlan_root_key_isolates_projects_without_switching_ui_active() {
+        let tmp = TempDir::new("root_key_isolation");
+        let dir_a = tmp.0.join("proj-a");
+        let dir_b = tmp.0.join("proj-b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        std::fs::write(dir_a.join("alpha-only.md"), "# Alpha\n").unwrap();
+        std::fs::write(dir_b.join("beta-only.md"), "# Beta\n").unwrap();
+
+        let root_a = dir_a.to_string_lossy().into_owned();
+        let data_a = guanlan_core::storage::default_data_dir(&root_a).unwrap();
+        let lock_a = crate::runtime::acquire_workspace_lock(&data_a).unwrap();
+        let writer_a = guanlan_core::index::Writer::open_at(&data_a, &root_a).unwrap();
+        let jobs_a = crate::index_jobs::IndexJobManager::start(writer_a);
+        let mut store_a = guanlan_core::storage::ReadonlyStore::open_for_root(&root_a).unwrap();
+        store_a.claim_workspace(&root_a).unwrap();
+        let exec_a = Arc::new(crate::http::QueryExecutor::new(vec![store_a]));
+        let mounts_a = crate::mounts::MountRegistry::load(&data_a, &root_a);
+        let key_a = guanlan_core::domain::root_key_of(&root_a).unwrap();
+        let rt_a = ProjectRuntime::from_existing(
+            key_a.clone(),
+            root_a.clone(),
+            data_a,
+            Arc::clone(&exec_a),
+            jobs_a.clone(),
+            None,
+            Arc::clone(&mounts_a),
+            lock_a,
+            None,
+        );
+        let reg_file = tmp.0.join("projects.json");
+        let hub = ProjectHub::start_with_primary(
+            rt_a,
+            root_a,
+            false,
+            crate::runtime::NoticeHub::new(),
+            Some(reg_file),
+        )
+        .await;
+
+        let (key_b, first_already) = hub
+            .ensure_mounted(&dir_b.to_string_lossy())
+            .await
+            .expect("热挂载 B");
+        assert!(!first_already);
+        let (key_b2, second_already) = hub
+            .ensure_mounted(&dir_b.to_string_lossy())
+            .await
+            .expect("幂等挂载 B");
+        assert_eq!(key_b, key_b2);
+        assert!(second_already);
+        assert_eq!(
+            hub.active_project_id(),
+            key_a,
+            "ensure_mounted 绝不能切走 UI 当前激活项目"
+        );
+
+        let rt_b = hub.get_runtime(&key_b).unwrap().0;
+        let _ = rt_b.jobs.submit_kind(crate::index_jobs::JobKind::VerifyAll);
+        let rt_a = hub.get_runtime(&key_a).unwrap().0;
+        let _ = rt_a.jobs.submit_kind(crate::index_jobs::JobKind::VerifyAll);
+        for _ in 0..40 {
+            if !rt_a.jobs.has_active() && !rt_b.jobs.has_active() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+
+        let app = crate::http::build_router(crate::http::AppState {
+            exec: exec_a,
+            budget: Arc::new(crate::http::ResponseBudget::from_env()),
+            instance_id: "inst_iso".to_owned(),
+            dist: None,
+            jobs: jobs_a,
+            watcher: None,
+            notices: None,
+            mounts: mounts_a,
+            projects: Some(Arc::clone(&hub)),
+            runtime_ctl: None,
+        });
+
+        let resp_b = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/files")
+                    .header("X-Guanlan-Root-Key", &key_b)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_b.status(), StatusCode::OK);
+        let body_b = resp_b.into_body().collect().await.unwrap().to_bytes();
+        let json_b: serde_json::Value = serde_json::from_slice(&body_b).unwrap();
+        let paths_b: Vec<&str> = json_b["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|it| it["relative_path"].as_str())
+            .collect();
+        assert!(paths_b.contains(&"beta-only.md"), "应命中项目 B：{json_b}");
+        assert!(
+            !paths_b.contains(&"alpha-only.md"),
+            "绝不能串入项目 A：{json_b}"
+        );
+        assert_eq!(hub.active_project_id(), key_a, "UI 聚焦项目必须仍为 A");
+
+        let resp_missing = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/files")
+                    .header("X-Guanlan-Root-Key", "ffffffffffffffff")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_missing.status(), StatusCode::NOT_FOUND);
+        let body_m = resp_missing.into_body().collect().await.unwrap().to_bytes();
+        let json_m: serde_json::Value = serde_json::from_slice(&body_m).unwrap();
+        assert!(
+            json_m["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("WORKSPACE_NOT_MOUNTED"),
+            "{json_m}"
         );
 
         hub.shutdown_all().await;

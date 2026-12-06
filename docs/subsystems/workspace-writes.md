@@ -9,7 +9,7 @@
 | 文件与文件夹操作 | 重命名、移动、新建文件夹与文档、移入回收站 | 唯一写线程，经 `FileOpCommand`、`FolderOpCommand`、`BatchFileOpCommand` | [`index/file_ops.rs`](../../native/crates/guanlan-core/src/index/file_ops.rs) |
 | 决策拍板回写 | 就地更新卡点块、确认人与日期。勾选同步长期记忆时，追加条目到 AGENTS.md / CLAUDE.md，缺少载体则新建根级 AGENTS.md | 唯一写线程，`JobKind::DecisionWriteback` | [拍板回写](../../native/crates/guanlan-core/src/index/writeback.rs) · [记忆入宪](../../native/crates/guanlan-core/src/index/memory_inscribe.rs) |
 | 智能体草案采纳 | 用草案内容替换工作树里的正式定稿 | 唯一写线程，`JobKind::AdoptDraft` | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs) 的 `execute_adopt` |
-| MCP 宿主配置 | 在工作区根写 `.mcp.json` 或 `.cursor/mcp.json` | HTTP 处理器 `mcp_host_config`，直接落盘 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
+| MCP 宿主配置 | 在工作区根写 `.mcp.json`、`.cursor/mcp.json` 或 `.codex/config.toml` | HTTP 处理器 `mcp_host_config`，直接落盘 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 | 桌面壳保存回写 | 决策回执表单保存 | Tauri 命令 `save_workspace_file` | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
 | 外部文件导入 | 把工作区外的文件复制进工作区内的指定目录 | Tauri 命令 `import_external_files` → `import_external_files_impl` | [`guanlan-desktop/src/system_bridge.rs`](../../native/crates/guanlan-desktop/src/system_bridge.rs) |
 
@@ -48,7 +48,7 @@
 
 ### MCP 宿主配置
 
-`POST /api/v1/mcp/host-config` 只认三个宿主：`zcode`、`claude_code`、`cursor`。端点只接受 `127.0.0.1` 或 `localhost`。`dry_run = true` 只返回合并结果；落盘必须带 `confirm = true`。写入的是 `mcpServers.guanlan` 一个条目加本地的 `GUANLAN_ENDPOINT`，不注入任何密钥。已有文件解析失败或根节点不是对象时返回 `CONFLICT` 并中止，不覆盖损坏的或人工编辑的配置。落盘走临时文件加改名。
+`POST /api/v1/mcp/host-config` 识别六类宿主：`orca`、`claude_code`、`zcode`、`antigravity`（写 `.mcp.json`），`cursor`（写 `.cursor/mcp.json`），`codex`（写 `.codex/config.toml`）。`dry_run = true` 只返回合并结果；落盘必须带 `confirm = true` 并先留存 `.bak` 备份。未传 `endpoint` 时写入稳定入口并配置 `["mcp", "--workspace", "auto", "--mode", "collaborate"]`（合并时清除过期 `GUANLAN_ENDPOINT`）；显式传 `endpoint` 时仅接受 `127.0.0.1`、`localhost` 或 `[::1]` 回环地址，不注入任何密钥。已有文件解析失败或根节点结构不合法时返回 `CONFLICT` 并中止，不覆盖损坏或人工编辑的配置；落盘走临时文件加原子改名。
 
 ### 桌面壳保存回写
 

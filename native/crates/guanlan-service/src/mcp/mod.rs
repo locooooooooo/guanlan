@@ -32,7 +32,13 @@
 //! tools/call / ping；未知方法 → -32601，未知工具名 → -32602，解析失败 → -32700。
 //! 工具级失败（HTTP 4xx/5xx、路径未命中、任务失败）以 isError 结果回传，不断协议。
 
+pub mod worktree;
+
 use std::io::{BufRead, Write};
+use std::net::ToSocketAddrs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -58,7 +64,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const JOB_POLL_ATTEMPTS: u32 = 33;
 const JOB_POLL_INTERVAL: Duration = Duration::from_millis(300);
 
-/// 两者皆缺 → Err（调用方 stderr 包络 + 退出码 1）。仅接受 http://（本地回环口径；
+#[cfg(test)]
 fn resolve_endpoint(args: &[String], env: Option<&str>) -> Result<String, GuanlanError> {
     let mut from_args: Option<String> = None;
     let mut i = 0;
@@ -79,30 +85,162 @@ fn resolve_endpoint(args: &[String], env: Option<&str>) -> Result<String, Guanla
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| {
             GuanlanError::BadRequest(
-                "guanlan mcp 需要服务端点：--endpoint 参数或 GUANLAN_ENDPOINT 环境变量（权威值见 guanlan serve 启动输出的 GUANLAN_ENDPOINT 行）".to_owned(),
+                "guanlan mcp 需要服务端点：--endpoint / GUANLAN_ENDPOINT 或 --workspace auto"
+                    .to_owned(),
             )
         })?;
-    let trimmed = raw.trim().trim_end_matches('/').to_owned();
-    if !trimmed.starts_with("http://") {
-        return Err(GuanlanError::BadRequest(format!(
-            "MCP 代理仅支持本地 http 端点，收到「{raw}」"
-        )));
-    }
-    let rest = &trimmed["http://".len()..];
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((h, p)) => (h, p),
-        None => {
-            return Err(GuanlanError::BadRequest(format!(
-                "端点缺端口：{raw}（如 http://127.0.0.1:39120）"
-            )))
+    let (normalized, _, _) = crate::runtime::registry::is_loopback_http_endpoint(&raw)?;
+    Ok(normalized)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpPermissionMode {
+    Readonly,
+    Collaborate,
+    Privileged,
+}
+
+impl McpPermissionMode {
+    fn parse(raw: &str) -> Result<Self, GuanlanError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "readonly" => Ok(Self::Readonly),
+            "collaborate" => Ok(Self::Collaborate),
+            "privileged" => Ok(Self::Privileged),
+            other => Err(GuanlanError::BadRequest(format!(
+                "未知的 --mode「{other}」（支持 readonly | collaborate | privileged）"
+            ))),
         }
-    };
-    if host.is_empty() || port.parse::<u16>().is_err() {
-        return Err(GuanlanError::BadRequest(format!(
-            "端点 host:port 无法解析：{raw}"
-        )));
     }
-    Ok(trimmed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum McpCliTarget {
+    Endpoint(String),
+    Workspace {
+        workspace: String,
+        exact_root: bool,
+        allow_auto_spawn: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct McpCliConfig {
+    pub target: McpCliTarget,
+    pub mode: McpPermissionMode,
+}
+
+pub(crate) fn parse_mcp_cli_args(
+    args: &[String],
+    env_endpoint: Option<&str>,
+    env_mode: Option<&str>,
+) -> Result<McpCliConfig, (i32, GuanlanError)> {
+    let mut explicit_endpoint: Option<String> = None;
+    let mut workspace: Option<String> = None;
+    let mut exact_root = false;
+    let mut allow_auto_spawn = true;
+    let mut mode_raw: Option<String> = env_mode.map(str::to_owned);
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--endpoint" => {
+                let Some(val) = args.get(i + 1) else {
+                    return Err((
+                        2,
+                        GuanlanError::BadRequest("--endpoint 缺少参数".to_owned()),
+                    ));
+                };
+                explicit_endpoint = Some(val.clone());
+                i += 2;
+            }
+            "--workspace" => {
+                let Some(val) = args.get(i + 1) else {
+                    return Err((
+                        2,
+                        GuanlanError::BadRequest("--workspace 缺少参数".to_owned()),
+                    ));
+                };
+                workspace = Some(val.clone());
+                i += 2;
+            }
+            "--mode" => {
+                let Some(val) = args.get(i + 1) else {
+                    return Err((2, GuanlanError::BadRequest("--mode 缺少参数".to_owned())));
+                };
+                mode_raw = Some(val.clone());
+                i += 2;
+            }
+            "--exact-root" => {
+                exact_root = true;
+                i += 1;
+            }
+            "--auto-spawn" => {
+                allow_auto_spawn = true;
+                i += 1;
+            }
+            "--no-auto-spawn" => {
+                allow_auto_spawn = false;
+                i += 1;
+            }
+            other => {
+                if let Some(rest) = other.strip_prefix("--endpoint=") {
+                    explicit_endpoint = Some(rest.to_owned());
+                } else if let Some(rest) = other.strip_prefix("--workspace=") {
+                    workspace = Some(rest.to_owned());
+                } else if let Some(rest) = other.strip_prefix("--mode=") {
+                    mode_raw = Some(rest.to_owned());
+                } else {
+                    return Err((
+                        2,
+                        GuanlanError::BadRequest(format!("guanlan mcp 未知参数：{other}")),
+                    ));
+                }
+                i += 1;
+            }
+        }
+    }
+
+    let mode = match mode_raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => McpPermissionMode::parse(raw).map_err(|e| (2, e))?,
+        None => McpPermissionMode::Collaborate,
+    };
+
+    if let Some(ep) = explicit_endpoint.filter(|v| !v.trim().is_empty()) {
+        let (normalized, _, _) =
+            crate::runtime::registry::is_loopback_http_endpoint(&ep).map_err(|e| (1, e))?;
+        return Ok(McpCliConfig {
+            target: McpCliTarget::Endpoint(normalized),
+            mode,
+        });
+    }
+
+    if let Some(ws) = workspace.filter(|v| !v.trim().is_empty()) {
+        return Ok(McpCliConfig {
+            target: McpCliTarget::Workspace {
+                workspace: ws,
+                exact_root,
+                allow_auto_spawn,
+            },
+            mode,
+        });
+    }
+
+    if let Some(env_ep) = env_endpoint.map(str::trim).filter(|v| !v.is_empty()) {
+        let (normalized, _, _) =
+            crate::runtime::registry::is_loopback_http_endpoint(env_ep).map_err(|e| (1, e))?;
+        return Ok(McpCliConfig {
+            target: McpCliTarget::Endpoint(normalized),
+            mode,
+        });
+    }
+
+    Err((
+        1,
+        GuanlanError::BadRequest(
+            "guanlan mcp 需要 --endpoint / GUANLAN_ENDPOINT 或 --workspace auto".to_owned(),
+        ),
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +277,9 @@ impl McpHttpResponse {
 
 pub(crate) trait McpBackend {
     fn call(&self, req: McpHttpRequest) -> Result<McpHttpResponse, String>;
+    fn workspace_target(&self) -> Option<&worktree::ResolvedWorkspaceTarget> {
+        None
+    }
 }
 
 struct HttpBackend {
@@ -151,31 +292,28 @@ impl HttpBackend {
     }
 
     fn host_port(&self) -> Result<(String, u16), String> {
-        let rest = &self.endpoint["http://".len()..];
-        let (host, port) = rest
-            .rsplit_once(':')
-            .ok_or_else(|| format!("端点缺端口：{}", self.endpoint))?;
-        let port = port
-            .parse::<u16>()
-            .map_err(|_| format!("端点端口无法解析：{}", self.endpoint))?;
-        Ok((host.to_owned(), port))
+        let (_, host, port) = crate::runtime::registry::is_loopback_http_endpoint(&self.endpoint)
+            .map_err(|e| e.to_string())?;
+        Ok((host, port))
     }
-}
 
-impl McpBackend for HttpBackend {
-    fn call(&self, req: McpHttpRequest) -> Result<McpHttpResponse, String> {
+    fn call_with_headers(
+        &self,
+        req: &McpHttpRequest,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<McpHttpResponse, String> {
         let (host, port) = self.host_port()?;
         let body_bytes = match &req.body {
             Some(value) => serde_json::to_vec(value).map_err(|e| e.to_string())?,
             None => Vec::new(),
         };
-        let mut stream = std::net::TcpStream::connect_timeout(
-            &format!("{host}:{port}")
-                .parse()
-                .map_err(|e| format!("端点解析失败：{e}"))?,
-            CONNECT_TIMEOUT,
-        )
-        .map_err(|e| format!("连接服务失败 {host}:{port}：{e}"))?;
+        let addr = format!("{host}:{port}")
+            .to_socket_addrs()
+            .map_err(|e| format!("端点解析失败：{e}"))?
+            .find(|a| a.ip().is_loopback())
+            .ok_or_else(|| format!("未解析出有效的本地回环地址：{host}:{port}"))?;
+        let mut stream = std::net::TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+            .map_err(|e| format!("连接服务失败 {host}:{port}：{e}"))?;
         stream
             .set_read_timeout(Some(HTTP_TIMEOUT))
             .map_err(|e| e.to_string())?;
@@ -187,6 +325,9 @@ impl McpBackend for HttpBackend {
             "{} {} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept: application/json\r\nConnection: close\r\n",
             req.method, req.path
         );
+        for (k, v) in extra_headers {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
         if !body_bytes.is_empty() {
             head.push_str("Content-Type: application/json\r\n");
             head.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
@@ -215,6 +356,202 @@ impl McpBackend for HttpBackend {
         }
         parse_http_response(&raw)
     }
+}
+
+impl McpBackend for HttpBackend {
+    fn call(&self, req: McpHttpRequest) -> Result<McpHttpResponse, String> {
+        self.call_with_headers(&req, &[])
+    }
+}
+
+pub(crate) struct DynamicHttpBackend {
+    pub target: worktree::ResolvedWorkspaceTarget,
+    allow_auto_spawn: bool,
+    exe_override: Option<PathBuf>,
+    endpoint: Mutex<String>,
+}
+
+impl DynamicHttpBackend {
+    pub(crate) fn connect(
+        workspace: &str,
+        exact_root: bool,
+        allow_auto_spawn: bool,
+    ) -> Result<Self, GuanlanError> {
+        let cwd = if workspace.eq_ignore_ascii_case("auto") {
+            std::env::current_dir()
+                .map_err(|e| GuanlanError::Internal(format!("读取当前工作目录失败：{e}")))?
+        } else {
+            PathBuf::from(workspace)
+        };
+        let target = worktree::resolve_workspace_target(&cwd, exact_root)?;
+        Self::connect_target(target, allow_auto_spawn, None)
+    }
+
+    pub(crate) fn connect_target(
+        target: worktree::ResolvedWorkspaceTarget,
+        allow_auto_spawn: bool,
+        exe_override: Option<PathBuf>,
+    ) -> Result<Self, GuanlanError> {
+        let endpoint =
+            discover_or_spawn_endpoint(&target, allow_auto_spawn, exe_override.as_deref())?;
+        Ok(Self {
+            target,
+            allow_auto_spawn,
+            exe_override,
+            endpoint: Mutex::new(endpoint),
+        })
+    }
+
+    pub(crate) fn current_endpoint(&self) -> String {
+        self.endpoint.lock().expect("动态端点锁").clone()
+    }
+}
+
+impl McpBackend for DynamicHttpBackend {
+    fn call(&self, req: McpHttpRequest) -> Result<McpHttpResponse, String> {
+        let headers = [("X-Guanlan-Root-Key", self.target.root_key.as_str())];
+        let ep = self.current_endpoint();
+        match HttpBackend::new(ep).call_with_headers(&req, &headers) {
+            Ok(resp) => Ok(resp),
+            Err(first_err) => {
+                let refreshed = discover_or_spawn_endpoint(
+                    &self.target,
+                    self.allow_auto_spawn,
+                    self.exe_override.as_deref(),
+                )
+                .map_err(|e| format!("{first_err}；重连发现失败：{e}"))?;
+                *self.endpoint.lock().expect("动态端点锁") = refreshed.clone();
+                HttpBackend::new(refreshed).call_with_headers(&req, &headers)
+            }
+        }
+    }
+
+    fn workspace_target(&self) -> Option<&worktree::ResolvedWorkspaceTarget> {
+        Some(&self.target)
+    }
+}
+
+fn find_probed_endpoint_for_root(root_key: &str) -> Option<String> {
+    let reg = crate::runtime::registry::read_registry().ok()?;
+    for inst in reg.instances {
+        if inst.workspaces.iter().any(|w| w.root_key == root_key)
+            && crate::runtime::registry::probe_instance_status(
+                &inst.endpoint,
+                &inst.instance_id,
+                inst.pid,
+                Duration::from_millis(800),
+            )
+            .is_ok()
+        {
+            return Some(inst.endpoint);
+        }
+    }
+    None
+}
+
+fn try_mount_on_existing_instance(target: &worktree::ResolvedWorkspaceTarget) -> Option<String> {
+    let reg = crate::runtime::registry::read_registry().ok()?;
+    let secret = crate::runtime::registry::ensure_runtime_secret().ok()?;
+    let body = json!({
+        "root_path": target.main_repo_root.to_string_lossy().into_owned(),
+    });
+    for inst in reg.instances {
+        if crate::runtime::registry::probe_instance_status(
+            &inst.endpoint,
+            &inst.instance_id,
+            inst.pid,
+            Duration::from_millis(800),
+        )
+        .is_err()
+        {
+            continue;
+        }
+        if let Ok(resp) = crate::runtime::registry::post_runtime_control(
+            &inst.endpoint,
+            "/api/v1/workspaces/ensure-mounted",
+            &secret,
+            Some(&body),
+            Duration::from_millis(3000),
+        ) {
+            if (200..300).contains(&resp.status) {
+                return Some(inst.endpoint);
+            }
+        }
+    }
+    None
+}
+
+fn discover_or_spawn_endpoint(
+    target: &worktree::ResolvedWorkspaceTarget,
+    allow_auto_spawn: bool,
+    exe_override: Option<&Path>,
+) -> Result<String, GuanlanError> {
+    if let Some(ep) = find_probed_endpoint_for_root(&target.root_key) {
+        return Ok(ep);
+    }
+    if let Some(ep) = try_mount_on_existing_instance(target) {
+        return Ok(ep);
+    }
+    if !allow_auto_spawn {
+        return Err(GuanlanError::NotFound(format!(
+            "未发现托管工作区 {}（root_key={}）的活跃服务，且已指定 --no-auto-spawn",
+            target.main_repo_root.display(),
+            target.root_key
+        )));
+    }
+
+    let _spawn_guard = crate::runtime::registry::acquire_spawn_lock(5000)?;
+    if let Some(ep) = find_probed_endpoint_for_root(&target.root_key) {
+        return Ok(ep);
+    }
+    if let Some(ep) = try_mount_on_existing_instance(target) {
+        return Ok(ep);
+    }
+
+    let exe = match exe_override {
+        Some(p) => p.to_path_buf(),
+        None => std::env::current_exe()
+            .map_err(|e| GuanlanError::Internal(format!("解析 current_exe 失败：{e}")))?,
+    };
+    let mut cmd = Command::new(&exe);
+    cmd.args([
+        "serve",
+        "--headless",
+        "--idle-timeout-secs",
+        "1800",
+        "--root",
+    ])
+    .arg(&target.main_repo_root)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| GuanlanError::Internal(format!("按需拉起无头观澜服务失败：{e}")))?;
+
+    for _ in 0..25 {
+        if let Some(ep) = find_probed_endpoint_for_root(&target.root_key) {
+            return Ok(ep);
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            if let Some(ep) = find_probed_endpoint_for_root(&target.root_key) {
+                return Ok(ep);
+            }
+            return Err(GuanlanError::Internal(format!(
+                "无头观澜服务提前退出（exit={status}）"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+
+    Err(GuanlanError::Internal(
+        "等待按需自启的无头观澜服务就绪超时（3.75s）".to_owned(),
+    ))
 }
 
 fn parse_http_response(raw: &[u8]) -> Result<McpHttpResponse, String> {
@@ -292,12 +629,16 @@ fn find_crlf(raw: &[u8]) -> Option<usize> {
     (0..raw.len().saturating_sub(1)).find(|&i| raw[i] == b'\r' && raw[i + 1] == b'\n')
 }
 
-/// `guanlan mcp` 子命令入口（main.rs 调用）：端点缺失 → stderr 包络 + 退出码 1；
-/// stdio 通道结束（EOF/写失败）以非零码退出。
+/// `guanlan mcp` 子命令入口（main.rs 调用）：支持 `--endpoint` 显式端点或 `--workspace auto` 动态发现；
+/// 参数错误以退出码 2 退出，连接/端点缺失以 stderr 包络 + 退出码 1 退出。
 pub fn run(args: &[String]) {
-    let endpoint = match resolve_endpoint(args, std::env::var("GUANLAN_ENDPOINT").ok().as_deref()) {
-        Ok(endpoint) => endpoint,
-        Err(err) => {
+    let config = match parse_mcp_cli_args(
+        args,
+        std::env::var("GUANLAN_ENDPOINT").ok().as_deref(),
+        std::env::var("GUANLAN_MCP_MODE").ok().as_deref(),
+    ) {
+        Ok(cfg) => cfg,
+        Err((exit_code, err)) => {
             let envelope = err.to_envelope(None);
             eprintln!(
                 "{}",
@@ -306,12 +647,48 @@ pub fn run(args: &[String]) {
                     err.code()
                 ))
             );
-            std::process::exit(1);
+            std::process::exit(exit_code);
         }
     };
-    eprintln!("guanlan mcp stdio 代理就绪：endpoint={endpoint}");
-    let backend = HttpBackend::new(endpoint);
-    if let Err(e) = serve_stdio(&backend) {
+    let res = match config.target {
+        McpCliTarget::Endpoint(endpoint) => {
+            eprintln!(
+                "guanlan mcp stdio 代理就绪：endpoint={endpoint} mode={:?}",
+                config.mode
+            );
+            let backend = HttpBackend::new(endpoint);
+            serve_stdio(&backend)
+        }
+        McpCliTarget::Workspace {
+            workspace,
+            exact_root,
+            allow_auto_spawn,
+        } => {
+            let backend =
+                match DynamicHttpBackend::connect(&workspace, exact_root, allow_auto_spawn) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        let envelope = err.to_envelope(None);
+                        eprintln!(
+                            "{}",
+                            serde_json::to_string(&envelope).unwrap_or_else(|_| format!(
+                                "{{\"ok\":false,\"code\":\"{}\",\"error\":\"MCP 启动失败\"}}",
+                                err.code()
+                            ))
+                        );
+                        std::process::exit(1);
+                    }
+                };
+            eprintln!(
+                "guanlan mcp stdio 代理就绪：endpoint={} root_key={} mode={:?}",
+                backend.current_endpoint(),
+                backend.target.root_key,
+                config.mode
+            );
+            serve_stdio(&backend)
+        }
+    };
+    if let Err(e) = res {
         eprintln!("MCP stdio 通道结束：{e}");
         std::process::exit(1);
     }
@@ -619,8 +996,13 @@ fn resolve_file(
         .ok_or_else(|| "需要 file_id 或 path/uri 定位目标文件".to_owned())?
         .trim()
         .to_owned();
-    let path = guanlan_core::storage::sandbox::validate_mcp_rel_path(&raw_ref)
-        .map_err(|e| e.to_string())?;
+    let path = match backend.workspace_target() {
+        Some(target) => {
+            worktree::remap_dual_root_path(&raw_ref, target).map_err(|e| e.to_string())?
+        }
+        None => guanlan_core::storage::sandbox::validate_mcp_rel_path(&raw_ref)
+            .map_err(|e| e.to_string())?,
+    };
     let response = backend.call(McpHttpRequest {
         method: "GET",
         path: format!("/api/v1/files?q={}", urlencode(&path)),
@@ -1089,8 +1471,13 @@ fn tool_search_workspace(args: &Value, backend: &dyn McpBackend) -> Result<Value
         .and_then(Value::as_str)
         .or_else(|| args.get("dir").and_then(Value::as_str))
         .unwrap_or("");
-    let clean_prefix = guanlan_core::storage::sandbox::validate_mcp_dir_prefix(raw_prefix)
-        .map_err(|e| e.to_string())?;
+    let clean_prefix = match backend.workspace_target() {
+        Some(target) => {
+            worktree::remap_dual_root_dir_prefix(raw_prefix, target).map_err(|e| e.to_string())?
+        }
+        None => guanlan_core::storage::sandbox::validate_mcp_dir_prefix(raw_prefix)
+            .map_err(|e| e.to_string())?,
+    };
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)

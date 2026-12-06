@@ -19,7 +19,7 @@
 ### `guanlan serve`
 
 ```sh
-guanlan serve --root <目录> [--port <0-65535>] [--watch]
+guanlan serve --root <目录> [--port <0-65535>] [--watch] [--headless] [--idle-timeout-secs <秒>]
 ```
 
 | 参数 | 说明 |
@@ -27,6 +27,8 @@ guanlan serve --root <目录> [--port <0-65535>] [--watch]
 | `--root <目录>` | 必填。工作区根目录，必须是已存在的目录。 |
 | `--port <N>` | 监听端口，默认 0，由内核随机分配。服务只监听 `127.0.0.1`。 |
 | `--watch` | 开启后台增量索引：启动文件监听，并在启动时入队一次整库核验。默认关闭，此时不扫描、不监听，只提供既有数据的读取与写回端点。 |
+| `--headless` | 无头按需服务模式（自动启用 `--watch`，缺省空闲回收 1800 秒），支持桌面壳启动时自动礼让交锁。 |
+| `--idle-timeout-secs <N>` | 无活动且无活跃写任务超过 `N` 秒后优雅停机并注销 `runtime.json`。 |
 
 stdout **只有一行**：`GUANLAN_ENDPOINT=http://127.0.0.1:<port>`。启动器与脚本靠它拿到权威端口。其余诊断都走 stderr，形如 `guanlan serve data_dir=… instance_id=… api_version=v1`。
 
@@ -74,7 +76,7 @@ guanlan storage <verify|export|diag|backups> --root <目录> [--out <路径>] [-
 ### `guanlan mcp`
 
 ```sh
-guanlan mcp [--endpoint <url>]
+guanlan mcp [--endpoint <url> | --workspace <auto|目录>] [--exact-root] [--no-auto-spawn] [--mode <readonly|collaborate|privileged>]
 ```
 
 MCP stdio 代理，见下文[MCP 接入](#mcp-接入)。
@@ -140,6 +142,9 @@ guanlan-desktop --unregister-context-menu
 %LOCALAPPDATA%\Guanlan\
   desktop.json                    桌面壳：最近工作区（至多 10 条）与呼出热键
   projects.json                   多项目表
+  runtime.json                    活跃服务注册表（endpoint / pid / mode / workspaces）
+  runtime.secret                  跨进程热挂载与无头礼让鉴权密钥
+  bin\                            桌面端维护的稳定 CLI shim 转发入口（guanlan.cmd）
   workspaces\<rootKey>\           每个工作区一份数据
     index.db                      SQLite 库，WAL 模式，伴随 index.db-wal 与 index.db-shm
     blobs\<哈希前两位>\<完整哈希>  按内容寻址的去重快照
@@ -159,10 +164,25 @@ guanlan-desktop --unregister-context-menu
 
 ## MCP 接入
 
-### 命令行方式
+### 零配置动态发现方式（推荐，适配 Worktree 与桌面端）
+
+桌面端启动时会在 `%LOCALAPPDATA%\Guanlan\bin\` 维护稳定的 CLI 转发入口。让 MCP 宿主（Orca / Claude Code / Codex / Cursor / ZCode / Antigravity）直接以 `--workspace auto` 启动代理，无需硬编码随机端口，且自动将 Git Worktree 归一到主仓库同一份历史：
+
+```json
+{
+  "mcpServers": {
+    "guanlan": {
+      "command": "C:\\Users\\<用户名>\\AppData\\Local\\Guanlan\\bin\\guanlan.cmd",
+      "args": ["mcp", "--workspace", "auto", "--mode", "collaborate"]
+    }
+  }
+}
+```
+
+### 命令行固定端口方式
 
 1. 以固定端口启动服务并启用初次扫描和后续监听，执行 `guanlan serve --root "<工作区目录>" --port 8787 --watch`。
-2. 让 MCP 宿主用 stdio 启动代理，并把端点告诉它：
+2. 让 MCP 宿主用 stdio 启动代理，并把本地回环端点告诉它：
 
    ```json
    {
@@ -176,13 +196,11 @@ guanlan-desktop --unregister-context-menu
    }
    ```
 
-3. `command` 要能被宿主找到：把 `guanlan.exe` 所在目录加入 PATH，或者写完整路径。
+3. `command` 要能被宿主找到：把 `guanlan.exe` 所在目录加入 PATH，或者写完整路径 / `bin\guanlan.cmd`。
 
 ### 一键写入
 
-`POST /api/v1/mcp/host-config` 会把上面这个条目合并写进宿主配置：`zcode` 与 `claude_code` 写工作区根的 `.mcp.json`，`cursor` 写 `.cursor/mcp.json`。请求体是 `{ host, endpoint?, dry_run, confirm }`：`dry_run` 为真只返回合并结果；落盘必须带 `confirm: true`。端点只接受 `127.0.0.1` 或 `localhost`。界面里的入口在「给智能体的上下文清单」抽屉。
-
-**桌面应用里一键写入的配置不会一直有效。** 桌面壳每次启动都把内嵌服务绑在随机端口上，写进配置的 `GUANLAN_ENDPOINT` 在应用下次启动后就过期；配置里的 `command` 又是不带路径的 `guanlan`，而安装包不修改 PATH。命令行方式用固定端口并自己配好 PATH，不受影响。
+`POST /api/v1/mcp/host-config` 会把条目合并写进宿主配置：`orca`、`claude_code`、`zcode`、`antigravity` 写 `.mcp.json`，`cursor` 写 `.cursor/mcp.json`，`codex` 写 `.codex/config.toml`。请求体是 `{ host, endpoint?, dry_run, confirm }`：`dry_run` 为真只返回合并结果；落盘必须带 `confirm: true` 并留 `.bak` 备份。未传 `endpoint` 时生成稳定入口与 `["mcp", "--workspace", "auto", "--mode", "collaborate"]`；显式传入 `endpoint` 时仅接受本地回环（`127.0.0.1`、`localhost`、`[::1]`）。
 
 ### 工具
 

@@ -47,6 +47,13 @@ pub struct ServeConfig {
     pub background_index: bool,
 }
 
+/// 服务扩展运行参数（供无头自启与桌面壳区分运行模式及空闲回收策略）。
+pub struct ServeOptions {
+    pub runtime_mode: runtime::registry::RuntimeMode,
+    pub idle_timeout_secs: Option<u64>,
+    pub projects_file: Option<PathBuf>,
+}
+
 /// 运行中的服务实例。句柄被 drop 或调用 [`Self::shutdown`] 前服务持续运行；
 /// 多项目运行时由 [`projects::ProjectHub`] 统一托管，停机/drop 时释放端口、写线程、监听任务与全部工作区锁。
 pub struct RunningService {
@@ -59,7 +66,8 @@ pub struct RunningService {
     /// 初始主工作区数据目录（index.db 与 blobs/ 所在）。
     pub data_dir: PathBuf,
     server: Option<tokio::task::JoinHandle<()>>,
-    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    lifecycle_task: Option<tokio::task::JoinHandle<()>>,
+    shutdown_tx: Option<tokio::sync::watch::Sender<bool>>,
     notices: runtime::NoticeHub,
     projects: Arc<projects::ProjectHub>,
 }
@@ -94,14 +102,22 @@ impl RunningService {
                 eprintln!("服务任务结束: {e}");
             }
         }
+        if let Some(handle) = self.lifecycle_task.take() {
+            handle.abort();
+        }
+        self.projects.shutdown_all().await;
+        let _ = runtime::registry::unregister_instance(&self.instance_id);
     }
 
     /// 优雅停机并释放全部项目的工作区锁、监听套接字、写线程、watcher 与 SSE 连接（切换/退出零泄漏）。
     pub async fn shutdown(mut self) {
+        if let Some(handle) = self.lifecycle_task.take() {
+            handle.abort();
+        }
         self.projects.signal_shutdown();
         self.notices.close();
         if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+            let _ = tx.send(true);
         }
         if let Some(mut server) = self.server.take() {
             if tokio::time::timeout(std::time::Duration::from_secs(2), &mut server)
@@ -113,20 +129,25 @@ impl RunningService {
             }
         }
         self.projects.shutdown_all().await;
+        let _ = runtime::registry::unregister_instance(&self.instance_id);
     }
 }
 
 impl Drop for RunningService {
     fn drop(&mut self) {
+        if let Some(handle) = self.lifecycle_task.take() {
+            handle.abort();
+        }
         self.projects.signal_shutdown();
         self.notices.close();
         if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+            let _ = tx.send(true);
         }
         if let Some(server) = self.server.take() {
             server.abort();
         }
         self.projects.shutdown_sync();
+        let _ = runtime::registry::unregister_instance(&self.instance_id);
     }
 }
 
@@ -143,6 +164,28 @@ pub async fn start_service_with_projects_file(
     cfg: ServeConfig,
     projects_file: Option<PathBuf>,
 ) -> Result<RunningService, GuanlanError> {
+    let runtime_mode = if cfg.cors_desktop {
+        runtime::registry::RuntimeMode::Desktop
+    } else {
+        runtime::registry::RuntimeMode::Serve
+    };
+    start_service_with_options(
+        cfg,
+        ServeOptions {
+            runtime_mode,
+            idle_timeout_secs: None,
+            projects_file,
+        },
+    )
+    .await
+}
+
+/// 带完整运行模式与空闲回收配置启动服务（供 `--headless` 无头自启与桌面壳调用）。
+pub async fn start_service_with_options(
+    cfg: ServeConfig,
+    opts: ServeOptions,
+) -> Result<RunningService, GuanlanError> {
+    let projects_file = opts.projects_file;
     let root = cfg.root;
     if !PathBuf::from(&root).is_dir() {
         return Err(GuanlanError::NotFound(format!(
@@ -259,6 +302,28 @@ pub async fn start_service_with_projects_file(
     )
     .await;
 
+    let endpoint = format!("http://{local}");
+    let started_at_ms = runtime::registry::now_epoch_ms_u64();
+    let (yield_tx, mut yield_rx) = tokio::sync::oneshot::channel::<()>();
+    let runtime_ctl = Arc::new(http::RuntimeControl {
+        mode: opts.runtime_mode,
+        endpoint: endpoint.clone(),
+        started_at_ms,
+        last_activity_ms: std::sync::atomic::AtomicU64::new(started_at_ms),
+        yield_tx: std::sync::Mutex::new(Some(yield_tx)),
+    });
+    let _ = runtime::registry::ensure_runtime_secret();
+    let _ =
+        runtime::registry::register_or_update_instance(runtime::registry::RuntimeInstanceEntry {
+            instance_id: instance_id.clone(),
+            pid: std::process::id(),
+            mode: opts.runtime_mode,
+            endpoint: endpoint.clone(),
+            started_at_ms,
+            heartbeat_at_ms: started_at_ms,
+            workspaces: project_hub.mounted_workspaces(),
+        });
+
     let state = http::AppState {
         exec: primary_exec,
         budget: Arc::new(http::ResponseBudget::from_env()),
@@ -269,6 +334,7 @@ pub async fn start_service_with_projects_file(
         notices: Some(notices.clone()),
         mounts: primary_mounts,
         projects: Some(Arc::clone(&project_hub)),
+        runtime_ctl: Some(Arc::clone(&runtime_ctl)),
     };
     let app = if cfg.cors_desktop {
         http::build_router_with_desktop_cors(state)
@@ -294,22 +360,83 @@ pub async fn start_service_with_projects_file(
         );
     }
 
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     let server = tokio::spawn(async move {
         let graceful = axum::serve(listener, app).with_graceful_shutdown(async move {
-            let _ = shutdown_rx.await;
+            while !*shutdown_rx.borrow() {
+                if shutdown_rx.changed().await.is_err() {
+                    break;
+                }
+            }
         });
         if let Err(e) = graceful.await {
             eprintln!("服务退出: {e}");
         }
     });
 
+    let lifecycle_task = {
+        let hub = Arc::clone(&project_hub);
+        let notices_bg = notices.clone();
+        let shutdown_tx_bg = shutdown_tx.clone();
+        let ctl_bg = Arc::clone(&runtime_ctl);
+        let instance_id_bg = instance_id.clone();
+        let jobs_bg = jobs.clone();
+        let idle_ms = opts.idle_timeout_secs.map(|s| s.saturating_mul(1000));
+        tokio::spawn(async move {
+            let mut ticker =
+                tokio::time::interval(std::time::Duration::from_secs(if idle_ms.is_some() {
+                    5
+                } else {
+                    30
+                }));
+            ticker.tick().await;
+            let mut last_hb_ms = started_at_ms;
+            loop {
+                tokio::select! {
+                    _ = &mut yield_rx => {
+                        hub.signal_shutdown();
+                        notices_bg.close();
+                        let _ = shutdown_tx_bg.send(true);
+                        break;
+                    }
+                    _ = ticker.tick() => {
+                        let now = runtime::registry::now_epoch_ms_u64();
+                        if now.saturating_sub(last_hb_ms) >= 30_000 {
+                            last_hb_ms = now;
+                            let _ = runtime::registry::register_or_update_instance(
+                                runtime::registry::RuntimeInstanceEntry {
+                                    instance_id: instance_id_bg.clone(),
+                                    pid: std::process::id(),
+                                    mode: ctl_bg.mode,
+                                    endpoint: ctl_bg.endpoint.clone(),
+                                    started_at_ms: ctl_bg.started_at_ms,
+                                    heartbeat_at_ms: now,
+                                    workspaces: hub.mounted_workspaces(),
+                                },
+                            );
+                        }
+                        if let Some(limit) = idle_ms {
+                            let last_act = ctl_bg.last_activity_ms.load(std::sync::atomic::Ordering::Relaxed);
+                            if now.saturating_sub(last_act) >= limit && !jobs_bg.has_active() {
+                                hub.signal_shutdown();
+                                notices_bg.close();
+                                let _ = shutdown_tx_bg.send(true);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    };
+
     Ok(RunningService {
-        endpoint: format!("http://{local}"),
+        endpoint,
         local_addr: local,
         instance_id,
         data_dir,
         server: Some(server),
+        lifecycle_task: Some(lifecycle_task),
         shutdown_tx: Some(shutdown_tx),
         notices,
         projects: project_hub,

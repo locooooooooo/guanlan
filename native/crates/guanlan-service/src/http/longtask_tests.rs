@@ -228,6 +228,7 @@ fn app_with_real_jobs(fixture: &Fixture, root: &str) -> axum::Router {
         dist: None,
         watcher: None,
         notices: Some(crate::runtime::NoticeHub::new()),
+        runtime_ctl: None,
     })
 }
 
@@ -350,6 +351,7 @@ fn app_for_readonly(fixture: &Fixture, root: &str) -> axum::Router {
         dist: None,
         watcher: None,
         notices: None,
+        runtime_ctl: None,
     })
 }
 
@@ -2162,6 +2164,7 @@ async fn a05_file_rename_move_trash_and_restore_roundtrip() {
         dist: None,
         watcher: None,
         notices: Some(crate::runtime::NoticeHub::new()),
+        runtime_ctl: None,
     });
 
     let (status, bad) = post_json(
@@ -2333,6 +2336,7 @@ async fn f01_context_capsule_preview_export_inspect_and_file_read() {
         dist: None,
         watcher: None,
         notices: Some(crate::runtime::NoticeHub::new()),
+        runtime_ctl: None,
     });
 
     let (status, err_json) = post_json(
@@ -2515,6 +2519,7 @@ async fn f02_storage_integrity_iron_law_gc_open_export_and_diagnostic_zip() {
         dist: None,
         watcher: None,
         notices: Some(crate::runtime::NoticeHub::new()),
+        runtime_ctl: None,
     });
 
     let (status, integ) = get(&app, "/api/v1/storage/integrity").await;
@@ -2619,4 +2624,66 @@ fn test_exec_config() -> super::query_exec::QueryConfig {
         exec_deadline: std::time::Duration::from_secs(10),
         max_waiters: 64,
     }
+}
+
+#[tokio::test]
+async fn e03_plus_five_hosts_and_antigravity_zero_port_and_codex_toml() {
+    let fixture = Fixture::new("e03_hosts_v2");
+    let root = fixture.root();
+    let _ws = fixture.workspace(&root);
+    let app = app_for_readonly(&fixture, &root);
+
+    let legacy = r#"{"mcpServers":{"other":{"command":"node"},"guanlan":{"command":"guanlan","args":["mcp"],"env":{"GUANLAN_ENDPOINT":"http://127.0.0.1:9999"}}}}"#;
+    std::fs::write(fixture.dir.join(".mcp.json"), legacy).expect("写旧 .mcp.json");
+
+    for host in ["orca", "claude_code", "zcode", "antigravity"] {
+        let (status, res) = post_json(
+            &app,
+            "/api/v1/mcp/host-config",
+            &format!(r#"{{"host":"{host}","dry_run":false,"confirm":true}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "host={host}: {res}");
+        assert_eq!(res["endpoint"], "auto");
+        assert_eq!(res["target_relative_path"], ".mcp.json");
+        let disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(fixture.dir.join(".mcp.json")).unwrap())
+                .unwrap();
+        assert_eq!(disk["mcpServers"]["other"]["command"], "node");
+        assert_eq!(
+            disk["mcpServers"]["guanlan"]["args"],
+            serde_json::json!(["mcp", "--workspace", "auto", "--mode", "collaborate"])
+        );
+        assert!(
+            disk["mcpServers"]["guanlan"].get("env").is_none(),
+            "无端口模式不应写入过期的 env.GUANLAN_ENDPOINT"
+        );
+    }
+    assert!(fixture.dir.join(".mcp.json.bak").is_file());
+
+    let codex_dir = fixture.dir.join(".codex");
+    std::fs::create_dir_all(&codex_dir).unwrap();
+    let old_toml = "model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"node\"\n\n[mcp_servers.guanlan]\ncommand = \"guanlan\"\nargs = [\"mcp\"]\n\n[mcp_servers.guanlan.env]\nGUANLAN_ENDPOINT = \"http://127.0.0.1:8888\"\n\n[notice]\nhide = true\n";
+    std::fs::write(codex_dir.join("config.toml"), old_toml).unwrap();
+
+    let (status, codex_res) = post_json(
+        &app,
+        "/api/v1/mcp/host-config",
+        r#"{"host":"codex","dry_run":false,"confirm":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{codex_res}");
+    assert_eq!(codex_res["target_relative_path"], ".codex/config.toml");
+    let toml_disk = std::fs::read_to_string(codex_dir.join("config.toml")).unwrap();
+    assert!(toml_disk.contains("[mcp_servers.other]"), "{toml_disk}");
+    assert!(toml_disk.contains("[notice]"), "{toml_disk}");
+    assert!(
+        toml_disk.contains(r#"args = ["mcp", "--workspace", "auto", "--mode", "collaborate"]"#),
+        "{toml_disk}"
+    );
+    assert!(
+        !toml_disk.contains("GUANLAN_ENDPOINT"),
+        "codex 合并后应清除陈旧 GUANLAN_ENDPOINT：{toml_disk}"
+    );
+    assert!(codex_dir.join("config.toml.bak").is_file());
 }

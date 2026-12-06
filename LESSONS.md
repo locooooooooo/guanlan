@@ -135,7 +135,6 @@
 
 - **需要维护者决定的：**
   - 发布标签只在后继提交上有绿色 CI 时能否验收，历史文字有两种口径。提交 `74128a6` 的代码规范写「标签所在提交」，同一提交的发布手册也接受「之后包含它的提交」。`09eca03` 明确了 CI 停用期间须在标签提交上跑本地全量门禁。后继提交的适用条件仍待统一。[发布判定](docs/subsystems/release-pipeline.md#发布判定)
-  - 桌面应用「一键配置 MCP」写入的宿主配置在应用下次启动后失效：桌面壳每次绑随机端口，配置里的命令 `guanlan` 又不在 `PATH` 上（安装包不改 `PATH`）。
   - 安装包里没有随附许可文件：`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。要不要随安装包带上、以什么形式带，由维护者定。安装包按 `embedBootstrapper` 内嵌了 WebView2 引导程序（微软的安装器，约 1.8 MB），它的再分发条款没有核实过。
   - GitHub 上的 `ci` 工作流已停用。它唯一一次运行（`main` 上）五个作业一个都没启动，失败注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式；恢复之前，验证以本地 `npm run gate -- --full` 为准（见[构建与发布](docs/subsystems/release-pipeline.md#ci)）。
 - **CI 工具链路径。** `ci.yml` 的 `rust-core` 和 `rust-desktop` 作业从 `native/` 运行 shell，但工具链解析步骤读取 `native/rust-toolchain.toml`。从作业目录执行已复现 `No such file or directory`。恢复远程 CI 时需修正这两步并确认实际选中的 Rust 版本。
@@ -143,7 +142,7 @@
 - **测试没有真正执行的：** 下面这个在 `npm run gate` 的运行记录里会被点名。CI 的 Rust 作业直接跑 `cargo test`，而 libtest 会截获通过的测试打印的内容，日志里看不到它。
   - `identity_vectors_from_fixture` 在干净 checkout 上跳过，因为 CI 的 Rust 作业不生成夹具。
 - **测试没有隔离真实环境的：** Rust 测试自身不设数据目录，直接跑 `cargo test --workspace` 会写进已安装的观澜正在用的数据目录。`npm run gate` 替 Rust 步骤设好了临时的 `GUANLAN_DATA_DIR`，所以经由门禁跑是安全的；测试代码本身还没有改。
-- **行为待核实的（只读了代码，没有运行验证）：** MCP 代理的 `resolve_endpoint` 不校验回环地址；索引写线程上除了解析器之外没有 panic 兜底，一处 panic 会让线程退出，之后的任务全部失败；查询的执行超时与取消可能以 500 而不是 503 返回；`guanlan scan` 先打开可写库、后取工作区锁。
+- **行为待核实的（只读了代码，没有运行验证）：** 索引写线程上除了解析器之外没有 panic 兜底，一处 panic 会让线程退出，之后的任务全部失败；查询的执行超时与取消可能以 500 而不是 503 返回；`guanlan scan` 先打开可写库、后取工作区锁。
 - **仓库卫生：**
   - `npm run build` 的偶发崩溃（`@tailwindcss/oxide` 4.3.4 的 `boundary.rs`）。`npm run gate` 只对它自动重试一次，根因没有查。
   - 测试在系统临时目录里留下目录，从不清理。Rust 测试的 `guanlan-core-*`、`guanlan-svc-*` 一类（六个文件、十五处），以及 Node 测试 `test/v04-events-query.test.ts`，它每次运行留下 5 个 `guanlan-evq-*`。建立这套规范时，本机 `%TEMP%` 里有 22565 个 `guanlan-*` 目录、58498 个文件、约 4.8 GB。

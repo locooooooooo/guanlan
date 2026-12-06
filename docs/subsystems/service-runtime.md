@@ -16,7 +16,9 @@
 | 标准输出约定 | `run_serve` 只向 stdout 打一行 `GUANLAN_ENDPOINT=http://127.0.0.1:<port>`，其余诊断全走 stderr。启动器与 MCP 代理都靠这一行拿到权威端口。 | [`main.rs`](../../native/crates/guanlan-service/src/main.rs) |
 | 实例身份 | `generate_instance_id` 由 pid、纳秒时钟、端口与根目录派生出 `inst_` 加 16 位十六进制。 | [`runtime/mod.rs`](../../native/crates/guanlan-service/src/runtime/mod.rs) |
 | 静态资源 | `resolve_dist_dir` 取 `GUANLAN_DIST_DIR` 或可执行文件同级的 `dist/`；目录存在才挂载，否则非 `/api` 路径返回 404 包络。 | [`runtime/mod.rs`](../../native/crates/guanlan-service/src/runtime/mod.rs)、[`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
-| 多项目并存 | `ProjectHub` 管理多个 `ProjectRuntime`，每个项目有自己的数据目录、锁、写线程与连接池。项目表在 `projects.json`（`default_projects_file_path`）。 | [`projects.rs`](../../native/crates/guanlan-service/src/projects.rs) |
+| 多项目并存 | `ProjectHub` 管理多个 `ProjectRuntime`，每个项目有自己的数据目录、锁、写线程与连接池。项目表在 `projects.json`（`default_projects_file_path`）；支持经 `ensure_mounted` 热挂载且不切换 UI 激活项。 | [`projects.rs`](../../native/crates/guanlan-service/src/projects.rs) |
+| 运行时注册表 | `runtime.json` 登记活跃实例 `endpoint`、`pid`、`mode` 与托管 `root_key` 清单，伴随 `runtime.secret`、30s 心跳、死进程自洁、无头空闲回收（`--idle-timeout-secs`）与 `yield-headless` 平滑礼让。 | [`runtime/registry.rs`](../../native/crates/guanlan-service/src/runtime/registry.rs) |
+| 跨项目隔离路由 | `scope_root_key_middleware` 读取 `X-Guanlan-Root-Key` 精确路由至对应 `ProjectRuntime` 而不改动 UI 激活项目；未挂载显式返回 `404 WORKSPACE_NOT_MOUNTED`。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 | 目录清单缓存 | `FolderInventoryCache` 把整树目录枚举挪出只读查询：按根路径缓存（`GUANLAN_FOLDER_CACHE_MS`，默认 3 秒），文件夹增删改移成功后主动失效；本次有目录读不到时保留上一次成功结果。项目树、跨项目总览与 `/folders` 都读这份缓存。 | [`folders.rs`](../../native/crates/guanlan-service/src/folders.rs) |
 | 只读挂载 | `MountRegistry` 以只读方式打开参考工作区，状态在主区数据目录的 `mounts.json`。 | [`mounts.rs`](../../native/crates/guanlan-service/src/mounts.rs) |
 | 桌面壳跨源 | `build_router_with_desktop_cors` 只为 `tauri.localhost` 与本机开发端口放行 CORS。CLI 模式用 `build_router`。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
@@ -26,7 +28,7 @@
 
 ### 启动
 
-`guanlan serve --root <目录> [--port N] [--watch]` 进入 `run_serve`，以 `cors_desktop: false`、`background_index: watch` 调用启动流程。桌面壳以 `cors_desktop: true`、`background_index: true` 调用同一个函数。
+`guanlan serve --root <目录> [--port N] [--watch] [--headless] [--idle-timeout-secs N]` 进入 `run_serve`，以 `cors_desktop: false`、`background_index: watch` 调用 `start_service_with_options`。`--headless` 启用无头按需自启模式（默认开启 `watch` 与 1800 秒空闲自动退出）。桌面壳以 `cors_desktop: true`、`background_index: true` 调用同一套启动编排。
 
 1. 校验 `--root` 是目录，否则 `NOT_FOUND`。
 2. 解析数据目录；对主区根做 `normalize_mount_root`，作为挂载互斥的基准。
@@ -37,6 +39,7 @@
 7. 绑定 `127.0.0.1`，再由实际端口生成实例身份。
 8. 装配 `AppState` 与路由。
 9. 仅当 `background_index` 为真：启动 watcher，先把上一轮遗留的 queued / running 任务重新入队（`recover_from_job_runs`），再入队一次 `VerifyAll`。为假时不扫描、不监听，只提供既有数据的读取与写回端点。
+10. 绑定端口后立即确保 `runtime.secret` 就位并将自身条目登记进 `runtime.json`，同时启动每 30 秒刷新心跳的协调任务（带 `--idle-timeout-secs` 时一并监管空闲回收及 `/api/v1/runtime/yield-headless` 平滑礼让信号）；停机或退出时注销实例并释放全部工作区锁。
 
 CLI 最后打印端点行并 `join`。桌面壳持有 `RunningService`，切换或退出时调用 `shutdown`。
 
@@ -85,7 +88,9 @@ CLI 最后打印端点行并 `join`。桌面壳持有 `RunningService`，切换�
 
 ```sh
 cd native
-cargo test --locked -p guanlan-service --lib -- lifecycle_tests runtime::tests
+cargo test --locked -p guanlan-service --lib -- lifecycle_tests runtime::tests runtime::registry::tests
+cargo test --locked -p guanlan-service --lib -- x_guanlan_root_key_isolates_projects_without_switching_ui_active
+cargo test --locked -p guanlan-service --test ma01_ma02_runtime_worktree
 cargo test --locked -p guanlan-service --lib -- shutdown_aborts_in_flight_large_verify_all_promptly
 cargo test --locked -p guanlan-service --lib -- bounded_executor_saturates_deterministically cancel_releases_capacity_promptly panicking_query_is_contained_and_pool_recovers generation_cached_for_error_envelope_on_first_request
 cargo test --locked -p guanlan-service --lib -- response_budget

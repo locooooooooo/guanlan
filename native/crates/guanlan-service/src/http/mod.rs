@@ -52,7 +52,7 @@ use guanlan_core::dto::{
     IndexJobRequest, IndexJobStatusResponse, JobAccepted, MountAccepted, MountListResponse,
     MountedFilesResponse, ProposalAccepted, RelationsResponse, ResolveAccepted,
     ResumeContextResponse, ReviewBoardResponse, StateOverviewResponse, StatementsResponse,
-    StatusResponse, StorageStatsResponse, TasksResponse, UpdateStoragePolicyResponse,
+    StorageStatsResponse, TasksResponse, UpdateStoragePolicyResponse,
 };
 use guanlan_core::error::GuanlanError;
 use guanlan_core::index::collector;
@@ -69,6 +69,23 @@ use crate::index_jobs::{BatchFileOpCommand, FileOpCommand, FolderOpCommand, JobK
 pub use query_exec::QueryExecutor;
 pub use response_budget::ResponseBudget;
 
+/// 运行时控制状态：记录实例模式、最近活动时间及无头礼让停机触发器。
+pub struct RuntimeControl {
+    pub mode: crate::runtime::registry::RuntimeMode,
+    pub endpoint: String,
+    pub started_at_ms: u64,
+    pub last_activity_ms: std::sync::atomic::AtomicU64,
+    pub yield_tx: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+tokio::task_local! {
+    static REQUEST_ROOT_KEY: Option<String>;
+}
+
+fn current_request_root_key() -> Option<String> {
+    REQUEST_ROOT_KEY.try_with(|v| v.clone()).ok().flatten()
+}
+
 /// 应用状态：有界查询执行器（连接池）+ 实例身份 + dist 目录（None=不挂静态资源）
 #[derive(Clone)]
 pub struct AppState {
@@ -83,11 +100,17 @@ pub struct AppState {
     pub(crate) notices: Option<crate::runtime::NoticeHub>,
     pub(crate) mounts: Arc<crate::mounts::MountRegistry>,
     pub(crate) projects: Option<Arc<crate::projects::ProjectHub>>,
+    pub(crate) runtime_ctl: Option<Arc<RuntimeControl>>,
 }
 
 impl AppState {
     pub(crate) fn active_exec(&self) -> Arc<QueryExecutor> {
         if let Some(hub) = &self.projects {
+            if let Some(rk) = current_request_root_key() {
+                if let Ok((rt, _)) = hub.get_runtime(&rk) {
+                    return Arc::clone(&rt.exec);
+                }
+            }
             if let Some(rt) = hub.active_runtime() {
                 return Arc::clone(&rt.exec);
             }
@@ -97,6 +120,11 @@ impl AppState {
 
     pub(crate) fn active_jobs(&self) -> crate::index_jobs::IndexJobManager {
         if let Some(hub) = &self.projects {
+            if let Some(rk) = current_request_root_key() {
+                if let Ok((rt, _)) = hub.get_runtime(&rk) {
+                    return rt.jobs.clone();
+                }
+            }
             if let Some(rt) = hub.active_runtime() {
                 return rt.jobs.clone();
             }
@@ -106,6 +134,11 @@ impl AppState {
 
     pub(crate) fn active_watcher(&self) -> Option<crate::watcher::WatcherHandle> {
         if let Some(hub) = &self.projects {
+            if let Some(rk) = current_request_root_key() {
+                if let Ok((rt, _)) = hub.get_runtime(&rk) {
+                    return rt.watcher.clone();
+                }
+            }
             if let Some(rt) = hub.active_runtime() {
                 return rt.watcher.clone();
             }
@@ -115,6 +148,11 @@ impl AppState {
 
     pub(crate) fn active_mounts(&self) -> Arc<crate::mounts::MountRegistry> {
         if let Some(hub) = &self.projects {
+            if let Some(rk) = current_request_root_key() {
+                if let Ok((rt, _)) = hub.get_runtime(&rk) {
+                    return Arc::clone(&rt.mounts);
+                }
+            }
             if let Some(rt) = hub.active_runtime() {
                 return Arc::clone(&rt.mounts);
             }
@@ -124,7 +162,12 @@ impl AppState {
 
     pub(crate) fn require_active_writable(&self) -> Result<(), ApiError> {
         if let Some(hub) = &self.projects {
-            if hub.is_active_readonly() {
+            let readonly = if let Some(rk) = current_request_root_key() {
+                hub.get_runtime(&rk).map(|(_, ro)| ro).unwrap_or(false)
+            } else {
+                hub.is_active_readonly()
+            };
+            if readonly {
                 return Err(ApiError::with_generation(
                     GuanlanError::CrossWorkspaceForbidden(
                         "当前项目已开启只读归档保护，禁止写入/重命名/移动/回收站操作（可在项目菜单关闭只读保护）"
@@ -330,6 +373,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/mounts/{mount_id}/files", get(mounts_files))
         .route("/api/v1/search/cross", get(search_cross))
         .route("/api/v1/graph", get(graph))
+        .route(
+            "/api/v1/workspaces/ensure-mounted",
+            post(workspaces_ensure_mounted),
+        )
+        .route(
+            "/api/v1/runtime/yield-headless",
+            post(runtime_yield_headless),
+        )
         .merge(projects_api::projects_routes());
 
     let dist = state.dist.clone();
@@ -360,7 +411,71 @@ pub fn build_router(state: AppState) -> Router {
         }
         _ => api.fallback(fallback_not_found),
     };
-    router.with_state(state)
+    router
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            scope_root_key_middleware,
+        ))
+        .with_state(state)
+}
+
+async fn scope_root_key_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Some(ctl) = &state.runtime_ctl {
+        ctl.last_activity_ms.store(
+            crate::runtime::registry::now_epoch_ms_u64(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    let path = req.uri().path();
+    let is_control_route =
+        path == "/api/v1/workspaces/ensure-mounted" || path == "/api/v1/runtime/yield-headless";
+    if is_control_route {
+        return next.run(req).await;
+    }
+    let raw_key = req
+        .headers()
+        .get("x-guanlan-root-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let Some(rk) = raw_key else {
+        return next.run(req).await;
+    };
+    if rk.len() != 16 || !rk.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return ApiError::from(GuanlanError::BadRequest(format!(
+            "X-Guanlan-Root-Key 格式无效，期望 16 位十六进制：{rk}"
+        )))
+        .into_response();
+    }
+    if let Some(hub) = &state.projects {
+        if hub.get_runtime(&rk).is_err() {
+            return ApiError::from(GuanlanError::NotFound(format!(
+                "WORKSPACE_NOT_MOUNTED: 工作区 {rk} 未在当前实例挂载"
+            )))
+            .into_response();
+        }
+    } else {
+        let primary_key = state
+            .exec
+            .run(|store| Ok(store.workspace()?.root_key.clone()))
+            .await;
+        match primary_key {
+            Ok(actual) if actual == rk => {}
+            Ok(_) => {
+                return ApiError::from(GuanlanError::NotFound(format!(
+                    "WORKSPACE_NOT_MOUNTED: 工作区 {rk} 未在当前实例挂载"
+                )))
+                .into_response();
+            }
+            Err(err) => return ApiError::from(err).into_response(),
+        }
+    }
+    REQUEST_ROOT_KEY.scope(Some(rk), next.run(req)).await
 }
 
 async fn fallback_not_found(State(state): State<AppState>) -> ApiError {
@@ -503,7 +618,7 @@ async fn bootstrap(
     Ok(Json(resp))
 }
 
-async fn status(State(state): State<AppState>) -> Result<Json<StatusResponse>, ApiError> {
+async fn status(State(state): State<AppState>) -> Result<Response, ApiError> {
     let mut resp = run_query(&state, application::status).await?;
     resp.instance_id = state.instance_id.clone();
     let active = state.active_jobs().active_jobs();
@@ -537,7 +652,100 @@ async fn status(State(state): State<AppState>) -> Result<Json<StatusResponse>, A
             };
         }
     }
-    Ok(Json(resp))
+    let mut response = Json(resp).into_response();
+    response.headers_mut().insert(
+        header::HeaderName::from_static("x-guanlan-service"),
+        HeaderValue::from_static("1"),
+    );
+    if let Ok(pid_val) = HeaderValue::from_str(&std::process::id().to_string()) {
+        response
+            .headers_mut()
+            .insert(header::HeaderName::from_static("x-guanlan-pid"), pid_val);
+    }
+    Ok(response)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct EnsureMountedBody {
+    root_path: String,
+}
+
+async fn workspaces_ensure_mounted(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<EnsureMountedBody>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let secret = headers
+        .get("x-guanlan-runtime-secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !crate::runtime::registry::verify_runtime_secret(secret) {
+        return Err(ApiError::from(GuanlanError::CrossWorkspaceForbidden(
+            "RUNTIME_SECRET_INVALID: 缺少或无效的 X-Guanlan-Runtime-Secret".to_owned(),
+        )));
+    }
+    let Json(req) = body.map_err(|rejection| {
+        ApiError::from(GuanlanError::BadRequest(format!(
+            "请求体不是合法 JSON：{rejection}"
+        )))
+    })?;
+    let Some(hub) = &state.projects else {
+        return Err(ApiError::from(GuanlanError::NotImplemented(
+            "当前服务未启用多项目并存中枢",
+        )));
+    };
+    let (root_key, already_mounted) = hub.ensure_mounted(&req.root_path).await?;
+    if let Some(ctl) = &state.runtime_ctl {
+        let _ = crate::runtime::registry::register_or_update_instance(
+            crate::runtime::registry::RuntimeInstanceEntry {
+                instance_id: state.instance_id.clone(),
+                pid: std::process::id(),
+                mode: ctl.mode,
+                endpoint: ctl.endpoint.clone(),
+                started_at_ms: ctl.started_at_ms,
+                heartbeat_at_ms: crate::runtime::registry::now_epoch_ms_u64(),
+                workspaces: hub.mounted_workspaces(),
+            },
+        );
+    }
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "root_key": root_key,
+        "already_mounted": already_mounted,
+    })))
+}
+
+async fn runtime_yield_headless(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let secret = headers
+        .get("x-guanlan-runtime-secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !crate::runtime::registry::verify_runtime_secret(secret) {
+        return Err(ApiError::from(GuanlanError::CrossWorkspaceForbidden(
+            "RUNTIME_SECRET_INVALID: 缺少或无效的 X-Guanlan-Runtime-Secret".to_owned(),
+        )));
+    }
+    let Some(ctl) = &state.runtime_ctl else {
+        return Err(ApiError::from(GuanlanError::Conflict(
+            "当前实例不是可礼让的后台无头服务".to_owned(),
+        )));
+    };
+    if ctl.mode != crate::runtime::registry::RuntimeMode::HeadlessServe {
+        return Err(ApiError::from(GuanlanError::Conflict(
+            "当前实例不是 headless_serve 模式，拒绝礼让退出".to_owned(),
+        )));
+    }
+    if let Some(tx) = ctl.yield_tx.lock().expect("礼让信号锁").take() {
+        let _ = tx.send(());
+    }
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "yielding": true,
+        "instance_id": state.instance_id,
+    })))
 }
 
 async fn storage_stats(
@@ -2452,46 +2660,41 @@ struct McpHostConfigResponse {
     config_json: String,
 }
 
-fn validate_loopback_mcp_endpoint(raw: Option<&str>) -> Result<String, GuanlanError> {
-    let endpoint = raw
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("http://127.0.0.1:39120")
-        .trim_end_matches('/')
-        .to_owned();
-    let Some(rest) = endpoint.strip_prefix("http://") else {
-        return Err(GuanlanError::BadRequest(format!(
-            "MCP 端点仅允许本地回环 http://127.0.0.1:<port> 或 http://localhost:<port>，收到「{endpoint}」"
-        )));
+fn validate_loopback_mcp_endpoint(raw: Option<&str>) -> Result<Option<String>, GuanlanError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
     };
-    let Some((host, port)) = rest.rsplit_once(':') else {
-        return Err(GuanlanError::BadRequest(format!(
-            "MCP 端点缺少端口号：{endpoint}"
-        )));
-    };
-    if !matches!(host, "127.0.0.1" | "localhost") || port.parse::<u16>().is_err() {
-        return Err(GuanlanError::BadRequest(format!(
-            "MCP 端点仅允许本地回环地址（127.0.0.1 / localhost）与有效端口，收到「{endpoint}」"
-        )));
-    }
-    Ok(endpoint)
+    let (normalized, _, _) = crate::runtime::registry::is_loopback_http_endpoint(trimmed)?;
+    Ok(Some(normalized))
 }
 
 fn host_target_relative_path(host: &str) -> Result<&'static str, GuanlanError> {
     match host {
-        "zcode" | "claude_code" => Ok(".mcp.json"),
+        "zcode" | "claude_code" | "orca" | "antigravity" => Ok(".mcp.json"),
         "cursor" => Ok(".cursor/mcp.json"),
+        "codex" => Ok(".codex/config.toml"),
         other => Err(GuanlanError::BadRequest(format!(
-            "不支持的宿主「{other}」（仅支持 zcode | claude_code | cursor）"
+            "不支持的宿主「{other}」（支持 orca | claude_code | codex | cursor | zcode | antigravity）"
         ))),
+    }
+}
+
+fn resolve_host_command(explicit_endpoint: Option<&str>) -> String {
+    if explicit_endpoint.is_some() {
+        return "guanlan".to_owned();
+    }
+    match crate::runtime::registry::ensure_stable_cli_shim(None) {
+        Ok(shim) => shim.to_string_lossy().into_owned(),
+        Err(_) => "guanlan".to_owned(),
     }
 }
 
 fn merge_host_mcp_config_json(
     existing_raw: Option<&str>,
     host: &str,
-    endpoint: &str,
+    endpoint: Option<&str>,
 ) -> Result<(String, bool), GuanlanError> {
+    let command = resolve_host_command(endpoint);
     let mut root_obj = match existing_raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
             Ok(serde_json::Value::Object(map)) => (map, true),
@@ -2517,28 +2720,109 @@ fn merge_host_mcp_config_json(
             "现有宿主配置中的 mcpServers 不是对象，已安全中止".to_owned(),
         ));
     };
-    let entry = if host == "claude_code" {
+    let entry = if let Some(ep) = endpoint {
+        if host == "claude_code" {
+            serde_json::json!({
+                "type": "stdio",
+                "command": command,
+                "args": ["mcp"],
+                "env": {
+                    "GUANLAN_ENDPOINT": ep,
+                }
+            })
+        } else {
+            serde_json::json!({
+                "command": command,
+                "args": ["mcp"],
+                "env": {
+                    "GUANLAN_ENDPOINT": ep,
+                }
+            })
+        }
+    } else if host == "claude_code" {
         serde_json::json!({
             "type": "stdio",
-            "command": "guanlan",
-            "args": ["mcp"],
-            "env": {
-                "GUANLAN_ENDPOINT": endpoint,
-            }
+            "command": command,
+            "args": ["mcp", "--workspace", "auto", "--mode", "collaborate"],
         })
     } else {
         serde_json::json!({
-            "command": "guanlan",
-            "args": ["mcp"],
-            "env": {
-                "GUANLAN_ENDPOINT": endpoint,
-            }
+            "command": command,
+            "args": ["mcp", "--workspace", "auto", "--mode", "collaborate"],
         })
     };
     servers_map.insert("guanlan".to_owned(), entry);
     let formatted = serde_json::to_string_pretty(&serde_json::Value::Object(root_obj.0))
         .map_err(|e| GuanlanError::Internal(format!("序列化宿主配置失败：{e}")))?;
     Ok((format!("{formatted}\n"), root_obj.1))
+}
+
+fn toml_escape_basic(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn merge_codex_mcp_config_toml(
+    existing_raw: Option<&str>,
+    endpoint: Option<&str>,
+) -> Result<(String, bool), GuanlanError> {
+    let command = resolve_host_command(endpoint);
+    let mut kept_lines: Vec<String> = Vec::new();
+    let mut merged_existing = false;
+    if let Some(raw) = existing_raw.map(str::trim).filter(|s| !s.is_empty()) {
+        merged_existing = true;
+        let mut skipping_guanlan = false;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                if !trimmed.ends_with(']') {
+                    return Err(GuanlanError::Conflict(
+                        "现有 .codex/config.toml 节头未闭合，已安全中止以避免覆写损坏".to_owned(),
+                    ));
+                }
+                let section = trimmed[1..trimmed.len() - 1].trim();
+                skipping_guanlan =
+                    section == "mcp_servers.guanlan" || section.starts_with("mcp_servers.guanlan.");
+                if !skipping_guanlan {
+                    kept_lines.push(line.to_owned());
+                }
+                continue;
+            }
+            if !skipping_guanlan {
+                kept_lines.push(line.to_owned());
+            }
+        }
+    }
+    while kept_lines.last().is_some_and(|l| l.trim().is_empty()) {
+        kept_lines.pop();
+    }
+    let mut out = if kept_lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n\n", kept_lines.join("\n"))
+    };
+    out.push_str("[mcp_servers.guanlan]\n");
+    out.push_str(&format!("command = \"{}\"\n", toml_escape_basic(&command)));
+    if let Some(ep) = endpoint {
+        out.push_str("args = [\"mcp\"]\n\n[mcp_servers.guanlan.env]\n");
+        out.push_str(&format!(
+            "GUANLAN_ENDPOINT = \"{}\"\n",
+            toml_escape_basic(ep)
+        ));
+    } else {
+        out.push_str("args = [\"mcp\", \"--workspace\", \"auto\", \"--mode\", \"collaborate\"]\n");
+    }
+    Ok((out, merged_existing))
 }
 
 async fn mcp_host_config(
@@ -2570,15 +2854,24 @@ async fn mcp_host_config(
     } else {
         None
     };
-    let (config_json, merged_existing) =
-        merge_host_mcp_config_json(existing_raw.as_deref(), &host, &endpoint)?;
+    let (config_json, merged_existing) = if host == "codex" {
+        merge_codex_mcp_config_toml(existing_raw.as_deref(), endpoint.as_deref())?
+    } else {
+        merge_host_mcp_config_json(existing_raw.as_deref(), &host, endpoint.as_deref())?
+    };
     if !request.dry_run {
         if let Some(parent) = target_abs.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 ApiError::from(GuanlanError::Internal(format!("创建宿主配置目录失败：{e}")))
             })?;
         }
-        let tmp_path = target_abs.with_extension("json.guanlan.tmp");
+        if let Some(old_bytes) = existing_raw.as_ref() {
+            let bak_path = PathBuf::from(format!("{}.bak", target_abs.display()));
+            std::fs::write(&bak_path, old_bytes.as_bytes()).map_err(|e| {
+                ApiError::from(GuanlanError::Internal(format!("写入宿主配置备份失败：{e}")))
+            })?;
+        }
+        let tmp_path = PathBuf::from(format!("{}.guanlan.tmp", target_abs.display()));
         std::fs::write(&tmp_path, config_json.as_bytes()).map_err(|e| {
             ApiError::from(GuanlanError::Internal(format!(
                 "写入宿主配置临时文件失败：{e}"
@@ -2594,7 +2887,7 @@ async fn mcp_host_config(
         host,
         target_relative_path: rel_path.to_owned(),
         target_absolute_path: target_abs.to_string_lossy().into_owned(),
-        endpoint,
+        endpoint: endpoint.unwrap_or_else(|| "auto".to_owned()),
         merged_existing,
         written: !request.dry_run,
         config_json,

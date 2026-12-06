@@ -14,9 +14,9 @@
 //!   手动补扫，以及与旧 Node 管线的写入对拍脚本（两侧同一套语义）。
 
 use guanlan_core::error::GuanlanError;
-use guanlan_service::{RunningService, ServeConfig};
+use guanlan_service::{RunningService, ServeConfig, ServeOptions};
 
-const USAGE: &str = "用法:\n  guanlan serve --root <目录> [--port N] [--watch]\n  guanlan scan --root <目录> [--initiative-dir <名>...]\n  guanlan audit --root <目录> [--json]\n  guanlan capsule inspect <胶囊目录> [--json]\n  guanlan storage <verify|export|diag|backups> --root <目录> [--out <路径>] [--json]\n  guanlan mcp";
+const USAGE: &str = "用法:\n  guanlan serve --root <目录> [--port N] [--watch] [--headless] [--idle-timeout-secs N]\n  guanlan scan --root <目录> [--initiative-dir <名>...]\n  guanlan audit --root <目录> [--json]\n  guanlan capsule inspect <胶囊目录> [--json]\n  guanlan storage <verify|export|diag|backups> --root <目录> [--out <路径>] [--json]\n  guanlan mcp [--endpoint <url> | --workspace <auto|目录>] [--exact-root] [--no-auto-spawn] [--mode <readonly|collaborate|privileged>]";
 
 #[tokio::main]
 async fn main() {
@@ -428,6 +428,8 @@ async fn run_serve(args: &[String]) {
     let mut root: Option<String> = None;
     let mut port: u16 = 0;
     let mut watch = false;
+    let mut headless = false;
+    let mut idle_timeout_secs: Option<u64> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -436,6 +438,23 @@ async fn run_serve(args: &[String]) {
                 root = args.get(i).cloned();
             }
             "--watch" => watch = true,
+            "--headless" => {
+                headless = true;
+                watch = true;
+                if idle_timeout_secs.is_none() {
+                    idle_timeout_secs = Some(1800);
+                }
+            }
+            "--idle-timeout-secs" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse::<u64>().ok()) {
+                    Some(secs) if secs > 0 => idle_timeout_secs = Some(secs),
+                    _ => {
+                        eprintln!("--idle-timeout-secs 需要一个正整数\n{USAGE}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "--port" => {
                 i += 1;
                 match args.get(i).and_then(|v| v.parse::<u16>().ok()) {
@@ -462,12 +481,25 @@ async fn run_serve(args: &[String]) {
         }
     };
 
-    let service: RunningService = match guanlan_service::start_readonly_service(ServeConfig {
-        root,
-        port,
-        cors_desktop: false,
-        background_index: watch,
-    })
+    let runtime_mode = if headless {
+        guanlan_service::runtime::registry::RuntimeMode::HeadlessServe
+    } else {
+        guanlan_service::runtime::registry::RuntimeMode::Serve
+    };
+
+    let service: RunningService = match guanlan_service::start_service_with_options(
+        ServeConfig {
+            root,
+            port,
+            cors_desktop: false,
+            background_index: watch,
+        },
+        ServeOptions {
+            runtime_mode,
+            idle_timeout_secs,
+            projects_file: guanlan_service::projects::default_projects_file_path(),
+        },
+    )
     .await
     {
         Ok(s) => s,
