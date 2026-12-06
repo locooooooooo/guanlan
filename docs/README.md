@@ -44,7 +44,7 @@ MCP 宿主通过 stdio 启动代理。代理从索引读取指定版本，支持
 | --- | --- |
 | 安装、快速开始与公开说明 | [中文 README](../README.md) · [English README](../README.en.md) |
 | 命令参数、数据位置、排错或程序化接入 | [命令行](reference.md#命令行) · [数据目录](reference.md#数据目录) · [诊断](reference.md#诊断) · [MCP 接入](reference.md#mcp-接入) |
-| 功能由谁实现、经过哪些模块、失败时会怎样 | [十二个子系统及其源码入口](subsystems/README.md) |
+| 功能由谁实现、经过哪些模块、失败时会怎样 | [十三个子系统及其源码入口](subsystems/README.md) |
 | 数据如何落盘、身份是否兼容、查询返回哪些字段 | [存储契约](../native/docs/contract-storage.md) · [查询接口契约](../native/docs/contract-query-api.md) |
 | 开始改代码、选择验证范围、写提交说明 | [仓库工作约定](../AGENTS.md) · [验收标准](code-standards.md#验收标准) · [提交规范](code-standards.md#提交) |
 | 社区贡献如何评审，哪些问题还待处理 | [贡献指南](contributors.md) · [经验与回归证据](../LESSONS.md) · [待处理问题](../LESSONS.md#待处理) |

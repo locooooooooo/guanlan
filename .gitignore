@@ -22,3 +22,6 @@ native/testdata/identity-vectors.json
 
 # 视觉基线比对失败临时截图（visual-baseline.mjs compare --keep 生成）
 scripts/.visual-fail/
+
+# 录制测试产物（含工作区文件名与视频，不外发）
+reports/

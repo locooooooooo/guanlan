@@ -231,5 +231,8 @@ Windows 性能脚本使用 `native/target/release/guanlan.exe`。先在 `native/
 | 生成下两项共用的万级夹具 | `npx tsx scripts/seed-bench-volume.ts native/testdata/bench/workspace` |
 | 服务取数与索引 | `npx tsx scripts/bench-v1.ts --exe native/target/release/guanlan.exe` |
 | 检索延迟 | `npx tsx scripts/bench-search-v1.ts --exe native/target/release/guanlan.exe` |
+| 真实操作过程与每步结果（录制测试） | `npm run record -- --scenario home-morning-brief`（也可 `decision-resolve` / `daily-review`） |
 
 视觉对比需要生产版前端、release 服务和 Chrome 或 Edge。在根目录运行 `npm run build`，再运行 `node scripts/visual-baseline.mjs compare` 对照已提交镜头。`capture` 会重写基线图片，适用于确认外观后更新基线。
+
+录制测试同样需要 release 版 `guanlan.exe` 与 `dist/`。它默认在临时夹具上起服务与无头 Chrome，逐条执行场景断言并录制视频；产物落在 `reports/recordings/`（已忽略），不进可提交内容。时间轴、导出与保留策略见[录制测试](subsystems/recording-tests.md)。

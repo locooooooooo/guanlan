@@ -14,6 +14,8 @@
     "gate:full": "node scripts/gate.mjs --full",
     "preflight": "node scripts/release-preflight.mjs",
     "notices": "node scripts/gen-third-party-notices.mjs",
+    "record": "node scripts/recording-run.mjs",
+    "record:raw": "node scripts/recording-driver.mjs",
     "seed": "tsx scripts/seed-fixture.ts"
   },
   "dependencies": {
