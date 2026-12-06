@@ -862,6 +862,46 @@ pub fn write_clipboard_text_impl(text: &str) -> Result<BridgeActionOk, BridgeAct
     })
 }
 
+pub fn reveal_absolute_file(target: &Path) -> Result<(), String> {
+    let clean = strip_win_verbatim_prefix(target);
+    #[cfg(windows)]
+    return win_shell::reveal_path(&clean, false, 0);
+    #[cfg(not(windows))]
+    return unix_shell::reveal_path(&clean, false, 0);
+}
+
+pub fn open_in_external_editor(target: &Path) -> Result<(), String> {
+    let clean = strip_win_verbatim_prefix(target);
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args([
+                "shell32.dll,OpenAs_RunDLL",
+                clean.to_string_lossy().as_ref(),
+            ])
+            .spawn()
+            .map_err(|e| format!("无法打开系统选择程序对话框：{e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-t")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("无法唤起文本编辑器：{e}"))?;
+        Ok(())
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("无法唤起外部编辑器：{e}"))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

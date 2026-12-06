@@ -38,7 +38,7 @@
 
 ### 单文件阅读
 
-桌面壳传入单文件时，`App` 挂载 [OpenedFileReader](../../src/components/OpenedFileReader.tsx)。Markdown 复用工作台的块解析与排版，支持切换原文，文中的图片引用显示替代文字。超过 256 Ki 个 UTF-16 码元或 4000 行的 Markdown 全文按原文显示。文本支持 UTF-8 和带 BOM 的 UTF-16。图片在窗口内缩放，PDF 使用 WebView 的文档查看器。读取失败与空文件各自有明确提示。[桌面启动入口](desktop-shell.md#从资源管理器打开文件)
+桌面壳传入单文件时，`App` 挂载 [OpenedFileReader](../../src/components/OpenedFileReader.tsx)。Markdown 复用工作台的块解析与排版，并默认启用无衬线现代屏显纸面栈（`.qf-paper-prose`）、留白分段（去 H2 通栏横线）、48px 天头留白、4px 渐隐细轨与右缘微缩大纲（[QuickFileEdgeToc](../../src/components/quickfile/QuickFileEdgeToc.tsx)）。支持一体化无框 40px 顶栏（阅读态半隐退让、置顶 `Alt+T`、`Aa` 暖纸/纯白/夜航切换与字号记忆、匹配工作区时一键在主台打开）、小节悬停一键净拷纯文本（[quickFileMarkdown.ts](../../src/utils/quickFileMarkdown.ts)）、右下角全文/划选实时计字标尺、双击/`E` 原位轻改与 CAS 保存、外部改稿无感保位热刷新（左侧 3px 青蓝增量边线 + [QuickFileDiffView](../../src/components/quickfile/QuickFileDiffView.tsx)）、本地相对图片灯箱（网络外链图片仍不自动加载），以及同目录兄弟连读（[QuickFileSiblingDrawer](../../src/components/quickfile/QuickFileSiblingDrawer.tsx)，`Alt+←/→`、`Ctrl+P`）与 `Ctrl+F` 页内查找、`Esc` 分层关窗。超过 256 Ki 个 UTF-16 码元或 4000 行的 Markdown 全文按源码显示；文本支持 UTF-8 和带 BOM 的 UTF-16；图片在窗口内缩放，PDF 使用 WebView 的文档查看器；读取失败与空文件各自有明确提示。[桌面启动入口](desktop-shell.md#从资源管理器打开文件)
 
 ### 资产库概览
 

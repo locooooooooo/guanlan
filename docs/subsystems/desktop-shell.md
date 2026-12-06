@@ -30,9 +30,14 @@
 
 ### 从资源管理器打开文件
 
-双击已选观澜为默认应用的文件、选择「打开方式 → 观澜」或「使用观澜打开」都会把同一份文件交给桌面壳。文件命令带引号传递完整路径。`parse_open_target` 也接收位置参数与 `--open`。每次打开文件时，[单文件窗口](../../native/crates/guanlan-desktop/src/file_viewer.rs) 直接显示磁盘上的当前内容，已有工作台可以继续使用原项目。此路径独立于工作区配置、索引服务与全局热键。
+双击已选观澜为默认应用的文件、选择「打开方式 → 观澜」或「使用观澜打开」都会把同一份文件交给桌面壳。文件命令带引号传递完整路径。`parse_open_target` 也接收位置参数与 `--open`。每次打开文件时，[单文件窗口](../../native/crates/guanlan-desktop/src/file_viewer.rs) 直接显示磁盘上的当前内容，已有工作台可以继续使用原项目。此路径独立于工作区索引服务与全局热键。
 
-窗口只提供无路径参数的 `read_opened_file` 命令，目标由启动时的文件路径固定。文本限 4 MiB，PDF 与图片限 32 MiB。类型不支持、文件消失、读取失败或超限都会显示原因。具体格式见 `mime_type`，两种安装包的格式清单由桌面测试核对。[前端阅读行为](frontend-app.md#单文件阅读)
+单文件窗口采用无框一体化顶栏（`decorations(false)`），窗口尺寸与位置独立保存在 `desktop.json` 的 `quickFileWindowBounds`（默认 `840 × 780` 居中，并自动过滤最小化幽灵坐标与越界尺寸），绝不覆写主工作台几何。所有路径与写操作均受沙箱和护栏约束：
+
+- `read_opened_file`、`save_opened_file`（经 `save_file_with_cas` 做 CRLF 归一乐观并发比对 + 同目录 `.tmp` 原子落盘，外部修改时返回 `CONFLICT:` 不写任何字节）与 `read_opened_local_image`（严格沙箱在当前文件父目录内，仅允许相对路径本地图片）。
+- `list_opened_siblings` 与 `switch_opened_file` 只做父目录浅层 `.md` 枚举，拒绝 `..`/子目录穿越；`open_dropped_file` 仅放行由原生 `WindowEvent::DragDrop(Drop)` 登记的文件。
+- 后台 `guanlan-qf-watch` 线程以 300ms 轮询 + 120ms 防抖监听当前文件磁盘变更，吸收自身保存触发的指纹，外部修改时派发 `guanlan:opened-file-changed`；若路径落在 `desktop.json` 已登记工作区内，支持通过 `open_in_workspace` 拉起主工作台。
+- 文本限 4 MiB，PDF 与图片限 32 MiB。类型不支持、文件消失、读取失败或超限都会显示原因。具体格式见 `mime_type`，两种安装包的格式清单由桌面测试核对。[前端阅读行为](frontend-app.md#单文件阅读)
 
 ### 切换工作区
 
@@ -74,7 +79,7 @@
 - **保存回写是乐观并发的。** 磁盘内容与阅读时的原文不一致就返回 `CONFLICT`，不落任何字节，见[工作区写入](workspace-writes.md)。
 - **外部文件导入只写工作区内部**，禁止导入到隐藏的点目录，同名冲突自动改名。
 - **`desktop.json` 读不到或解析失败时按空配置起步**，不阻断启动。旧格式只有 `lastRoot` 一个键，向后兼容。
-- **Tauri 的能力清单是空的**（`capabilities.json` 为 `{}`）。工作台原生访问经上面这 15 个命令，单文件窗口单独注册读取命令。**更新器也走工作台的桥**：`tauri-plugin-updater` 只在 Rust 侧注册，网页不调用插件的命令，所以不需要 `updater:default` 权限。
+- **Tauri 的能力清单是空的**（`capabilities.json` 为 `{}`）。工作台原生访问经上面这 15 个命令，单文件窗口在 `file_viewer::run` 中单独注册受控命令（读取、CAS 原位保存、父目录沙箱本地图片读取、浅层同级切换、原生拖放切换、置顶/拖拽/窗口控制、剪贴板、系统打开方式与关联工作区拉起）。**更新器也走工作台的桥**：`tauri-plugin-updater` 只在 Rust 侧注册，网页不调用插件的命令，所以不需要 `updater:default` 权限。
 - **更新只在用户点「设置 → 关于观澜 → 检查更新」时发生**，没有启动时检查、没有后台轮询。`tauri.conf.json` 里有更新器公钥，`endpoints` 为空：生产包在更新源定下来之前显示「未配置更新源」，不联网。演练用的回环更新源由构建脚本的 `--updater-test-endpoint` 临时叠加，不写进仓库里的发布配置。签名私钥在仓库外，见[构建与发布](release-pipeline.md#自动更新)。
 - **`security.csp` 是 `null`**，没有配置内容安全策略。
 - **文件关联**通过 `OpenWithProgids` 添加观澜候选，用 `SystemFileAssociations` 注册支持格式的独立菜单。NSIS 写入当前用户（HKCU），MSI 写入整机（HKLM），卸载按各自的安装范围移除观澜项。默认应用由用户在系统中选择。文件夹菜单沿用当前用户的注册方式。

@@ -115,10 +115,53 @@ export type NativeDragDropEvent =
   | { kind: 'drop'; paths: string[]; x: number; y: number }
   | { kind: 'leave' };
 
+export interface OpenedSiblingFile {
+  name: string;
+  sizeBytes: number;
+  modifiedMs: number;
+  isCurrent: boolean;
+}
+
+export interface OpenedFileMatchedWorkspace {
+  root: string;
+  name: string;
+}
+
+export interface OpenedFileSwitchMeta {
+  name: string;
+  fullPath: string;
+  mimeType: string | null;
+  matchedWorkspace?: OpenedFileMatchedWorkspace | null;
+}
+
+export interface OpenedFileDropPayload {
+  path: string;
+  name: string;
+}
+
 export interface DesktopOpenedFile {
   name: string;
+  fullPath?: string;
   mimeType: string | null;
+  matchedWorkspace?: OpenedFileMatchedWorkspace | null;
   read: () => Promise<ArrayBuffer>;
+  save?: (
+    originalContent: string,
+    newContent: string
+  ) => Promise<{ saved: boolean; bytes: number }>;
+  readLocalImage?: (relPath: string) => Promise<ArrayBuffer>;
+  listSiblings?: () => Promise<OpenedSiblingFile[]>;
+  switchSibling?: (siblingName: string) => Promise<OpenedFileSwitchMeta>;
+  openDroppedFile?: (absPath: string) => Promise<OpenedFileSwitchMeta>;
+  setAlwaysOnTop?: (pinned: boolean) => Promise<boolean>;
+  startDrag?: () => Promise<void>;
+  minimizeWindow?: () => Promise<void>;
+  toggleMaximizeWindow?: () => Promise<boolean>;
+  closeWindow?: () => Promise<void>;
+  writeClipboardText?: (text: string) => Promise<void>;
+  openInExternalEditor?: () => Promise<void>;
+  revealInExplorer?: () => Promise<void>;
+  openInWorkspace?: () => Promise<void>;
 }
 
 interface GuanlanDesktopGlobals {
@@ -472,6 +515,36 @@ export async function installDesktopUpdate(): Promise<DesktopUpdateInstallOutcom
     const parsed = parseUpdaterError(err);
     return { ok: false, code: parsed.code, error: parsed.message };
   }
+}
+
+export function subscribeOpenedFileChanged(handler: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const listener = () => {
+    handler();
+  };
+  window.addEventListener('guanlan:opened-file-changed', listener);
+  return () => {
+    window.removeEventListener('guanlan:opened-file-changed', listener);
+  };
+}
+
+export function subscribeOpenedFileDrop(
+  handler: (payload: OpenedFileDropPayload) => void
+): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const listener = (rawEvent: Event) => {
+    const detail = (rawEvent as CustomEvent<OpenedFileDropPayload>).detail;
+    if (!detail || typeof detail.path !== 'string') return;
+    handler(detail);
+  };
+  window.addEventListener('guanlan:opened-file-drop', listener);
+  return () => {
+    window.removeEventListener('guanlan:opened-file-drop', listener);
+  };
 }
 
 /** 下载与安装进度（Rust 侧经 window.eval 派发的 CustomEvent）。 */

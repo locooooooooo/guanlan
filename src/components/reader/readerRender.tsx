@@ -61,6 +61,7 @@ function MarkdownImage({
   src,
   activeFile,
   files,
+  resolveLocalImage,
   block = false,
   width,
   height,
@@ -69,16 +70,22 @@ function MarkdownImage({
   src: string;
   activeFile?: FileRecord;
   files?: FileRecord[];
+  resolveLocalImage?: (src: string) => { url: string | null; missing?: boolean } | null;
   block?: boolean;
   width?: number;
   height?: number;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
-  const resolved = useMemo(
-    () => activeFile && files ? resolveMarkdownImage(src, activeFile, files) : null,
-    [src, activeFile, files]
-  );
+  const resolved = useMemo(() => {
+    if (activeFile && files) return resolveMarkdownImage(src, activeFile, files);
+    if (resolveLocalImage) {
+      const local = resolveLocalImage(src);
+      if (local && local.url) return { url: local.url, missing: false };
+      if (local && local.missing) return { url: '', missing: true };
+    }
+    return null;
+  }, [src, activeFile, files, resolveLocalImage]);
   if (!resolved) {
     return <span title={src} className="text-[color:var(--ink-soft)]">[图片：{alt || src}]</span>;
   }
@@ -289,11 +296,25 @@ interface ReaderRenderInputs {
   setDecisionFillValue: (slotKey: string, value: string) => void;
 }
 
+export interface QuickFileRenderOptions {
+  typography?: 'modern' | 'serif';
+  resolveLocalImage?: (src: string) => { url: string | null; missing?: boolean } | null;
+  onCopySection?: (headingLine: number, title: string) => void;
+  copiedSection?: { line: number; chars: number } | null;
+  changedBlockLines?: ReadonlySet<number>;
+  onDoubleClickLine?: (line: number) => void;
+}
+
 export function useReaderRender(
-  inputs: ReaderRenderInputs | Pick<ReaderRenderInputs, 'paperLightMode' | 'markdownLinkIndex'>
+  inputs:
+    | ReaderRenderInputs
+    | (Pick<ReaderRenderInputs, 'paperLightMode' | 'markdownLinkIndex'> & {
+        quickFile?: QuickFileRenderOptions;
+      })
 ) {
   const { paperLightMode, markdownLinkIndex } = inputs;
   const workspace = 'activeFile' in inputs ? inputs : undefined;
+  const quickFile = 'quickFile' in inputs ? inputs.quickFile : undefined;
   const {
     sourceLine, flashSourceLine, showLineNumbers, activeSectionId, activeFile, workspaceFiles,
     receiptState, receiptStorageKey, decisionFormItems, readingState,
@@ -352,6 +373,7 @@ export function useReaderRender(
             height={part.height}
             activeFile={activeFile}
             files={workspaceFiles}
+            resolveLocalImage={quickFile?.resolveLocalImage}
           />
         );
       } else if (part.target && workspace) {
@@ -418,7 +440,27 @@ export function useReaderRender(
     node: React.ReactNode,
     excerptForCopy?: string
   ) => {
-    if (!workspace) return <React.Fragment key={lineNum}>{node}</React.Fragment>;
+    if (!workspace) {
+      if (!quickFile) return <React.Fragment key={lineNum}>{node}</React.Fragment>;
+      const isChanged = Boolean(quickFile.changedBlockLines?.has(lineNum));
+      return (
+        <div
+          key={lineNum}
+          data-event-source-line={lineNum}
+          data-qf-changed-block={isChanged ? 'true' : undefined}
+          onDoubleClick={
+            quickFile.onDoubleClickLine ? () => quickFile.onDoubleClickLine?.(lineNum) : undefined
+          }
+          className={
+            isChanged
+              ? 'border-l-[3px] border-l-[color:var(--sem-iteration)] pl-3 -ml-3 rounded-r transition-colors'
+              : undefined
+          }
+        >
+          {node}
+        </div>
+      );
+    }
     const lineAnnotations = workspace.annotationsByLine.get(lineNum);
     const isAnchorLine = lineNum === sourceLine;
     return (
@@ -549,7 +591,32 @@ export function useReaderRender(
     return <div className="py-0.5">{nodes}</div>;
   };
 
+  const renderSectionCopyButton = (lineNum: number, title: string) => {
+    if (!quickFile?.onCopySection) return null;
+    const isCopied = quickFile.copiedSection?.line === lineNum;
+    return (
+      <button
+        type="button"
+        data-qf-copy-section={lineNum}
+        onClick={(e) => {
+          e.stopPropagation();
+          quickFile.onCopySection?.(lineNum, title);
+        }}
+        title={`复制「${title}」小节纯文本`}
+        className={`shrink-0 inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-none transition-opacity ${
+          isCopied
+            ? 'opacity-100 border-[color:var(--sem-memory)] bg-[color:color-mix(in_srgb,var(--sem-memory)_14%,transparent)] text-[color:var(--sem-memory-ink)]'
+            : 'opacity-0 group-hover/heading:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 border-[color:var(--glass-hairline)] bg-[color:var(--depth-1-bg)]/90 text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
+        }`}
+      >
+        {isCopied ? <Check className="size-3" /> : <Copy className="size-3" />}
+        <span>{isCopied ? `已复制 · ${quickFile.copiedSection?.chars ?? 0} 字` : '复制本节'}</span>
+      </button>
+    );
+  };
+
   const renderMarkdownBlock = (block: MarkdownBlock): React.ReactNode => {
+    const modernFont = quickFile?.typography === 'modern';
     switch (block.kind) {
       case 'code':
         return wrapLine(
@@ -640,21 +707,49 @@ export function useReaderRender(
           block.excerpt
         );
 
-      case 'h1':
-        return wrapLine(
-          block.line,
-          <h1 className="font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-tight mt-[34px] mb-[13px]">
+      case 'h1': {
+        const headingEl = (
+          <h1
+            className={
+              modernFont
+                ? 'text-[1.75em] leading-[1.32] font-semibold tracking-[-0.02em] mt-[0.2em] mb-[0.75em]'
+                : 'font-serif-claude text-[length:var(--text-display)] leading-[var(--lh-display)] font-bold tracking-tight mt-[34px] mb-[13px]'
+            }
+          >
             {block.title}
           </h1>
         );
+        return wrapLine(
+          block.line,
+          quickFile?.onCopySection ? (
+            <div className="group/heading flex items-baseline justify-between gap-3">
+              {headingEl}
+              {renderSectionCopyButton(block.line, block.title)}
+            </div>
+          ) : (
+            headingEl
+          )
+        );
+      }
 
       case 'h2': {
         const isHighlighted = activeSectionId === block.title;
+        const headingEl = (
+          <h2
+            className={
+              modernFont
+                ? 'text-[1.32em] leading-[1.38] font-semibold tracking-[-0.015em]'
+                : 'font-serif-claude text-[length:var(--text-title)] leading-[var(--lh-title)] font-semibold'
+            }
+          >
+            {block.title}
+          </h2>
+        );
         return wrapLine(
           block.line,
           <div
-            className={`flex items-center justify-between pt-8 pb-2 border-b ${
-              paperLightMode ? 'border-[#E3E0D8]' : 'border-[#383633]'
+            className={`group/heading flex items-baseline justify-between gap-3 ${
+              modernFont ? 'mt-[2.2em] mb-[0.6em]' : 'pt-8 pb-2'
             } ${
               isHighlighted
                 ? paperLightMode
@@ -663,41 +758,60 @@ export function useReaderRender(
                 : ''
             }`}
           >
-            <h2 className="font-serif-claude text-[length:var(--text-title)] leading-[var(--lh-title)] font-semibold">
-              {block.title}
-            </h2>
-            {workspace && <button
-              type="button"
-              onClick={() =>
-                workspace.onMarkReadHere(
-                  workspace.activeFile.file_id,
-                  workspace.currentRev.revision_id,
-                  block.title
-                )
-              }
-              className={`text-xs font-normal ${
-                paperLightMode
-                  ? 'text-[#5E5A52] hover:text-[#3A342C]'
-                  : 'text-[#A8A6A0] hover:text-[#E5B372]'
-              }`}
-            >
-              {readingState?.last_section_id === block.title
-                ? '已读到这里'
-                : '标记已读到这里'}
-            </button>}
+            {headingEl}
+            {quickFile?.onCopySection
+              ? renderSectionCopyButton(block.line, block.title)
+              : workspace && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      workspace.onMarkReadHere(
+                        workspace.activeFile.file_id,
+                        workspace.currentRev.revision_id,
+                        block.title
+                      )
+                    }
+                    className={`text-xs font-normal ${
+                      paperLightMode
+                        ? 'text-[#5E5A52] hover:text-[#3A342C]'
+                        : 'text-[#A8A6A0] hover:text-[#E5B372]'
+                    }`}
+                  >
+                    {readingState?.last_section_id === block.title
+                      ? '已读到这里'
+                      : '标记已读到这里'}
+                  </button>
+                )}
           </div>,
           block.excerpt
         );
       }
 
-      case 'h3':
+      case 'h3': {
+        const headingEl = (
+          <h3
+            className={
+              modernFont
+                ? 'text-[1.1em] leading-[1.45] font-semibold mt-[1.6em] mb-[0.45em]'
+                : 'font-serif-claude text-[18px] font-semibold mt-5 mb-2'
+            }
+          >
+            {block.title}
+          </h3>
+        );
         return wrapLine(
           block.line,
-          <h3 className="font-serif-claude text-[18px] font-semibold mt-5 mb-2">
-            {block.title}
-          </h3>,
+          quickFile?.onCopySection ? (
+            <div className="group/heading flex items-baseline justify-between gap-3">
+              {headingEl}
+              {renderSectionCopyButton(block.line, block.title)}
+            </div>
+          ) : (
+            headingEl
+          ),
           block.excerpt
         );
+      }
 
       case 'task': {
         const decisionItem = decisionFormItems?.get(block.line);
@@ -777,7 +891,11 @@ export function useReaderRender(
         return wrapLine(
           block.line,
           <hr
-            className={`border-t my-[0.9em] ${
+            className={`border-t ${
+              quickFile
+                ? 'w-24 mx-auto my-8'
+                : 'my-[0.9em]'
+            } ${
               paperLightMode ? 'border-[#DDD9CF]' : 'border-[#383633]'
             }`}
           />
@@ -860,6 +978,7 @@ export function useReaderRender(
                 height={onlyImage.height}
                 activeFile={activeFile}
                 files={workspaceFiles}
+                resolveLocalImage={quickFile?.resolveLocalImage}
               />
             </figure>,
             block.excerpt

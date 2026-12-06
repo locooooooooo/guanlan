@@ -21,11 +21,20 @@ pub struct RecentWorkspaceEntry {
     pub last_opened_at: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickFileWindowBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 /// 全局呼出热键默认值（`desktop.json` 的 `hotkey` 字段可覆盖——
 /// 必须支持用户配置，禁止硬编码抢占系统常规快捷键）。
 pub const DEFAULT_HOTKEY: &str = "alt+k";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopConfig {
     #[serde(default)]
@@ -36,6 +45,8 @@ pub struct DesktopConfig {
     /// 非法值在注册处告警并回退默认（parse_hotkey 校验）。
     #[serde(default)]
     pub hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_file_window_bounds: Option<QuickFileWindowBounds>,
 }
 
 /// 供前端消费的最近工作区视图（附带磁盘目录是否仍存在的真实探测）。
@@ -255,6 +266,99 @@ pub fn recent_statuses(cfg: &DesktopConfig) -> Vec<RecentWorkspaceStatus> {
     out
 }
 
+pub fn sanitize_quick_file_bounds(bounds: QuickFileWindowBounds) -> Option<QuickFileWindowBounds> {
+    if !bounds.x.is_finite()
+        || !bounds.y.is_finite()
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+    {
+        return None;
+    }
+    if bounds.x < -10000.0 || bounds.y < -10000.0 {
+        return None;
+    }
+    if !(380.0..=2560.0).contains(&bounds.width) || !(320.0..=1600.0).contains(&bounds.height) {
+        return None;
+    }
+    Some(bounds)
+}
+
+pub fn load_quick_file_bounds(path: Option<&Path>) -> Option<QuickFileWindowBounds> {
+    read_config_at(path)
+        .quick_file_window_bounds
+        .and_then(sanitize_quick_file_bounds)
+}
+
+pub fn save_quick_file_bounds(path: Option<&Path>, bounds: QuickFileWindowBounds) {
+    let Some(sanitized) = sanitize_quick_file_bounds(bounds) else {
+        return;
+    };
+    let mut cfg = read_config_at(path);
+    cfg.quick_file_window_bounds = Some(sanitized);
+    write_config_at(path, &cfg);
+}
+
+fn normalized_components(path: &Path) -> Vec<String> {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let clean = crate::system_bridge::strip_win_verbatim_prefix(&resolved);
+    clean
+        .components()
+        .map(|c| {
+            let s = c.as_os_str().to_string_lossy().into_owned();
+            #[cfg(windows)]
+            {
+                s.to_lowercase()
+            }
+            #[cfg(not(windows))]
+            {
+                s
+            }
+        })
+        .collect()
+}
+
+pub fn match_registered_workspace(
+    path: Option<&Path>,
+    file_path: &Path,
+) -> Option<RecentWorkspaceEntry> {
+    let cfg = read_config_at(path);
+    let file_comps = normalized_components(file_path);
+    if file_comps.is_empty() {
+        return None;
+    }
+    let mut candidates: Vec<RecentWorkspaceEntry> = cfg.recent_workspaces;
+    if let Some(last) = cfg.last_root.filter(|s| !s.trim().is_empty()) {
+        let key = normalize_dedup_key(&last);
+        if !candidates
+            .iter()
+            .any(|c| normalize_dedup_key(&c.root) == key)
+        {
+            candidates.push(RecentWorkspaceEntry {
+                name: workspace_display_name(&last),
+                root: last,
+                last_opened_at: String::new(),
+            });
+        }
+    }
+    let mut best: Option<(usize, RecentWorkspaceEntry)> = None;
+    for entry in candidates {
+        if !Path::new(&entry.root).is_dir() {
+            continue;
+        }
+        let dir_comps = normalized_components(Path::new(&entry.root));
+        if dir_comps.is_empty() || file_comps.len() <= dir_comps.len() {
+            continue;
+        }
+        if file_comps[..dir_comps.len()] == dir_comps[..] {
+            let depth = dir_comps.len();
+            if best.as_ref().is_none_or(|(d, _)| depth > *d) {
+                best = Some((depth, entry));
+            }
+        }
+    }
+    best.map(|(_, entry)| entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,6 +482,76 @@ mod tests {
         assert_eq!(
             cfg.recent_workspaces[0].name,
             format!("ws-{}", MAX_RECENT_WORKSPACES + 3)
+        );
+    }
+
+    #[test]
+    fn quick_file_bounds_persist_independently_and_reject_ghost_coordinates() {
+        let dir = TempDir::new("qf-bounds");
+        let ws = dir.0.join("proj");
+        std::fs::create_dir_all(&ws).unwrap();
+        let cfg_path = dir.0.join("desktop.json");
+        record_workspace_opened(
+            Some(&cfg_path),
+            &ws.to_string_lossy(),
+            "2026-12-06T10:00:00Z".into(),
+        );
+
+        save_quick_file_bounds(
+            Some(&cfg_path),
+            QuickFileWindowBounds {
+                x: -32000.0,
+                y: -32000.0,
+                width: 840.0,
+                height: 780.0,
+            },
+        );
+        assert_eq!(load_quick_file_bounds(Some(&cfg_path)), None);
+
+        let valid = QuickFileWindowBounds {
+            x: 120.0,
+            y: 80.0,
+            width: 840.0,
+            height: 780.0,
+        };
+        save_quick_file_bounds(Some(&cfg_path), valid);
+        assert_eq!(load_quick_file_bounds(Some(&cfg_path)), Some(valid));
+        assert_eq!(
+            resolve_startup_root(Some(&cfg_path)).as_deref(),
+            Some(ws.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn match_registered_workspace_picks_deepest_matching_root() {
+        let dir = TempDir::new("qf-match-ws");
+        let parent_ws = dir.0.join("parent");
+        let child_ws = parent_ws.join("video");
+        let sibling_ws = dir.0.join("parent-other");
+        std::fs::create_dir_all(&child_ws).unwrap();
+        std::fs::create_dir_all(&sibling_ws).unwrap();
+        let doc = child_ws.join("发布文案.md");
+        std::fs::write(&doc, "# 标题\n").unwrap();
+        let outside_doc = sibling_ws.join("其他.md");
+        std::fs::write(&outside_doc, "# 其他\n").unwrap();
+
+        let cfg_path = dir.0.join("desktop.json");
+        record_workspace_opened(
+            Some(&cfg_path),
+            &parent_ws.to_string_lossy(),
+            "2026-12-06T09:00:00Z".into(),
+        );
+        record_workspace_opened(
+            Some(&cfg_path),
+            &child_ws.to_string_lossy(),
+            "2026-12-06T10:00:00Z".into(),
+        );
+
+        let matched = match_registered_workspace(Some(&cfg_path), &doc).expect("命中嵌套工作区");
+        assert_eq!(matched.name, "video");
+        assert_eq!(
+            match_registered_workspace(Some(&cfg_path), &outside_doc),
+            None
         );
     }
 }

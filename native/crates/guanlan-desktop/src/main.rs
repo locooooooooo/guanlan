@@ -1806,6 +1806,7 @@ mod hotkey_tests {
             last_root: Some(r"H:\demo".to_owned()),
             recent_workspaces: Vec::new(),
             hotkey: Some("ctrl+shift+k".to_owned()),
+            ..Default::default()
         };
         config::write_config_at(Some(&cfg_path), &written);
         let read = config::read_config_at(Some(&cfg_path));
