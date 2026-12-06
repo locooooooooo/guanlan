@@ -1,6 +1,7 @@
 import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
 import type { EventDaysResult } from '../services/apiTypes';
 import { isNoiseFilePath } from './assetRoles';
+import type { DayActivityStats } from './contributionGraph';
 import { classifyAssetDomain } from './formatMeta';
 import { isUnresolvedDecision } from './stateProjection';
 import { localDay } from './timeFormat';
@@ -18,6 +19,7 @@ export interface ProjectPulseDay {
 export interface ProjectIterationSummary {
   projectName: string;
   rootPath: string;
+  todayDay: string;
   startedDay: string | null;
   latestDay: string | null;
   spanDays: number;
@@ -29,6 +31,8 @@ export interface ProjectIterationSummary {
   resolvedDecisionCount: number;
   pendingDecisionCount: number;
   recentSevenDays: ProjectPulseDay[];
+  activityByDay: Record<string, DayActivityStats>;
+  hiddenDaysCount: number;
 }
 
 function dayToUtcMs(day: string): number | null {
@@ -83,21 +87,44 @@ export function computeProjectIterationSummary(input: {
   const derivedName = (input.projectName ?? '').trim() || basenameOfPath(rootPath) || '当前项目';
 
   const dayCounts = new Map<string, number>();
+  const dayKinds = new Map<string, Record<string, number>>();
+  const hiddenDaysCount =
+    input.eventDays?.granularity === 'day'
+      ? Math.max(0, input.eventDays.hidden_days ?? 0)
+      : 0;
   if (input.eventDays?.granularity === 'day') {
     for (const group of input.eventDays.groups) {
       if (DAY_RE.test(group.date) && group.count > 0) {
-        dayCounts.set(group.date, Math.max(dayCounts.get(group.date) ?? 0, group.count));
+        const prev = dayCounts.get(group.date) ?? 0;
+        if (group.count >= prev) {
+          dayCounts.set(group.date, group.count);
+          if (group.by_kind && Object.keys(group.by_kind).length > 0) {
+            dayKinds.set(group.date, { ...group.by_kind });
+          }
+        }
       }
     }
   }
   const eventLocalCounts = new Map<string, number>();
+  const eventLocalKinds = new Map<string, Record<string, number>>();
   for (const ev of input.events) {
     const day = localDay(ev.source_time || ev.observed_at);
     if (!DAY_RE.test(day)) continue;
     eventLocalCounts.set(day, (eventLocalCounts.get(day) ?? 0) + 1);
+    const bag = eventLocalKinds.get(day) ?? {};
+    bag[ev.kind] = (bag[ev.kind] ?? 0) + 1;
+    eventLocalKinds.set(day, bag);
   }
   for (const [day, count] of eventLocalCounts) {
-    dayCounts.set(day, Math.max(dayCounts.get(day) ?? 0, count));
+    const serverCount = dayCounts.get(day) ?? 0;
+    if (count > serverCount) {
+      dayCounts.set(day, count);
+      const localKinds = eventLocalKinds.get(day);
+      if (localKinds) dayKinds.set(day, localKinds);
+    } else if (!dayKinds.has(day)) {
+      const localKinds = eventLocalKinds.get(day);
+      if (localKinds) dayKinds.set(day, localKinds);
+    }
   }
 
   let docCount = 0;
@@ -149,6 +176,7 @@ export function computeProjectIterationSummary(input: {
 
   const today = new Date(nowMs);
   const endAnchorMs = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const todayDay = utcMsToDay(endAnchorMs);
   const recentSevenDays: ProjectPulseDay[] = [];
   for (let offset = 6; offset >= 0; offset -= 1) {
     const day = utcMsToDay(endAnchorMs - offset * MS_PER_DAY);
@@ -163,9 +191,17 @@ export function computeProjectIterationSummary(input: {
     });
   }
 
+  const activityByDay: Record<string, DayActivityStats> = {};
+  for (const day of sortedDays) {
+    const count = effectiveDays.get(day) ?? 0;
+    const byKind = dayKinds.get(day);
+    activityByDay[day] = byKind ? { count, byKind } : { count };
+  }
+
   return {
     projectName: derivedName,
     rootPath,
+    todayDay,
     startedDay,
     latestDay,
     spanDays,
@@ -177,5 +213,7 @@ export function computeProjectIterationSummary(input: {
     resolvedDecisionCount,
     pendingDecisionCount,
     recentSevenDays,
+    activityByDay,
+    hiddenDaysCount,
   };
 }

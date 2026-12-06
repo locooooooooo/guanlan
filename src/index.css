@@ -215,6 +215,12 @@
     --sem-iteration-ink: #3D6C99;   /* 文字级（AA），值同 --stage-ink-blueprint-text */
     --sem-memory: #2E8F7F;          /* 图形级（白底 3.93:1） */
     --sem-memory-ink: #1E6E60;      /* 文字级（白底 6.06:1，AA） */
+    --contrib-l0: rgba(38, 36, 61, 0.065);
+    --contrib-l1: #9be9a8;
+    --contrib-l2: #40c463;
+    --contrib-l3: #30a14e;
+    --contrib-l4: #216e39;
+    --contrib-border: rgba(27, 31, 35, 0.06);
 
     /* ── 动效基座 · 时长/缓动令牌 ────────────────────────────────────────
        chrome 侧动效只复用四档时长与两条缓动，不得各自写死；
@@ -451,6 +457,12 @@
     --sem-iteration-ink: #7cb6f0;
     --sem-memory: #5cd6bd;
     --sem-memory-ink: #5cd6bd;
+    --contrib-l0: rgba(255, 255, 255, 0.06);
+    --contrib-l1: #0e4429;
+    --contrib-l2: #006d32;
+    --contrib-l3: #26a641;
+    --contrib-l4: #39d353;
+    --contrib-border: rgba(255, 255, 255, 0.05);
     --feature-grad-amber: none;
     --feature-grad-blue: none;
   }

@@ -4,6 +4,7 @@ import {
   BookOpen,
   CalendarClock,
   FileText,
+  GitCommitHorizontal,
   History,
   X,
 } from 'lucide-react';
@@ -13,7 +14,8 @@ import {
   revisionRawUrl,
   type FileHistory,
 } from '../services/workspaceClient';
-import { formatLocalDateTime, timeBasisLabel, type EventTimeOrder } from '../utils/timeFormat';
+import { eventKindDisplayMeta } from '../utils/contributionGraph';
+import { formatLocalDateTime, localDay, timeBasisLabel, type EventTimeOrder } from '../utils/timeFormat';
 import { buildFileTimelineNodes, fileEventRevisionId, fileTimelineTimestamp } from '../utils/fileTimeline';
 import { formatByteSize, isPreviewableHtmlFormat } from '../utils/formatMeta';
 import { buildHtmlSandboxDocument } from '../utils/htmlPreview';
@@ -282,12 +284,40 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                   const rev = node.revision;
                   const record = rev ?? node.events[0];
                   const shownAt = fileTimelineTimestamp(record, timeOrder);
+                  const nodeDay = localDay(shownAt);
+                  const prevNode = nodeIdx > 0 ? nodes[nodeIdx - 1] : null;
+                  const prevDay = prevNode
+                    ? localDay(fileTimelineTimestamp(prevNode.revision ?? prevNode.events[0], timeOrder))
+                    : '';
+                  const showDayHeader = Boolean(nodeDay) && nodeDay !== prevDay;
+                  const kindBadges = rev
+                    ? Array.from(
+                        new Map(
+                          node.events.map((ev) => {
+                            const meta = eventKindDisplayMeta(ev.kind);
+                            return [meta.shortTag, meta];
+                          })
+                        ).values()
+                      ).slice(0, 2)
+                    : [];
                   const showingOccurrence = timeOrder === 'occurred' && Boolean(record.occurred_at);
                   const available = rev ? rev.snapshot_available : false;
                   const isActivePreview = rev && rev.revision_id === previewRevisionId;
                   return (
+                    <React.Fragment key={node.key}>
+                      {showDayHeader && (
+                        <div
+                          data-timeline-day-group={nodeDay}
+                          className="relative flex items-center gap-1.5 pt-1 font-mono text-[11px] font-medium text-[color:var(--ink-soft)] tabular-nums"
+                        >
+                          <GitCommitHorizontal
+                            className="size-3.5 text-[color:var(--contrib-l3)] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>{nodeDay}</span>
+                        </div>
+                      )}
                     <div
-                      key={node.key}
                       data-timeline-node={node.key}
                       data-timeline-node-kind={rev ? 'revision' : 'events'}
                       className="relative"
@@ -323,6 +353,14 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                               {fileEventRevisionId(node.events[0]) ? '所指版本未载入' : '未记录版本'}
                             </span>
                           )}
+                          {kindBadges.map((meta) => (
+                            <span
+                              key={meta.shortTag}
+                              className="rounded px-1.5 py-0.5 font-mono text-[10px] leading-none bg-[color:color-mix(in_srgb,var(--contrib-l3)_14%,transparent)] text-[color:var(--ink-strong)] shrink-0"
+                            >
+                              {meta.shortTag}
+                            </span>
+                          ))}
                           <span className="font-mono text-[length:var(--text-micro)] text-[color:var(--ink-soft)] tabular-nums flex items-center gap-1">
                             <CalendarClock className="w-3.5 h-3.5 text-[color:var(--ink-soft)] shrink-0" />
                             {formatLocalDateTime(shownAt)}
@@ -453,6 +491,7 @@ export const FileTimelineDrawer: React.FC<FileTimelineDrawerProps> = ({
                       )}
                       </div>
                     </div>
+                    </React.Fragment>
                   );
                 })}
               </div>

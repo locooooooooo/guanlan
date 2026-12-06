@@ -1,5 +1,11 @@
-import type { EventDaysResult } from '../services/apiTypes';
+import type { EventDayItem, EventDaysResult } from '../services/apiTypes';
 import type { FileRecord } from '../types/guanlan';
+import {
+  computeContributionThresholds,
+  contributionLevelOf,
+  type ContributionLevel,
+  type DayActivityStats,
+} from './contributionGraph';
 import type { DailyReviewDay } from './dailyReview';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -20,6 +26,8 @@ export interface DailyCalendarIndexEntry {
   decisionCount: number;
   memoryCount: number;
   theme: string;
+  byKind: Record<string, number>;
+  samples: EventDayItem[];
 }
 
 export interface DailyCalendarIndex {
@@ -27,6 +35,7 @@ export interface DailyCalendarIndex {
   sortedDates: string[];
   latestDate: string | null;
   earliestDate: string | null;
+  hiddenDaysCount: number;
 }
 
 export interface DailyCalendarCell {
@@ -60,13 +69,14 @@ export interface MonthlySummaryCard {
   year: number;
   month: number;
   label: string;
+  leadingEmpty: number;
   activeDays: number;
   totalEvents: number;
   iterationCount: number;
   decisionCount: number;
   memoryCount: number;
   topTheme: string;
-  dailyDots: Array<{ date: string; count: number; level: 0 | 1 | 2 | 3 }>;
+  dailyDots: Array<{ date: string; count: number; level: ContributionLevel }>;
 }
 
 function pad2(n: number): string {
@@ -121,16 +131,31 @@ export function buildDailyCalendarIndex(
       decisionCount: day.decisionEventCount,
       memoryCount: day.memoryEventCount,
       theme: day.theme,
+      byKind: { ...(day.byKind ?? {}) },
+      samples: [],
     });
   }
 
+  let hiddenDaysCount = 0;
   if (eventDays?.granularity === 'day') {
+    hiddenDaysCount = Math.max(0, eventDays.hidden_days ?? 0);
     for (const group of eventDays.groups) {
       if (!DAY_RE.test(group.date) || group.count <= 0) continue;
       const existing = byDate.get(group.date);
       if (existing) {
+        const preferServerKinds = group.count >= existing.eventCount;
         if (group.count > existing.eventCount) {
           existing.eventCount = group.count;
+        }
+        if (
+          group.by_kind &&
+          Object.keys(group.by_kind).length > 0 &&
+          (Object.keys(existing.byKind).length === 0 || preferServerKinds)
+        ) {
+          existing.byKind = { ...group.by_kind };
+        }
+        if (group.samples && group.samples.length > 0) {
+          existing.samples = [...group.samples];
         }
       } else {
         byDate.set(group.date, {
@@ -141,6 +166,8 @@ export function buildDailyCalendarIndex(
           decisionCount: 0,
           memoryCount: 0,
           theme: `共 ${group.count} 条记录`,
+          byKind: { ...(group.by_kind ?? {}) },
+          samples: [...(group.samples ?? [])],
         });
       }
     }
@@ -152,7 +179,25 @@ export function buildDailyCalendarIndex(
     sortedDates,
     earliestDate: sortedDates[0] ?? null,
     latestDate: sortedDates[sortedDates.length - 1] ?? null,
+    hiddenDaysCount,
   };
+}
+
+/** 将日历索引转换为贡献热力图所需的按日活动统计映射。 */
+export function buildDayActivityMap(
+  index: DailyCalendarIndex
+): Map<string, DayActivityStats> {
+  const map = new Map<string, DayActivityStats>();
+  for (const [date, entry] of index.byDate) {
+    if (entry.eventCount <= 0) continue;
+    map.set(
+      date,
+      Object.keys(entry.byKind).length > 0
+        ? { count: entry.eventCount, byKind: entry.byKind }
+        : { count: entry.eventCount }
+    );
+  }
+  return map;
 }
 
 /** 选定日历初始落点年月：有数据时落在最新活跃月，无数据时落在今日所在月。 */
@@ -249,14 +294,25 @@ export function buildMonthCalendarGrid(
   };
 }
 
-/** 构建某自然年 1–12 月的月度汇总卡片与每日热力点阵。 */
+/** 构建某自然年 1–12 月的月度汇总卡片与周对齐每日热力点阵。 */
 export function buildYearMonthsGrid(
   year: number,
   index: DailyCalendarIndex
 ): MonthlySummaryCard[] {
+  const yearPrefix = `${year}-`;
+  const yearCounts: number[] = [];
+  for (const [date, entry] of index.byDate) {
+    if (date.startsWith(yearPrefix) && entry.eventCount > 0) {
+      yearCounts.push(entry.eventCount);
+    }
+  }
+  const thresholds = computeContributionThresholds(yearCounts);
+
   const cards: MonthlySummaryCard[] = [];
   for (let month = 1; month <= 12; month += 1) {
     const monthKey = `${year}-${pad2(month)}`;
+    const firstOfMonth = new Date(year, month - 1, 1);
+    const leadingEmpty = (firstOfMonth.getDay() + 6) % 7;
     const daysInMonth = new Date(year, month, 0).getDate();
     let activeDays = 0;
     let totalEvents = 0;
@@ -265,7 +321,7 @@ export function buildYearMonthsGrid(
     let memoryCount = 0;
     let topDayCount = -1;
     let topTheme = '';
-    const dailyDots: Array<{ date: string; count: number; level: 0 | 1 | 2 | 3 }> = [];
+    const dailyDots: Array<{ date: string; count: number; level: ContributionLevel }> = [];
 
     for (let day = 1; day <= daysInMonth; day += 1) {
       const date = formatDateKey(year, month, day);
@@ -282,7 +338,7 @@ export function buildYearMonthsGrid(
           topTheme = entry.theme;
         }
       }
-      dailyDots.push({ date, count, level: heatLevelOf(count) });
+      dailyDots.push({ date, count, level: contributionLevelOf(count, thresholds) });
     }
 
     cards.push({
@@ -290,6 +346,7 @@ export function buildYearMonthsGrid(
       year,
       month,
       label: `${month}月`,
+      leadingEmpty,
       activeDays,
       totalEvents,
       iterationCount,

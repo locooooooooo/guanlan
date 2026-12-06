@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   CalendarDays,
@@ -7,20 +7,15 @@ import {
   FolderGit2,
   Hourglass,
 } from 'lucide-react';
+import { buildRollingContributionGrid } from '../utils/contributionGraph';
 import type { ProjectIterationSummary } from '../utils/projectIteration';
+import ContributionHeatmap from './ContributionHeatmap';
 
 export interface HomeProjectSidebarProps {
   summary: ProjectIterationSummary;
-  onOpenCalendar?: () => void;
+  onOpenCalendar?: (date?: string) => void;
   onOpenPanorama?: () => void;
 }
-
-const PULSE_BAR_HEIGHT: Record<0 | 1 | 2 | 3, string> = {
-  0: 'h-1.5 bg-[color:color-mix(in_srgb,var(--ink-faint)_26%,transparent)]',
-  1: 'h-3 bg-[color:color-mix(in_srgb,var(--accent-iris)_45%,transparent)]',
-  2: 'h-4.5 bg-[color:color-mix(in_srgb,var(--accent-iris)_72%,transparent)]',
-  3: 'h-6 bg-[color:var(--accent-iris-deep)]',
-};
 
 function compactPathTail(rawPath: string): string {
   const clean = rawPath.replace(/[\\/]+$/, '');
@@ -30,13 +25,23 @@ function compactPathTail(rawPath: string): string {
   return `…/${parts.slice(-2).join('/')}`;
 }
 
-/** 首页左侧项目与迭代周期轻侧栏：低干扰呈现当前项目归属、已迭代跨度、活跃天数与近 7 日脉搏。 */
+/** 首页左侧项目与迭代周期轻侧栏：低干扰呈现当前项目归属、已迭代跨度、活跃天数与近 12 周贡献热力图。 */
 export const HomeProjectSidebar: React.FC<HomeProjectSidebarProps> = ({
   summary,
   onOpenCalendar,
   onOpenPanorama,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
+
+  const pulseModel = useMemo(() => {
+    const dayMap = new Map(Object.entries(summary.activityByDay));
+    return buildRollingContributionGrid({
+      dayMap,
+      weeks: 12,
+      todayStr: summary.todayDay,
+      hiddenDaysCount: summary.hiddenDaysCount,
+    });
+  }, [summary.activityByDay, summary.todayDay, summary.hiddenDaysCount]);
 
   if (collapsed) {
     return (
@@ -174,29 +179,30 @@ export const HomeProjectSidebar: React.FC<HomeProjectSidebarProps> = ({
         </dl>
 
         <div className="mt-3.5 pt-3 border-t border-[color:var(--glass-hairline)]/80">
-          <div className="flex items-center justify-between text-[10px] text-[color:var(--ink-faint)]">
-            <span>近 7 日活跃</span>
+          <div className="flex items-center justify-between text-[10px] text-[color:var(--ink-faint)] mb-1.5">
+            <span>近 12 周活跃</span>
             <span className="font-mono tabular-nums">
-              {summary.recentSevenDays.filter((d) => d.count > 0).length}/7 天
+              {pulseModel.activeDays > 0 ? `活跃 ${pulseModel.activeDays} 天` : '近期静默'}
             </span>
           </div>
-          <div
-            data-home-sidebar-pulse=""
-            className="mt-2 grid grid-cols-7 items-end gap-1.5 h-8"
-          >
-            {summary.recentSevenDays.map((item) => (
-              <div
-                key={item.day}
-                title={`${item.day} · ${item.count > 0 ? `${item.count} 条记录` : '无记录'}`}
-                className="flex flex-col items-center justify-end gap-1"
-              >
-                <span className={`w-2.5 rounded-full ${PULSE_BAR_HEIGHT[item.level]}`} />
-                <span className="font-mono text-[9px] leading-none text-[color:var(--ink-faint)] tabular-nums">
-                  {item.shortLabel}
-                </span>
-              </div>
-            ))}
+          <div data-home-sidebar-pulse="">
+            <ContributionHeatmap
+              model={pulseModel}
+              variant="compact"
+              onSelectDate={onOpenCalendar ? (date) => onOpenCalendar(date) : undefined}
+            />
           </div>
+          {pulseModel.activeDays === 0 && summary.latestDay && onOpenCalendar && (
+            <button
+              type="button"
+              data-home-sidebar-jump-latest={summary.latestDay}
+              onClick={() => onOpenCalendar(summary.latestDay!)}
+              className="mt-1.5 inline-flex cursor-pointer items-center gap-1 font-mono text-[10px] text-[color:var(--accent-iris-deep)] hover:underline underline-offset-4 tabular-nums"
+            >
+              <span>最近活跃 {summary.latestDay}</span>
+              <ArrowRight className="size-2.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {(onOpenCalendar || onOpenPanorama) && (
@@ -205,7 +211,7 @@ export const HomeProjectSidebar: React.FC<HomeProjectSidebarProps> = ({
               <button
                 type="button"
                 data-home-sidebar-open-calendar=""
-                onClick={onOpenCalendar}
+                onClick={() => onOpenCalendar()}
                 className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[color:var(--accent-iris-deep)] hover:underline underline-offset-4"
               >
                 <CalendarDays className="size-3" aria-hidden="true" />

@@ -48,7 +48,7 @@
 | 入口 | 能核对什么 | 实现 |
 | --- | --- | --- |
 | 每日脉络 · 脉络流 | 按日或周折叠为摘要条。展开可看「迭代包」「人类决策」「记忆演进」。事件可按五类语义角色筛选，工具噪音从迭代记录中过滤。 | [DailyReviewStream](../../src/components/DailyReviewStream.tsx) · [buildDailyReviewStream](../../src/utils/dailyReview.ts) |
-| 每日脉络 · 日历 | 月历按天排成七列，选中一天后在右侧读三类明细。年历汇总十二个月，用热力点阵显示活动，可点进单月。「文档矩阵」打开原有的文件矩阵。 | [DailyReviewCalendar](../../src/components/DailyReviewCalendar.tsx) · [日期汇总](../../src/utils/dailyCalendar.ts) · [文档矩阵](../../src/components/CalendarBoardView.tsx) · [矩阵窗口化测试](../../test/tl-cal-02-window.test.ts) |
+| 每日脉络 · 日历 | 顶部常驻 GitHub 风格 52–53 周贡献热力图（五档绿阶、年份切换与操作类型占比）。月历按天排成七列，选中一天后在右侧读「修改动态」时间线与三类明细（仅有日汇总时显示代表样本）。年度视图用 7 列周对齐绿阶点阵与按月贡献动态。「文档矩阵」打开原有的文件矩阵。 | [DailyReviewCalendar](../../src/components/DailyReviewCalendar.tsx) · [ContributionHeatmap](../../src/components/ContributionHeatmap.tsx) · [贡献图模型](../../src/utils/contributionGraph.ts) · [日期汇总](../../src/utils/dailyCalendar.ts) · [文档矩阵](../../src/components/CalendarBoardView.tsx) · [矩阵窗口化测试](../../test/tl-cal-02-window.test.ts) |
 | 全局星图 | 画布默认使用抓手，可切换视图、粒度、筛选域和全站主题，也可聚焦司辰。`chronosSliderOpen` 控制司辰立绘，`computeDynamicTrunkEndY` 按活跃日与空档日调整时间轴长度。 | [KnowledgeGraph](../../src/components/KnowledgeGraph.tsx) · [画布控制](../../src/components/graph/useGraphCanvasController.tsx) · [时间轴布局](../../src/components/graph/geometry.ts) |
 
 **选日与返回。** 日历首次随索引载入定位到最近有记录的日期，手动选日或翻月后保留位置。只有当日汇总时显示已索引条数，明细载入后再展示文件与决定。通过来源入口从阅读器返回，会回到日历所选日期或脉络流已展开的时段。[日历](../../src/components/DailyReviewCalendar.tsx) · [脉络流](../../src/components/DailyReviewStream.tsx)
@@ -61,7 +61,7 @@
 
 ### 首页
 
-**项目的时间跨度。** 左侧「当前项目与迭代周期」可收起，显示项目名、记录起始日、跨度、活跃天数、累计沉淀和截至本地今天的近七日活动。「日历记录」直达每日脉络日历。跨度取已载入记录的首尾两日，首尾都计入。活跃日取日级汇总与事件所在日，两者均无可用日期时才用版本记录。周、月汇总的起点不能证明当天有活动。[项目侧栏](../../src/components/HomeProjectSidebar.tsx) · [日期口径](../../src/utils/projectIteration.ts)
+**项目的时间跨度。** 左侧「当前项目与迭代周期」可收起，显示项目名、记录起始日、跨度、活跃天数、累计沉淀与截至本地今天的「近 12 周活跃」GitHub 贡献热力矩阵（悬停预览与连更提示；近 12 周静默时提供最近活跃日快捷跳转；点击日期格或「日历记录」直达每日脉络日历）。跨度取已载入记录的首尾两日，首尾都计入。活跃日取日级汇总与事件所在日，两者均无可用日期时才用版本记录。周、月汇总的起点不能证明当天有活动。[项目侧栏](../../src/components/HomeProjectSidebar.tsx) · [贡献热力图](../../src/components/ContributionHeatmap.tsx) · [日期口径](../../src/utils/projectIteration.ts)
 
 **晨报的起点。** 有批阅锚点时，从上次批阅时刻统计工作回合。首次使用从本地昨天零点算起，更早的记录在每日脉络查看。普通文件活动称为「项目工作回合」，只有用户实际交棒才显示智能体交接说明。页头列出距上次批阅的时长、最久待决天数与阻塞推进的事项数。[首页装配](../../src/components/HomeView.tsx) · [工作回合聚合与批阅锚点](frontend-rules.md#工作回合聚合与批阅锚点)
 
@@ -83,7 +83,7 @@
 
 ### 阅读器
 
-**从文件追查变化。** 文件时间线默认按发生时间从新到旧排列，发生日期未知时标出采集时间，也可切换为全按采集时间排序。只有日期精度的记录保留到天。版本下可展开相关事件，决定事件也可通过载荷中的版本标识关联原文。缺少标识或所指版本未载入的事件单列。快照不可用时保留版本记录。抽屉正文和轻预览都跟随所选版本，等待时显示读取状态。进入历史版本后，阅读器保留与最新版比对的入口，切版由读者决定。[时间线排序](../../src/utils/fileTimeline.ts) · [文件时间线](../../src/components/FileTimelineDrawer.tsx) · [轻预览](../../src/components/QuickPreviewModal.tsx)
+**从文件追查变化。** 文件时间线默认按发生时间从新到旧排列，发生日期未知时标出采集时间，也可切换为全按采集时间排序；按日插入分组标头，并在版本徽标旁直接展示变更操作类型短标。只有日期精度的记录保留到天。版本下可展开相关事件，决定事件也可通过载荷中的版本标识关联原文。缺少标识或所指版本未载入的事件单列。快照不可用时保留版本记录。抽屉正文和轻预览都跟随所选版本，等待时显示读取状态。进入历史版本后，阅读器保留与最新版比对的入口，切版由读者决定。[时间线排序](../../src/utils/fileTimeline.ts) · [文件时间线](../../src/components/FileTimelineDrawer.tsx) · [轻预览](../../src/components/QuickPreviewModal.tsx)
 
 阅读器标题栏是**恒定单行**：`ReaderFileHeaderSection`（[`readerChromeSections.tsx`](../../src/components/reader/readerChromeSections.tsx)）身份段 + 操作段，`index.css` 的 `.glx-reader-header` 显式 `flex-wrap: nowrap`。容器宽度 ≤980px 时不折行，只按固定顺序让位：变更提示 → 文档日期（`data-reader-header-secondary`，已去掉灰底胶囊；日期同时写进版本轴悬浮说明，隐藏后仍可查）→ 阅读状态文案（保留 `aria-label`）。阅读纸正文用 17px / 1.88 行高与行内 code 底色，长文段落间距沿用既有 `space-y-6`。
 

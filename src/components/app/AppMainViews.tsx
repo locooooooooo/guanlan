@@ -56,6 +56,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
 
   const [calendarFocusedDate, setCalendarFocusedDate] = useState<string | null>(null);
   const [calendarHoveredDate, setCalendarHoveredDate] = useState<string | null>(null);
+  const [calendarFocusRequest, setCalendarFocusRequest] = useState<{ date: string; seq: number } | null>(null);
   const unmutedPanorama = useMemo(
     () => filterOutMutedFolders(files, events, mutedFolders),
     [files, events, mutedFolders]
@@ -321,7 +322,12 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               setPanoramaMode('list');
               setReviewDisplayMode('stream');
             }}
-            onOpenDailyCalendar={() => {
+            onOpenDailyCalendar={(date) => {
+              if (date) {
+                setCalendarFocusRequest((prev) => ({ date, seq: (prev?.seq ?? 0) + 1 }));
+              } else {
+                setCalendarFocusRequest(null);
+              }
               setActiveTab('panorama');
               setPanoramaMode('list');
               setReviewDisplayMode('calendar');
@@ -493,6 +499,7 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               <DailyReviewCalendar
                 days={calendarReviewDays}
                 eventDays={reviewRole === 'all' ? panoramaEventDays : null}
+                focusDate={calendarFocusRequest}
                 loadingPage={eventPageLoading}
                 hasMore={Boolean(panoramaEventPage?.has_more)}
                 onLoadMore={loadMoreEvents}

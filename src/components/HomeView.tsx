@@ -75,7 +75,7 @@ interface HomeViewProps {
   onOpenDoc: (fileId: string) => void;
   onOpenPanorama: () => void;
   onOpenDailyReview?: () => void;
-  onOpenDailyCalendar?: () => void;
+  onOpenDailyCalendar?: (date?: string) => void;
   onOpenDecision?: (decisionId: string) => void;
   onDispatchToAgent?: (pointers: EvidencePointer[]) => void;
   onQuickResolved?: (p: {
@@ -801,7 +801,10 @@ const HomeView: React.FC<HomeViewProps> = ({
       <div className="relative flex min-h-full w-full">
         <HomeProjectSidebar
           summary={projectIteration}
-          onOpenCalendar={onOpenDailyCalendar ?? onOpenDailyReview ?? onOpenPanorama}
+          onOpenCalendar={
+            onOpenDailyCalendar ??
+            (() => (onOpenDailyReview ?? onOpenPanorama)())
+          }
           onOpenPanorama={onOpenPanorama}
         />
         <div

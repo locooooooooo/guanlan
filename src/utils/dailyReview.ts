@@ -2,6 +2,7 @@ import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guan
 import { cleanDisplayText } from './displayText';
 import { basenameOf } from './documentIdentity';
 import { isNoiseFilePath, semanticRoleOfPath } from './assetRoles';
+import { classifyEventKindBucket, type ActivityKindBucket } from './contributionGraph';
 import { localDay, type EventTimeOrder } from './timeFormat';
 import {
   groupFilesIntoPackages,
@@ -54,6 +55,19 @@ export interface DailyReviewMemoryCard extends DailyReviewFileRef {
   kind: string;
 }
 
+export interface DailyReviewChangeItem {
+  eventId: string;
+  kind: string;
+  bucket: ActivityKindBucket;
+  fileId: string;
+  fileTitle: string;
+  relativePath: string;
+  revisionId: string | null;
+  headline: string;
+  timestamp: string;
+  decisionId: string | null;
+}
+
 export interface DailyReviewDay {
   key: string;
   label: string;
@@ -62,6 +76,8 @@ export interface DailyReviewDay {
   decisionEventCount: number;
   memoryEventCount: number;
   totalEventCount: number;
+  byKind: Record<string, number>;
+  changes: DailyReviewChangeItem[];
   iterations: DailyReviewIterationCard[];
   decisions: DailyReviewDecisionCard[];
   memory: DailyReviewMemoryCard[];
@@ -290,6 +306,35 @@ export function buildDailyReviewStream(input: {
           ? '记忆沉淀'
           : '文档演进');
 
+    const seenEventIds = new Set<string>();
+    const allBucketEvents = [...w.iterationEvents, ...w.decisionEvents, ...w.memoryEvents].sort(
+      (a, b) => compareReviewTime(b, a, order)
+    );
+    const byKind: Record<string, number> = {};
+    const changes: DailyReviewChangeItem[] = [];
+    for (const ev of allBucketEvents) {
+      if (seenEventIds.has(ev.event_id)) continue;
+      seenEventIds.add(ev.event_id);
+      byKind[ev.kind] = (byKind[ev.kind] ?? 0) + 1;
+      if (changes.length < 80) {
+        const file = fileById.get(ev.file_id);
+        if (file) {
+          changes.push({
+            eventId: ev.event_id,
+            kind: ev.kind,
+            bucket: classifyEventKindBucket(ev.kind),
+            fileId: file.file_id,
+            fileTitle: file.title || basenameOf(file.relative_path),
+            relativePath: file.relative_path,
+            revisionId: ev.revision_id || null,
+            headline: cleanDisplayText(ev.headline),
+            timestamp: reviewTime(ev, order),
+            decisionId: ev.decision_id ?? null,
+          });
+        }
+      }
+    }
+
     return {
       key: w.date,
       label:
@@ -302,6 +347,8 @@ export function buildDailyReviewStream(input: {
       memoryEventCount: w.memoryEvents.length,
       totalEventCount:
         w.iterationEvents.length + w.decisionEvents.length + w.memoryEvents.length,
+      byKind,
+      changes,
       iterations,
       decisions: decisionCards,
       memory,
