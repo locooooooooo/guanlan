@@ -196,14 +196,31 @@ pub fn collect_workspace_with_policy(
     cancel: Option<&AtomicBool>,
     skip_bulk_media: bool,
 ) -> CollectResult {
+    collect_workspace_with_threads(
+        root,
+        excluded_dirs,
+        max_files,
+        max_depth,
+        cancel,
+        skip_bulk_media,
+        hash_threads(),
+    )
+}
+
+fn collect_workspace_with_threads(
+    root: &Path,
+    excluded_dirs: &[String],
+    max_files: usize,
+    max_depth: usize,
+    cancel: Option<&AtomicBool>,
+    skip_bulk_media: bool,
+    threads: usize,
+) -> CollectResult {
     let mut excluded: Vec<String> = DEFAULT_EXCLUDED.iter().map(|s| (*s).to_owned()).collect();
     excluded.extend(excluded_dirs.iter().cloned());
 
     let mut files: Vec<CollectedFile> = Vec::new();
     let mut read_errors: Vec<ReadError> = Vec::new();
-    let mut complete = true;
-    let mut truncated = false;
-    let mut cancelled = false;
 
     if is_cancelled(cancel) {
         return CollectResult {
@@ -235,27 +252,25 @@ pub fn collect_workspace_with_policy(
     let mut ignored_count = 0usize;
     let mut skipped_dirs: Vec<SkippedDir> = Vec::new();
     let mut stack = IgnoreStack::default();
-    if let Some(root_layer) = read_gitignore(root, "") {
-        stack.push(root_layer);
-    }
+    let mut sink = FileSink::new(&mut files, &mut read_errors, max_files, threads);
     walk(
         root,
         "",
         0,
         &excluded,
-        max_files,
         max_depth,
-        &mut files,
-        &mut read_errors,
-        &mut complete,
-        &mut truncated,
-        &mut cancelled,
+        &mut sink,
         &mut stack,
         &mut ignored_count,
         &mut skipped_dirs,
         skip_bulk_media,
         cancel,
     );
+    sink.flush(cancel);
+    let complete = sink.complete;
+    let truncated = sink.truncated;
+    let cancelled = sink.cancelled;
+    drop(sink);
 
     CollectResult {
         files,
@@ -302,7 +317,7 @@ pub fn collect_workspace_folders(
 
     let mut stack = IgnoreStack::default();
     if let Some(root_layer) = read_gitignore(root, "") {
-        stack.push(root_layer);
+        stack.push_shared(root_layer);
     }
     walk_folders(
         root,
@@ -336,38 +351,29 @@ fn walk_folders(
         listing.incomplete = true;
         return;
     };
-    let mut names: Vec<(String, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .collect();
-    names.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut names = read_entry_items(entries, |_| {});
+    names.sort_by(|a, b| a.name.cmp(&b.name));
 
-    for (name, full_path) in names {
+    for item in names {
         if listing.folders.len() >= max_dirs {
             listing.truncated = true;
             return;
         }
-        if name.starts_with('.') || excluded.iter().any(|ex| ex == &name) {
+        if item.name.starts_with('.') || excluded.iter().any(|ex| ex == &item.name) {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&full_path) else {
-            listing.incomplete = true;
-            continue;
-        };
-        let ft = meta.file_type();
-        if ft.is_symlink() || !ft.is_dir() {
+        if !entry_is_dir(&item) {
             continue;
         }
+        let DirEntryItem { name, path, .. } = item;
         let rel = join_rel(relative_dir, &name);
         if stack.is_ignored(&rel, true) {
             continue;
         }
         listing.folders.push(rel.clone());
-        let pushed = read_gitignore(&full_path, &rel).map(|layer| {
-            stack.push(layer);
-        });
+        let pushed = read_gitignore(&path, &rel).is_some_and(|layer| stack.push_shared(layer));
         walk_folders(
-            &full_path,
+            &path,
             &rel,
             depth + 1,
             excluded,
@@ -376,7 +382,7 @@ fn walk_folders(
             listing,
             stack,
         );
-        if pushed.is_some() {
+        if pushed {
             stack.pop();
         }
     }
@@ -478,7 +484,7 @@ pub fn collect_specific_paths_cancellable(
 pub fn is_ignored_path(root: &Path, rel_path: &str) -> bool {
     let mut stack = IgnoreStack::default();
     if let Some(root_layer) = read_gitignore(root, "") {
-        stack.push(root_layer);
+        stack.push_shared(root_layer);
     }
     let mut current = String::new();
     let segments: Vec<&str> = rel_path.split('/').filter(|s| !s.is_empty()).collect();
@@ -504,7 +510,7 @@ pub fn is_ignored_path(root: &Path, rel_path: &str) -> bool {
         current = dir_rel;
         let dir_path = root.join(&current);
         if let Some(layer) = read_gitignore(&dir_path, &current) {
-            stack.push(layer);
+            stack.push_shared(layer);
         }
     }
     false
@@ -532,34 +538,93 @@ pub fn is_bulk_media_dir(dir: &Path) -> bool {
         Ok(entries) => entries,
         Err(_) => return false,
     };
-    let mut names: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        if names.len() >= BULK_SAMPLE_LIMIT {
-            break;
-        }
-        names.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            entry.path(),
-        ));
-    }
-    names.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut names = read_entry_items(entries, |_| {});
     names.truncate(BULK_SAMPLE_LIMIT);
+    is_bulk_media_sample(&names)
+}
+
+struct DirEntryItem {
+    name: String,
+    path: PathBuf,
+    file_type: Option<fs::FileType>,
+}
+
+fn file_type_of(entry: &fs::DirEntry) -> Option<fs::FileType> {
+    let Ok(file_type) = entry.file_type() else {
+        return None;
+    };
+    if !(file_type.is_file() || file_type.is_dir()) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        match entry.metadata() {
+            Ok(meta) if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => {}
+            _ => return None,
+        }
+    }
+    Some(file_type)
+}
+
+fn read_entry_items(
+    entries: fs::ReadDir,
+    mut on_error: impl FnMut(std::io::Error),
+) -> Vec<DirEntryItem> {
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                on_error(err);
+                continue;
+            }
+        };
+        names.push(DirEntryItem {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            path: entry.path(),
+            file_type: file_type_of(&entry),
+        });
+    }
+    names
+}
+
+fn entry_is_dir(item: &DirEntryItem) -> bool {
+    match item.file_type {
+        Some(file_type) => file_type.is_dir(),
+        None => fs::symlink_metadata(&item.path)
+            .map(|meta| {
+                let file_type = meta.file_type();
+                !file_type.is_symlink() && file_type.is_dir()
+            })
+            .unwrap_or(false),
+    }
+}
+
+fn is_bulk_media_dir_item(item: &DirEntryItem) -> bool {
+    match item.file_type {
+        Some(file_type) => file_type.is_dir(),
+        None => fs::symlink_metadata(&item.path)
+            .map(|meta| meta.file_type().is_dir())
+            .unwrap_or(false),
+    }
+}
+
+fn is_bulk_media_sample(names: &[DirEntryItem]) -> bool {
     if names.len() < BULK_SAMPLE_LIMIT {
         return false;
     }
 
     let mut binary = 0usize;
     let mut counted = 0usize;
-    for (name, path) in &names {
-        let is_dir = fs::symlink_metadata(path)
-            .map(|meta| meta.file_type().is_dir())
-            .unwrap_or(false);
-        if is_dir {
+    for item in names {
+        if is_bulk_media_dir_item(item) {
             counted += 1;
             binary += 1;
             continue;
         }
-        let format = format_of(name, path);
+        let format = format_of(&item.name, &item.path);
         if matches!(
             format.class(),
             FormatClass::Markdown | FormatClass::Code | FormatClass::Text
@@ -574,7 +639,7 @@ pub fn is_bulk_media_dir(dir: &Path) -> bool {
     counted > 0 && binary * 100 >= BULK_BINARY_PERCENT * counted
 }
 
-fn read_gitignore(dir: &Path, base: &str) -> Option<Gitignore> {
+fn read_gitignore(dir: &Path, base: &str) -> Option<std::sync::Arc<Gitignore>> {
     let path = dir.join(".gitignore");
     let mtime = fs::metadata(&path)
         .ok()
@@ -585,9 +650,7 @@ fn read_gitignore(dir: &Path, base: &str) -> Option<Gitignore> {
             if *cached_mtime == mtime {
                 return match layer {
                     CachedLayer::Absent => None,
-                    CachedLayer::Present(gitignore) => {
-                        Some(Gitignore::from_rules(gitignore.rules().to_vec()))
-                    }
+                    CachedLayer::Present(gitignore) => Some(std::sync::Arc::clone(gitignore)),
                 };
             }
         }
@@ -595,10 +658,12 @@ fn read_gitignore(dir: &Path, base: &str) -> Option<Gitignore> {
     match fs::read_to_string(&path) {
         Ok(content) => {
             let parsed = std::sync::Arc::new(Gitignore::parse(base, &content));
-            let out = Gitignore::from_rules(parsed.rules().to_vec());
             let mut cache = gitignore_cache().lock().unwrap_or_else(|p| p.into_inner());
-            cache.insert(path, (mtime, CachedLayer::Present(parsed)));
-            Some(out)
+            cache.insert(
+                path,
+                (mtime, CachedLayer::Present(std::sync::Arc::clone(&parsed))),
+            );
+            Some(parsed)
         }
         Err(_) => {
             let mut cache = gitignore_cache().lock().unwrap_or_else(|p| p.into_inner());
@@ -614,13 +679,8 @@ fn walk(
     relative_dir: &str,
     depth: usize,
     excluded: &[String],
-    max_files: usize,
     max_depth: usize,
-    files: &mut Vec<CollectedFile>,
-    read_errors: &mut Vec<ReadError>,
-    complete: &mut bool,
-    truncated: &mut bool,
-    cancelled: &mut bool,
+    sink: &mut FileSink,
     stack: &mut IgnoreStack,
     ignored_count: &mut usize,
     skipped_dirs: &mut Vec<SkippedDir>,
@@ -628,21 +688,16 @@ fn walk(
     cancel: Option<&AtomicBool>,
 ) {
     if is_cancelled(cancel) {
-        *cancelled = true;
-        *complete = false;
-        return;
-    }
-    if depth > max_depth || files.len() >= max_files {
-        *truncated = true;
-        *complete = false;
+        sink.cancelled = true;
+        sink.complete = false;
         return;
     }
 
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
-            *complete = false;
-            read_errors.push(ReadError {
+            sink.complete = false;
+            sink.read_errors.push(ReadError {
                 relative_path: if relative_dir.is_empty() {
                     ".".to_owned()
                 } else {
@@ -654,51 +709,104 @@ fn walk(
         }
     };
 
-    let mut names: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(err) => {
-                *complete = false;
-                read_errors.push(ReadError {
-                    relative_path: if relative_dir.is_empty() {
-                        ".".to_owned()
-                    } else {
-                        relative_dir.to_owned()
-                    },
-                    message: err.to_string(),
-                });
-                continue;
-            }
-        };
-        names.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            entry.path(),
-        ));
+    let mut names = read_entry_items(entries, |err| {
+        sink.complete = false;
+        sink.read_errors.push(ReadError {
+            relative_path: if relative_dir.is_empty() {
+                ".".to_owned()
+            } else {
+                relative_dir.to_owned()
+            },
+            message: err.to_string(),
+        });
+    });
+
+    if skip_bulk_media
+        && !relative_dir.is_empty()
+        && names.len() >= BULK_SAMPLE_LIMIT
+        && is_bulk_media_sample(&names[..BULK_SAMPLE_LIMIT])
+    {
+        skipped_dirs.push(SkippedDir {
+            relative_path: relative_dir.to_owned(),
+            reason: SkippedDirReason::BulkMedia,
+        });
+        return;
     }
-    names.sort_by(|a, b| a.0.cmp(&b.0));
+    if depth > max_depth || sink.files.len() >= sink.max_files {
+        sink.truncated = true;
+        sink.complete = false;
+        return;
+    }
+    names.sort_by(|a, b| a.name.cmp(&b.name));
 
-    for (name, full_path) in names {
+    let pushed = read_gitignore(dir, relative_dir).is_some_and(|layer| stack.push_shared(layer));
+    walk_entries(
+        relative_dir,
+        depth,
+        excluded,
+        max_depth,
+        sink,
+        stack,
+        ignored_count,
+        skipped_dirs,
+        skip_bulk_media,
+        cancel,
+        names,
+    );
+    if pushed {
+        stack.pop();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_entries(
+    relative_dir: &str,
+    depth: usize,
+    excluded: &[String],
+    max_depth: usize,
+    sink: &mut FileSink,
+    stack: &mut IgnoreStack,
+    ignored_count: &mut usize,
+    skipped_dirs: &mut Vec<SkippedDir>,
+    skip_bulk_media: bool,
+    cancel: Option<&AtomicBool>,
+    names: Vec<DirEntryItem>,
+) {
+    for item in names {
         if is_cancelled(cancel) {
-            *cancelled = true;
-            *complete = false;
+            sink.cancelled = true;
+            sink.complete = false;
             return;
         }
-        if files.len() >= max_files {
-            *truncated = true;
-            *complete = false;
+        if sink.files.len() + sink.pending.len() >= sink.max_files {
+            sink.flush(cancel);
+        }
+        if sink.cancelled || sink.file_limit_reached {
+            return;
+        }
+        if sink.files.len() >= sink.max_files {
+            sink.truncated = true;
+            sink.complete = false;
             return;
         }
 
-        let file_type = match fs::symlink_metadata(&full_path) {
-            Ok(meta) => meta.file_type(),
-            Err(err) => {
-                read_errors.push(ReadError {
-                    relative_path: join_rel(relative_dir, &name),
-                    message: err.to_string(),
-                });
-                continue;
-            }
+        let DirEntryItem {
+            name,
+            path: full_path,
+            file_type,
+        } = item;
+        let file_type = match file_type {
+            Some(known) => known,
+            None => match fs::symlink_metadata(&full_path) {
+                Ok(meta) => meta.file_type(),
+                Err(err) => {
+                    sink.read_errors.push(ReadError {
+                        relative_path: join_rel(relative_dir, &name),
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+            },
         };
 
         if file_type.is_dir() {
@@ -710,37 +818,20 @@ fn walk(
                 *ignored_count += 1;
                 continue;
             }
-            if skip_bulk_media && is_bulk_media_dir(&full_path) {
-                skipped_dirs.push(SkippedDir {
-                    relative_path: child_rel.clone(),
-                    reason: SkippedDirReason::BulkMedia,
-                });
-                continue;
-            }
-            let pushed =
-                read_gitignore(&full_path, &child_rel).is_some_and(|layer| stack.push(layer));
             walk(
                 &full_path,
                 &child_rel,
                 depth + 1,
                 excluded,
-                max_files,
                 max_depth,
-                files,
-                read_errors,
-                complete,
-                truncated,
-                cancelled,
+                sink,
                 stack,
                 ignored_count,
                 skipped_dirs,
                 skip_bulk_media,
                 cancel,
             );
-            if pushed {
-                stack.pop();
-            }
-            if *cancelled {
+            if sink.cancelled {
                 return;
             }
             continue;
@@ -756,28 +847,195 @@ fn walk(
         }
 
         let format = format_of(&name, &full_path);
-        match hash_file_stable_cancellable(&full_path, cancel) {
-            Ok(hashed) => files.push(CollectedFile {
+        sink.push(
+            PendingFile {
                 relative_path,
                 file_name: name,
                 format,
+                absolute_path: full_path,
+            },
+            cancel,
+        );
+        if sink.cancelled || sink.file_limit_reached {
+            return;
+        }
+    }
+}
+
+struct PendingFile {
+    relative_path: String,
+    file_name: String,
+    format: FileFormat,
+    absolute_path: PathBuf,
+}
+
+struct FileSink<'a> {
+    files: &'a mut Vec<CollectedFile>,
+    read_errors: &'a mut Vec<ReadError>,
+    max_files: usize,
+    threads: usize,
+    pending: Vec<PendingFile>,
+    complete: bool,
+    truncated: bool,
+    cancelled: bool,
+    file_limit_reached: bool,
+}
+
+impl<'a> FileSink<'a> {
+    fn new(
+        files: &'a mut Vec<CollectedFile>,
+        read_errors: &'a mut Vec<ReadError>,
+        max_files: usize,
+        threads: usize,
+    ) -> Self {
+        Self {
+            files,
+            read_errors,
+            max_files,
+            threads,
+            pending: Vec::with_capacity(HASH_BATCH),
+            complete: true,
+            truncated: false,
+            cancelled: false,
+            file_limit_reached: false,
+        }
+    }
+
+    fn push(&mut self, entry: PendingFile, cancel: Option<&AtomicBool>) {
+        self.pending.push(entry);
+        if self.pending.len() >= HASH_BATCH {
+            self.flush(cancel);
+        }
+    }
+
+    fn flush(&mut self, cancel: Option<&AtomicBool>) {
+        let batch = std::mem::take(&mut self.pending);
+        let results = hash_batch(&batch, self.threads, cancel);
+        for (entry, result) in batch.into_iter().zip(results) {
+            if self.files.len() >= self.max_files {
+                self.truncated = true;
+                self.complete = false;
+                self.file_limit_reached = true;
+                return;
+            }
+            let hashed = match result {
+                Ok(hashed) => hashed,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::Interrupted && is_cancelled(cancel) =>
+                {
+                    self.cancelled = true;
+                    self.complete = false;
+                    return;
+                }
+                Err(err) => {
+                    self.read_errors.push(ReadError {
+                        relative_path: entry.relative_path,
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+            };
+            self.files.push(CollectedFile {
+                relative_path: entry.relative_path,
+                file_name: entry.file_name,
+                format: entry.format,
                 size_bytes: hashed.size_bytes,
                 mtime_ms: hashed.mtime_ms,
                 sha256: hashed.sha256,
                 stable: hashed.stable,
-                absolute_path: full_path,
-            }),
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted && is_cancelled(cancel) => {
-                *cancelled = true;
-                *complete = false;
-                return;
-            }
-            Err(err) => read_errors.push(ReadError {
-                relative_path,
-                message: err.to_string(),
-            }),
+                absolute_path: entry.absolute_path,
+            });
         }
     }
+}
+
+fn hash_batch(
+    batch: &[PendingFile],
+    threads: usize,
+    cancel: Option<&AtomicBool>,
+) -> Vec<std::io::Result<HashedFile>> {
+    hash_batch_with(batch, threads, cancel, hash_file_with_buffer)
+}
+
+type HashResult = std::io::Result<HashedFile>;
+
+fn hash_batch_with<F>(
+    batch: &[PendingFile],
+    threads: usize,
+    cancel: Option<&AtomicBool>,
+    hash_one: F,
+) -> Vec<HashResult>
+where
+    F: Fn(&Path, &mut [u8], Option<&std::sync::Mutex<()>>, Option<&AtomicBool>) -> HashResult
+        + Sync,
+{
+    let threads = threads.max(1).min(batch.len());
+    if threads <= 1 || batch.len() < MIN_PARALLEL_BATCH {
+        let mut buffer = vec![0u8; HASH_BUFFER_BYTES];
+        return batch
+            .iter()
+            .map(|entry| hash_one(&entry.absolute_path, &mut buffer, None, cancel))
+            .collect();
+    }
+
+    let single_stream = std::sync::Mutex::new(());
+    let per_worker = batch.len().div_ceil(threads);
+    let mut parts: Vec<Vec<Option<HashResult>>> = (0..threads)
+        .map(|_| (0..per_worker).map(|_| None).collect())
+        .collect();
+    std::thread::scope(|scope| {
+        let mut spawned = Vec::new();
+        for (worker, part) in parts.iter_mut().enumerate() {
+            let single_stream = &single_stream;
+            let hash_one = &hash_one;
+            let started = std::thread::Builder::new()
+                .name("guanlan-collect-hash".to_owned())
+                .spawn_scoped(scope, move || {
+                    let mut buffer = vec![0u8; HASH_BUFFER_BYTES];
+                    for (slot, index) in part.iter_mut().zip((worker..batch.len()).step_by(threads))
+                    {
+                        *slot = Some(hash_one(
+                            &batch[index].absolute_path,
+                            &mut buffer,
+                            Some(single_stream),
+                            cancel,
+                        ));
+                    }
+                });
+            if let Ok(handle) = started {
+                spawned.push(handle);
+            }
+        }
+        for handle in spawned {
+            if handle.join().is_err() {
+                eprintln!("guanlan 采集：哈希线程异常退出，未完成的文件改由采集线程计算");
+            }
+        }
+    });
+
+    let mut slots: Vec<Option<HashResult>> = (0..batch.len()).map(|_| None).collect();
+    for (worker, part) in parts.into_iter().enumerate() {
+        for (offset, result) in part.into_iter().enumerate() {
+            if result.is_some() {
+                slots[worker + offset * threads] = result;
+            }
+        }
+    }
+    let mut buffer = vec![0u8; HASH_BUFFER_BYTES];
+    slots
+        .into_iter()
+        .enumerate()
+        .map(|(index, slot)| {
+            slot.unwrap_or_else(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    hash_one(&batch[index].absolute_path, &mut buffer, None, cancel)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(std::io::Error::other("哈希线程异常退出，本文件本轮未读取"))
+                })
+            })
+        })
+        .collect()
 }
 
 fn join_rel(relative_dir: &str, name: &str) -> String {
@@ -884,6 +1142,38 @@ pub struct HashedFile {
     pub stable: bool,
 }
 
+/// 流式哈希的读缓冲，也是「单次读取即可读完」的界限：不超过它的文件并行哈希，
+/// 更大的文件同一时刻只读一个，保持单一流式读取。
+pub const HASH_BUFFER_BYTES: usize = 64 * 1024;
+/// 一批一起哈希的文件数：批内按线程数交错分配，批间由采集线程按遍历顺序回填。
+pub const HASH_BATCH: usize = 512;
+/// 少于这个文件数不值得另起线程，直接在采集线程上算。
+pub const MIN_PARALLEL_BATCH: usize = 32;
+/// 并行哈希的线程数上限。
+pub const MAX_HASH_THREADS: usize = 8;
+
+/// 并行哈希的线程数：默认取可用核数（至多 [`MAX_HASH_THREADS`]），
+/// 环境变量 `GUANLAN_HASH_THREADS` 显式设置时优先，设为 `1` 即回到单线程采集。
+pub fn hash_threads() -> usize {
+    hash_threads_from(
+        std::env::var_os("GUANLAN_HASH_THREADS")
+            .as_deref()
+            .and_then(|raw| raw.to_str()),
+        std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1),
+    )
+}
+
+fn hash_threads_from(setting: Option<&str>, available: usize) -> usize {
+    if let Some(count) = setting
+        .and_then(|text| text.trim().parse::<usize>().ok())
+        .filter(|count| *count > 0)
+    {
+        return count.min(64);
+    }
+    available.clamp(1, MAX_HASH_THREADS)
+}
 /// 稳定读取：先 stat，读取并算哈希，再 stat；期间 size/mtime 变化则重读一次。
 ///
 /// 第二次仍不稳定时 `stable` 仍为 false —— 调用方按读取问题处理，本轮不落版本
@@ -900,15 +1190,39 @@ pub fn hash_file_stable_cancellable(
     path: &Path,
     cancel: Option<&AtomicBool>,
 ) -> std::io::Result<HashedFile> {
-    let first = attempt_hash_cancellable(path, cancel)?;
+    let mut buffer = vec![0u8; HASH_BUFFER_BYTES];
+    hash_file_with_buffer(path, &mut buffer, None, cancel)
+}
+
+fn hash_file_with_buffer(
+    path: &Path,
+    buffer: &mut [u8],
+    single_stream: Option<&std::sync::Mutex<()>>,
+    cancel: Option<&AtomicBool>,
+) -> std::io::Result<HashedFile> {
+    let first = attempt_hash(path, buffer, single_stream, cancel)?;
     if first.stable {
         return Ok(first);
     }
-    attempt_hash_cancellable(path, cancel)
+    attempt_hash(path, buffer, single_stream, cancel)
 }
 
-fn attempt_hash_cancellable(
+fn single_stream_guard<'a>(
+    size_bytes: i64,
+    buffer_bytes: usize,
+    single_stream: Option<&'a std::sync::Mutex<()>>,
+) -> Option<std::sync::MutexGuard<'a, ()>> {
+    if size_bytes > buffer_bytes as i64 {
+        single_stream.map(|gate| gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    } else {
+        None
+    }
+}
+
+fn attempt_hash(
     path: &Path,
+    buffer: &mut [u8],
+    single_stream: Option<&std::sync::Mutex<()>>,
     cancel: Option<&AtomicBool>,
 ) -> std::io::Result<HashedFile> {
     if is_cancelled(cancel) {
@@ -918,9 +1232,9 @@ fn attempt_hash_cancellable(
         ));
     }
     let before = stat_fingerprint(path)?;
+    let _one_large_file_at_a_time = single_stream_guard(before.size, buffer.len(), single_stream);
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
     loop {
         if is_cancelled(cancel) {
             return Err(std::io::Error::new(
@@ -928,11 +1242,11 @@ fn attempt_hash_cancellable(
                 "采集已取消",
             ));
         }
-        let read = file.read(&mut buf)?;
+        let read = file.read(buffer)?;
         if read == 0 {
             break;
         }
-        hasher.update(&buf[..read]);
+        hasher.update(&buffer[..read]);
     }
     let after = stat_fingerprint(path)?;
     let stable = before.size == after.size && before.mtime_ns == after.mtime_ns;
@@ -993,6 +1307,81 @@ mod tests {
             std::env::temp_dir().join(format!("guanlan-collect-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn pinned_tree(dir: &Path) {
+        write(dir, ".gitignore", b"*.log\nbuild/\n.env.local\n");
+        write(dir, "a.md", b"# a");
+        write(dir, "b.md", b"# b");
+        write(dir, "z.log", b"log");
+        write(dir, "node_modules/x.md", b"dep");
+        write(dir, ".hidden/h.md", b"hidden");
+        write(dir, "empty.bin", b"");
+        write(dir, "s65535.bin", &[7u8; 65535]);
+        write(dir, "s65536.bin", &[7u8; 65536]);
+        write(dir, "s65537.bin", &[7u8; 65537]);
+        write(dir, "s200000.bin", &[7u8; 200_000]);
+        write(dir, "笔记 一.md", "# 中文\n".as_bytes());
+        write(dir, "sub/.gitignore", b"*.bak\nscratch/\n!keep.bak\n");
+        write(dir, "sub/x.bak", b"bak");
+        write(dir, "sub/keep.bak", b"keep");
+        write(dir, "sub/scratch/y.md", b"y");
+        for i in 0..40 {
+            write(
+                dir,
+                &format!("sub/f_{i:02}.md"),
+                format!("# f{i}").as_bytes(),
+            );
+        }
+        for i in 0..50 {
+            write(
+                dir,
+                &format!("many/m_{i:03}.md"),
+                format!("# m{i}").as_bytes(),
+            );
+        }
+        for i in 0..120 {
+            write(dir, &format!("media/v_{i:03}.mp4"), &[7u8; 2048]);
+        }
+        write(dir, "deep/l1/l2/l3/l4/l5/l6/l7/l8/l9/leaf.md", b"# deep");
+    }
+
+    fn pin_summary(result: &CollectResult) -> String {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for file in &result.files {
+            for byte in file.relative_path.bytes() {
+                hash ^= byte as u64;
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+            hash ^= 0x1f;
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+        let name_at = |index: usize| {
+            result
+                .files
+                .get(index)
+                .map_or("-".to_owned(), |file| file.relative_path.clone())
+        };
+        format!(
+            "{} {} {} {} {} {} {} {:08x}",
+            result.complete as u8,
+            result.truncated as u8,
+            result.cancelled as u8,
+            result.ignored_count,
+            result.skipped_dirs.len(),
+            result.files.len(),
+            name_at(result.files.len().saturating_sub(1)),
+            hash as u32
+        )
+    }
+
+    fn paths_of(result: &CollectResult) -> String {
+        result
+            .files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
@@ -1257,6 +1646,542 @@ mod tests {
         assert!(specific.cancelled);
         assert!(specific.read_errors.is_empty());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+    fn collect_with_threads(
+        dir: &Path,
+        max_files: usize,
+        max_depth: usize,
+        threads: usize,
+    ) -> CollectResult {
+        collect_workspace_with_threads(dir, &[], max_files, max_depth, None, true, threads)
+    }
+
+    type CollectedSnapshot = (
+        Vec<(String, String, i64, bool, String)>,
+        Vec<(String, String)>,
+        bool,
+        bool,
+        bool,
+        usize,
+        Vec<String>,
+    );
+
+    fn snapshot_of(result: &CollectResult) -> CollectedSnapshot {
+        let mut read_errors: Vec<(String, String)> = result
+            .read_errors
+            .iter()
+            .map(|err| (err.relative_path.clone(), err.message.clone()))
+            .collect();
+        read_errors.sort();
+        (
+            result
+                .files
+                .iter()
+                .map(|file| {
+                    (
+                        file.relative_path.clone(),
+                        file.sha256.clone(),
+                        file.size_bytes,
+                        file.stable,
+                        file.format.as_str().to_owned(),
+                    )
+                })
+                .collect(),
+            read_errors,
+            result.complete,
+            result.truncated,
+            result.cancelled,
+            result.ignored_count,
+            result
+                .skipped_dirs
+                .iter()
+                .map(|dir| dir.relative_path.clone())
+                .collect(),
+        )
+    }
+
+    fn mixed_tree(tag: &str) -> PathBuf {
+        let dir = tmp_dir(tag);
+        write(&dir, ".gitignore", b"*.log\n");
+        write(&dir, "a.md", b"# a");
+        write(&dir, "empty.bin", b"");
+        write(&dir, "at-buffer.bin", &vec![1u8; HASH_BUFFER_BYTES]);
+        write(&dir, "over-buffer.bin", &vec![2u8; HASH_BUFFER_BYTES + 1]);
+        write(&dir, "large.bin", &vec![3u8; HASH_BUFFER_BYTES * 5 + 7]);
+        write(&dir, "sub/.gitignore", b"*.bak\n!keep.bak\n");
+        write(&dir, "sub/skip.bak", b"bak");
+        write(&dir, "sub/keep.bak", b"keep");
+        for i in 0..70 {
+            write(
+                &dir,
+                &format!("sub/f_{i:02}.md"),
+                format!("# f{i}").as_bytes(),
+            );
+        }
+        for i in 0..120 {
+            write(&dir, &format!("media/v_{i:03}.mp4"), &[9u8; 64]);
+        }
+        write(&dir, "deep/l2/l3/l4/leaf.md", b"# deep");
+        dir
+    }
+
+    #[test]
+    fn parallel_collection_matches_single_threaded_collection() {
+        let dir = mixed_tree("parallel-equal");
+        let single = snapshot_of(&collect_with_threads(
+            &dir,
+            DEFAULT_MAX_FILES,
+            DEFAULT_MAX_DEPTH,
+            1,
+        ));
+        assert!(
+            single.0.iter().any(|file| file.0 == "over-buffer.bin"),
+            "夹具应包含恰好跨过读缓冲大小的文件"
+        );
+        assert!(single.6.contains(&"media".to_owned()), "媒体目录应被熔断");
+        assert_eq!(single.5, 1, "sub/skip.bak 被嵌套规则忽略");
+        for threads in [2, 3, 8, 64] {
+            let parallel = snapshot_of(&collect_with_threads(
+                &dir,
+                DEFAULT_MAX_FILES,
+                DEFAULT_MAX_DEPTH,
+                threads,
+            ));
+            assert_eq!(
+                parallel, single,
+                "{threads} 线程的采集结果应与单线程逐项一致"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn limits_cut_the_same_files_whatever_the_thread_count() {
+        let dir = mixed_tree("parallel-limits");
+        for max_files in [
+            0usize, 1, 3, 7, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 1000,
+        ] {
+            for max_depth in [DEFAULT_MAX_DEPTH, 3] {
+                let single = snapshot_of(&collect_with_threads(&dir, max_files, max_depth, 1));
+                let parallel = snapshot_of(&collect_with_threads(&dir, max_files, max_depth, 8));
+                assert_eq!(
+                    parallel, single,
+                    "max_files={max_files} max_depth={max_depth}：触顶与截断判定不应随线程数变化"
+                );
+            }
+        }
+
+        let total = collect_with_threads(&dir, usize::MAX, DEFAULT_MAX_DEPTH, 8)
+            .files
+            .len();
+        let at_limit = collect_with_threads(&dir, total, DEFAULT_MAX_DEPTH, 8);
+        assert_eq!(at_limit.files.len(), total);
+        assert!(
+            at_limit.truncated,
+            "收满上限后遍历还遇到被忽略的条目时，与单线程一样标记截断"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bulk_media_directory_is_judged_by_its_own_entries_before_the_depth_limit() {
+        let dir = mixed_tree("bulk-own-entries");
+        let result = collect_with_threads(&dir, DEFAULT_MAX_FILES, 0, 8);
+        assert!(
+            result
+                .skipped_dirs
+                .iter()
+                .any(|skipped| skipped.relative_path == "media"),
+            "熔断看的是子目录自己的条目"
+        );
+        assert!(!result
+            .files
+            .iter()
+            .any(|file| file.relative_path.starts_with("media/")));
+        assert!(result.truncated, "deep 超出深度上限，范围不完整");
+        assert!(!result.complete);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn pending_batch(dir: &Path, count: usize) -> Vec<PendingFile> {
+        (0..count)
+            .map(|index| {
+                let name = format!("f_{index:02}.bin");
+                write(dir, &name, &[index as u8; 8]);
+                PendingFile {
+                    relative_path: name.clone(),
+                    file_name: name.clone(),
+                    format: FileFormat::of_extension("bin"),
+                    absolute_path: dir.join(&name),
+                }
+            })
+            .collect()
+    }
+
+    fn fake_hash_of_name(
+        path: &Path,
+        _: &mut [u8],
+        _: Option<&std::sync::Mutex<()>>,
+        _: Option<&AtomicBool>,
+    ) -> std::io::Result<HashedFile> {
+        Ok(HashedFile {
+            sha256: path
+                .file_name()
+                .expect("文件名")
+                .to_string_lossy()
+                .into_owned(),
+            size_bytes: 8,
+            mtime_ms: 0.0,
+            stable: true,
+        })
+    }
+
+    #[test]
+    fn batch_hashes_files_concurrently_and_reports_in_collection_order() {
+        let dir = tmp_dir("batch-order");
+        fs::create_dir_all(&dir).expect("建目录");
+        let batch = pending_batch(&dir, 48);
+        let in_flight = std::sync::atomic::AtomicUsize::new(0);
+        let peak = std::sync::atomic::AtomicUsize::new(0);
+        let slow_hash = |path: &Path,
+                         buffer: &mut [u8],
+                         gate: Option<&std::sync::Mutex<()>>,
+                         cancel: Option<&AtomicBool>|
+         -> std::io::Result<HashedFile> {
+            let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            fake_hash_of_name(path, buffer, gate, cancel)
+        };
+
+        let results = hash_batch_with(&batch, 4, None, slow_hash);
+
+        let reported: Vec<&str> = results
+            .iter()
+            .map(|result| result.as_ref().expect("全部读取成功").sha256.as_str())
+            .collect();
+        assert_eq!(
+            reported,
+            (0..48)
+                .map(|index| format!("f_{index:02}.bin"))
+                .collect::<Vec<_>>(),
+            "结果按采集顺序回填，与哪个线程先算完无关"
+        );
+        assert!(
+            peak.load(Ordering::SeqCst) >= 2,
+            "4 个哈希线程应同时读取多个文件，实测并发峰值 {}",
+            peak.load(Ordering::SeqCst)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_abandoned_by_a_panicking_worker_become_read_errors() {
+        let dir = tmp_dir("batch-panic");
+        fs::create_dir_all(&dir).expect("建目录");
+        let batch = pending_batch(&dir, 48);
+        let crashing_hash = |path: &Path,
+                             buffer: &mut [u8],
+                             gate: Option<&std::sync::Mutex<()>>,
+                             cancel: Option<&AtomicBool>|
+         -> std::io::Result<HashedFile> {
+            if path.file_name().expect("文件名") == "f_13.bin" {
+                std::panic::panic_any("注入的哈希线程崩溃");
+            }
+            fake_hash_of_name(path, buffer, gate, cancel)
+        };
+
+        let results = hash_batch_with(&batch, 4, None, crashing_hash);
+
+        assert_eq!(results.len(), 48, "每个文件都有结果");
+        for (index, result) in results.iter().enumerate() {
+            if index == 13 {
+                let message = result
+                    .as_ref()
+                    .expect_err("崩溃线程留下的文件按读取问题记账")
+                    .to_string();
+                assert!(message.contains("异常退出"), "实际错误：{message}");
+            } else {
+                assert!(
+                    result.is_ok(),
+                    "f_{index:02}.bin 应由其它线程或采集线程完成"
+                );
+            }
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_files_larger_than_the_buffer_take_the_single_stream_gate() {
+        let gate = std::sync::Mutex::new(());
+        assert!(
+            single_stream_guard(HASH_BUFFER_BYTES as i64, HASH_BUFFER_BYTES, Some(&gate)).is_none()
+        );
+        assert!(
+            single_stream_guard(HASH_BUFFER_BYTES as i64 + 1, HASH_BUFFER_BYTES, Some(&gate))
+                .is_some()
+        );
+        assert!(single_stream_guard(1 << 30, HASH_BUFFER_BYTES, None).is_none());
+    }
+
+    #[test]
+    fn hash_threads_follow_explicit_setting_then_available_cores() {
+        assert_eq!(hash_threads_from(None, 24), MAX_HASH_THREADS);
+        assert_eq!(hash_threads_from(None, 2), 2);
+        assert_eq!(hash_threads_from(None, 0), 1);
+        assert_eq!(hash_threads_from(Some(" 1 "), 24), 1);
+        assert_eq!(hash_threads_from(Some("3"), 24), 3);
+        assert_eq!(hash_threads_from(Some("999"), 24), 64);
+        assert_eq!(hash_threads_from(Some("0"), 24), MAX_HASH_THREADS);
+        assert_eq!(hash_threads_from(Some("auto"), 24), MAX_HASH_THREADS);
+    }
+
+    const PINNED_COLLECTIONS: &[(usize, usize, bool, &str)] = &[
+        (0, 0, true, "0 1 0 0 0 0 - 84222325"),
+        (1, 0, true, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 0, true, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 0, true, "0 1 0 0 1 5 s200000.bin 6ae6c2fb"),
+        (40, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (41, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (42, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (60, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (62, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (99, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (100, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (101, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (150, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (200, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (201, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (220, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (usize::MAX, 0, true, "0 1 0 1 1 9 笔记 一.md f03326bc"),
+        (0, 0, false, "0 1 0 0 0 0 - 84222325"),
+        (1, 0, false, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 0, false, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 0, false, "0 1 0 0 0 5 s200000.bin 6ae6c2fb"),
+        (40, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (41, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (42, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (60, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (62, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (99, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (100, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (101, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (150, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (200, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (201, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (220, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (usize::MAX, 0, false, "0 1 0 1 0 9 笔记 一.md f03326bc"),
+        (0, 1, true, "0 1 0 0 0 0 - 84222325"),
+        (1, 1, true, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 1, true, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 1, true, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 1, true, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 1, true, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 1, true, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 1, true, "0 1 0 0 1 60 sub/f_00.md 3cb30354"),
+        (62, 1, true, "0 1 0 0 1 62 sub/f_02.md 3e3f184d"),
+        (99, 1, true, "0 1 0 0 1 99 sub/f_39.md 95c52ccc"),
+        (100, 1, true, "0 1 0 0 1 100 sub/keep.bak 7cbcdf7b"),
+        (101, 1, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (150, 1, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (200, 1, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (201, 1, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (220, 1, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (usize::MAX, 1, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (0, 1, false, "0 1 0 0 0 0 - 84222325"),
+        (1, 1, false, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 1, false, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 1, false, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 1, false, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 1, false, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 1, false, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 1, false, "0 1 0 0 0 60 media/v_005.mp4 6e4395e8"),
+        (62, 1, false, "0 1 0 0 0 62 media/v_007.mp4 939b6df9"),
+        (99, 1, false, "0 1 0 0 0 99 media/v_044.mp4 d5104079"),
+        (100, 1, false, "0 1 0 0 0 100 media/v_045.mp4 7f54f508"),
+        (101, 1, false, "0 1 0 0 0 101 media/v_046.mp4 3cc0988e"),
+        (150, 1, false, "0 1 0 0 0 150 media/v_095.mp4 d4578861"),
+        (200, 1, false, "0 1 0 0 0 200 sub/f_20.md 9586940a"),
+        (201, 1, false, "0 1 0 0 0 201 sub/f_21.md 95704aa3"),
+        (220, 1, false, "0 1 0 0 0 220 sub/keep.bak 0c57f51f"),
+        (usize::MAX, 1, false, "0 1 0 3 0 221 笔记 一.md 75fb0246"),
+        (0, 2, true, "0 1 0 0 0 0 - 84222325"),
+        (1, 2, true, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 2, true, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 2, true, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 2, true, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 2, true, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 2, true, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 2, true, "0 1 0 0 1 60 sub/f_00.md 3cb30354"),
+        (62, 2, true, "0 1 0 0 1 62 sub/f_02.md 3e3f184d"),
+        (99, 2, true, "0 1 0 0 1 99 sub/f_39.md 95c52ccc"),
+        (100, 2, true, "0 1 0 0 1 100 sub/keep.bak 7cbcdf7b"),
+        (101, 2, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (150, 2, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (200, 2, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (201, 2, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (220, 2, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (usize::MAX, 2, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (0, 2, false, "0 1 0 0 0 0 - 84222325"),
+        (1, 2, false, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 2, false, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 2, false, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 2, false, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 2, false, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 2, false, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 2, false, "0 1 0 0 0 60 media/v_005.mp4 6e4395e8"),
+        (62, 2, false, "0 1 0 0 0 62 media/v_007.mp4 939b6df9"),
+        (99, 2, false, "0 1 0 0 0 99 media/v_044.mp4 d5104079"),
+        (100, 2, false, "0 1 0 0 0 100 media/v_045.mp4 7f54f508"),
+        (101, 2, false, "0 1 0 0 0 101 media/v_046.mp4 3cc0988e"),
+        (150, 2, false, "0 1 0 0 0 150 media/v_095.mp4 d4578861"),
+        (200, 2, false, "0 1 0 0 0 200 sub/f_20.md 9586940a"),
+        (201, 2, false, "0 1 0 0 0 201 sub/f_21.md 95704aa3"),
+        (220, 2, false, "0 1 0 0 0 220 sub/keep.bak 0c57f51f"),
+        (usize::MAX, 2, false, "0 1 0 3 0 221 笔记 一.md 75fb0246"),
+        (0, 3, true, "0 1 0 0 0 0 - 84222325"),
+        (1, 3, true, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 3, true, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 3, true, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 3, true, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 3, true, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 3, true, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 3, true, "0 1 0 0 1 60 sub/f_00.md 3cb30354"),
+        (62, 3, true, "0 1 0 0 1 62 sub/f_02.md 3e3f184d"),
+        (99, 3, true, "0 1 0 0 1 99 sub/f_39.md 95c52ccc"),
+        (100, 3, true, "0 1 0 0 1 100 sub/keep.bak 7cbcdf7b"),
+        (101, 3, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (150, 3, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (200, 3, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (201, 3, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (220, 3, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (usize::MAX, 3, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (0, 3, false, "0 1 0 0 0 0 - 84222325"),
+        (1, 3, false, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 3, false, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 3, false, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 3, false, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 3, false, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 3, false, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 3, false, "0 1 0 0 0 60 media/v_005.mp4 6e4395e8"),
+        (62, 3, false, "0 1 0 0 0 62 media/v_007.mp4 939b6df9"),
+        (99, 3, false, "0 1 0 0 0 99 media/v_044.mp4 d5104079"),
+        (100, 3, false, "0 1 0 0 0 100 media/v_045.mp4 7f54f508"),
+        (101, 3, false, "0 1 0 0 0 101 media/v_046.mp4 3cc0988e"),
+        (150, 3, false, "0 1 0 0 0 150 media/v_095.mp4 d4578861"),
+        (200, 3, false, "0 1 0 0 0 200 sub/f_20.md 9586940a"),
+        (201, 3, false, "0 1 0 0 0 201 sub/f_21.md 95704aa3"),
+        (220, 3, false, "0 1 0 0 0 220 sub/keep.bak 0c57f51f"),
+        (usize::MAX, 3, false, "0 1 0 3 0 221 笔记 一.md 75fb0246"),
+        (0, 4, true, "0 1 0 0 0 0 - 84222325"),
+        (1, 4, true, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 4, true, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 4, true, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 4, true, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 4, true, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 4, true, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 4, true, "0 1 0 0 1 60 sub/f_00.md 3cb30354"),
+        (62, 4, true, "0 1 0 0 1 62 sub/f_02.md 3e3f184d"),
+        (99, 4, true, "0 1 0 0 1 99 sub/f_39.md 95c52ccc"),
+        (100, 4, true, "0 1 0 0 1 100 sub/keep.bak 7cbcdf7b"),
+        (101, 4, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (150, 4, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (200, 4, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (201, 4, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (220, 4, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (usize::MAX, 4, true, "0 1 0 3 1 101 笔记 一.md a3610c9a"),
+        (0, 4, false, "0 1 0 0 0 0 - 84222325"),
+        (1, 4, false, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 4, false, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 4, false, "0 1 0 0 0 5 many/m_000.md 7891a162"),
+        (40, 4, false, "0 1 0 0 0 40 many/m_035.md 2cf219c2"),
+        (41, 4, false, "0 1 0 0 0 41 many/m_036.md 13b7877b"),
+        (42, 4, false, "0 1 0 0 0 42 many/m_037.md 7b7c36ed"),
+        (60, 4, false, "0 1 0 0 0 60 media/v_005.mp4 6e4395e8"),
+        (62, 4, false, "0 1 0 0 0 62 media/v_007.mp4 939b6df9"),
+        (99, 4, false, "0 1 0 0 0 99 media/v_044.mp4 d5104079"),
+        (100, 4, false, "0 1 0 0 0 100 media/v_045.mp4 7f54f508"),
+        (101, 4, false, "0 1 0 0 0 101 media/v_046.mp4 3cc0988e"),
+        (150, 4, false, "0 1 0 0 0 150 media/v_095.mp4 d4578861"),
+        (200, 4, false, "0 1 0 0 0 200 sub/f_20.md 9586940a"),
+        (201, 4, false, "0 1 0 0 0 201 sub/f_21.md 95704aa3"),
+        (220, 4, false, "0 1 0 0 0 220 sub/keep.bak 0c57f51f"),
+        (usize::MAX, 4, false, "0 1 0 3 0 221 笔记 一.md 75fb0246"),
+        (0, 32, true, "0 1 0 0 0 0 - 84222325"),
+        (1, 32, true, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 32, true, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 32, true, "0 1 0 0 0 5 empty.bin f8a0b1af"),
+        (40, 32, true, "0 1 0 0 0 40 many/m_034.md 6ae9e4a3"),
+        (41, 32, true, "0 1 0 0 0 41 many/m_035.md 6d3b9017"),
+        (42, 32, true, "0 1 0 0 0 42 many/m_036.md 6ad6d532"),
+        (60, 32, true, "0 1 0 0 1 60 sub/.gitignore 79e7aab9"),
+        (62, 32, true, "0 1 0 0 1 62 sub/f_01.md 663c5762"),
+        (99, 32, true, "0 1 0 0 1 99 sub/f_38.md be6db905"),
+        (100, 32, true, "0 1 0 0 1 100 sub/f_39.md 79b6b159"),
+        (101, 32, true, "0 1 0 0 1 101 sub/keep.bak 98f8b470"),
+        (150, 32, true, "1 0 0 3 1 102 笔记 一.md 01fd1da5"),
+        (200, 32, true, "1 0 0 3 1 102 笔记 一.md 01fd1da5"),
+        (201, 32, true, "1 0 0 3 1 102 笔记 一.md 01fd1da5"),
+        (220, 32, true, "1 0 0 3 1 102 笔记 一.md 01fd1da5"),
+        (usize::MAX, 32, true, "1 0 0 3 1 102 笔记 一.md 01fd1da5"),
+        (0, 32, false, "0 1 0 0 0 0 - 84222325"),
+        (1, 32, false, "0 1 0 0 0 1 .gitignore 2af1f0ce"),
+        (2, 32, false, "0 1 0 0 0 2 a.md fae83605"),
+        (5, 32, false, "0 1 0 0 0 5 empty.bin f8a0b1af"),
+        (40, 32, false, "0 1 0 0 0 40 many/m_034.md 6ae9e4a3"),
+        (41, 32, false, "0 1 0 0 0 41 many/m_035.md 6d3b9017"),
+        (42, 32, false, "0 1 0 0 0 42 many/m_036.md 6ad6d532"),
+        (60, 32, false, "0 1 0 0 0 60 media/v_004.mp4 ac95a340"),
+        (62, 32, false, "0 1 0 0 0 62 media/v_006.mp4 e4187c4f"),
+        (99, 32, false, "0 1 0 0 0 99 media/v_043.mp4 4c394de4"),
+        (100, 32, false, "0 1 0 0 0 100 media/v_044.mp4 ea63553c"),
+        (101, 32, false, "0 1 0 0 0 101 media/v_045.mp4 5d709f09"),
+        (150, 32, false, "0 1 0 0 0 150 media/v_094.mp4 ce658cee"),
+        (200, 32, false, "0 1 0 0 0 200 sub/f_19.md 4fe108b5"),
+        (201, 32, false, "0 1 0 0 0 201 sub/f_20.md 13d702ff"),
+        (220, 32, false, "0 1 0 0 0 220 sub/f_39.md a912f39d"),
+        (usize::MAX, 32, false, "1 0 0 3 0 222 笔记 一.md 93507029"),
+    ];
+
+    const PINNED_CANCELLED_COLLECTIONS: &[(usize, usize, bool, &str)] = &[
+        (0, 0, true, "0 0 1 0 0 0 - 84222325"),
+        (0, 0, false, "0 0 1 0 0 0 - 84222325"),
+        (0, 3, true, "0 0 1 0 0 0 - 84222325"),
+        (0, 3, false, "0 0 1 0 0 0 - 84222325"),
+    ];
+
+    #[test]
+    fn collection_outcomes_match_the_vectors_pinned_from_the_previous_collector() {
+        let dir = tmp_dir("pinned");
+        pinned_tree(&dir);
+        for (max_files, max_depth, skip_bulk, expected) in PINNED_COLLECTIONS {
+            let result =
+                collect_workspace_with_policy(&dir, &[], *max_files, *max_depth, None, *skip_bulk);
+            assert_eq!(
+                pin_summary(&result),
+                *expected,
+                "max_files={max_files} max_depth={max_depth} skip_bulk={skip_bulk}，字段依次是 \
+                 complete truncated cancelled ignored skipped files 末个路径 路径序列的 FNV 哈希：\n{}",
+                paths_of(&result)
+            );
+        }
+        for (_, max_depth, skip_bulk, expected) in PINNED_CANCELLED_COLLECTIONS {
+            let cancel = AtomicBool::new(true);
+            let result =
+                collect_workspace_with_policy(&dir, &[], 0, *max_depth, Some(&cancel), *skip_bulk);
+            assert_eq!(
+                pin_summary(&result),
+                *expected,
+                "取消前已采集：max_depth={max_depth} skip_bulk={skip_bulk}"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
