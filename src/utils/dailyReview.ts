@@ -1,15 +1,10 @@
 import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
 import { cleanDisplayText } from './displayText';
-import { basenameOf } from './documentIdentity';
+import { basenameOf, isToolNoisePath } from './documentIdentity';
 import { isNoiseFilePath, semanticRoleOfPath } from './assetRoles';
 import { classifyEventKindBucket, type ActivityKindBucket } from './contributionGraph';
 import { localDay, type EventTimeOrder } from './timeFormat';
-import {
-  groupFilesIntoPackages,
-  stageOfPath,
-  taskPackageOf,
-  type StageRole,
-} from './taskPackages';
+import { stageOfPath, taskPackageOf, type StageRole } from './taskPackages';
 
 const ITERATION_EVENT_KINDS = new Set([
   'appeared',
@@ -140,12 +135,39 @@ export function filterEventsBySemanticRole(
   });
 }
 
+function createPackageResolver(files: readonly FileRecord[]) {
+  const names = new Map<string, string>();
+  const missing = new Set<string>();
+  let inhabited: Set<string> | null = null;
+  return (file: FileRecord): { id: string; name: string } | null => {
+    const { id, name } = taskPackageOf(file.relative_path);
+    if (names.has(id)) return { id, name: names.get(id)! };
+    if (missing.has(id)) return null;
+    if (isToolNoisePath(file.relative_path)) {
+      if (inhabited === null) {
+        inhabited = new Set(
+          files
+            .filter((f) => !isToolNoisePath(f.relative_path))
+            .map((f) => taskPackageOf(f.relative_path).id)
+        );
+      }
+      if (!inhabited.has(id)) {
+        missing.add(id);
+        return null;
+      }
+    }
+    names.set(id, name);
+    return { id, name };
+  };
+}
+
 /**
  * 构建每日三轨复盘流。key 在 day 单元为 YYYY-MM-DD，week 单元为该周周一；
  * label 是摘要条日期文案。三轨口径：行（迭代）= 文件活动事件按任务包归组，
  * 工具噪音与黑名单文件不进流；断（拍板）= 决策事件 + 当日确认的拍板账本
  * 条目，按 decision_id 去重；知（记忆）= 记忆载体文件在窗口内的变更。
  * 计数全部来自真实事件与账本，读不到就少展示，零捏造。
+ * 任务包按需解析：只有出现迭代事件的文件才落到包上，不把全部文件预先归组成包。
  */
 export function buildDailyReviewStream(input: {
   events: readonly TimelineEvent[];
@@ -161,8 +183,7 @@ export function buildDailyReviewStream(input: {
   const dayLimit = input.dayLimit ?? 30;
 
   const fileById = new Map(files.map((f) => [f.file_id, f]));
-  const packages = groupFilesIntoPackages([...files]);
-  const packageById = new Map(packages.map((p) => [p.id, p]));
+  const packageOf = createPackageResolver(files);
 
   const decisionById = new Map(decisions.map((d) => [d.decision_id, d]));
   const confirmedByDay = new Map<string, DecisionAssertion[]>();
@@ -219,16 +240,16 @@ export function buildDailyReviewStream(input: {
 
     const packageAgg = new Map<
       string,
-      { files: DailyReviewFileRef[]; eventCount: number; latest: TimelineEvent }
+      { name: string; files: DailyReviewFileRef[]; eventCount: number; latest: TimelineEvent }
     >();
     for (const [fileId, { latest, count }] of activityByFile(w.iterationEvents, order)) {
       const file = fileById.get(fileId);
       if (!file) continue;
-      const pkg = packageById.get(taskPackageOf(file.relative_path).id);
+      const pkg = packageOf(file);
       if (!pkg) continue;
       let agg = packageAgg.get(pkg.id);
       if (!agg) {
-        agg = { files: [], eventCount: 0, latest };
+        agg = { name: pkg.name, files: [], eventCount: 0, latest };
         packageAgg.set(pkg.id, agg);
       }
       agg.files.push(reviewFileRef(file, latest));
@@ -237,7 +258,6 @@ export function buildDailyReviewStream(input: {
     }
     const iterations: DailyReviewIterationCard[] = [...packageAgg.entries()]
       .map(([packageId, agg]) => {
-        const pkg = packageById.get(packageId)!;
         const stage = agg.files
           .map((f) => stageOfPath(fileById.get(f.fileId)!.relative_path))
           .reduce<StageRole>((best, role) => {
@@ -250,7 +270,7 @@ export function buildDailyReviewStream(input: {
           }, '待分类');
         return {
           packageId,
-          name: pkg.name,
+          name: agg.name,
           stage,
           fileCount: agg.files.length,
           eventCount: agg.eventCount,

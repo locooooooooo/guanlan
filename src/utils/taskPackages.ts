@@ -268,20 +268,26 @@ export const CONTAINER_DEFAULT_STAGE: Readonly<Record<string, StageRole>> = {
   output: '执行',
 };
 
+const STAGE_KEYWORDS_LOWER: ReadonlyArray<{ role: StageRole; keywords: readonly string[] }> =
+  STAGE_KEYWORDS.map(({ role, keywords }) => ({
+    role,
+    keywords: keywords.map((kw) => kw.toLowerCase()),
+  }));
+
 /**
  * 文档阶段：basename 决策强信号（优先于一切关键词）→basename 关键词(小写 contains)
  * →容器默认→'待分类'。容器判定取路径自身前缀：先看两段容器键（01-方案文档/<容器>），
  * 再看单段键（output）。
  */
 export function stageOfPath(relativePath: string): StageRole {
-  const base = basenameOf(relativePath).toLowerCase();
   const name = basenameOf(relativePath);
+  const base = name.toLowerCase();
   for (const kw of DECISION_BASENAME_KEYWORDS) {
     if (name.includes(kw)) return '决策';
   }
-  for (const { role, keywords } of STAGE_KEYWORDS) {
+  for (const { role, keywords } of STAGE_KEYWORDS_LOWER) {
     for (const kw of keywords) {
-      if (base.includes(kw.toLowerCase())) return role;
+      if (base.includes(kw)) return role;
     }
   }
 
