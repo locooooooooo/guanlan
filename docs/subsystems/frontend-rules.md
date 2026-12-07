@@ -60,6 +60,14 @@
 - `buildSelectionIntent` 把纸面选区原文翻译成三动作之一：转为待拍板分歧（**唯一写文件的动作**，要求桌面桥在场且有行锚，缺席时诚实禁用）、纠偏并记入铁律（零文件写入：记纠偏批注并入证据篮，入宪在记忆卡片墙一键完成）、标记已读到这里（推进 `last_section_id`，不动已读基线）。前置不满足一律返回 `null`，不替用户编纠偏内容，只引用选段原文（归一空白后 ≤240 字符）。
 - `changedBlockLines` 按 `computeChangedSectionsSinceRead` 的章节口径把「上次读后有改动的章节」映射到正文块行号，阅读纸在这些块左侧画 `--sem-iteration` 青蓝细线。**画线不等于已读**：边线绝不顺手推进 `last_read_revision_id`（LESSONS「读到这里不能顺手清掉未读」），水位线仍走显式按钮。
 
+### 案头台历与整月挂历（时间诚实与物理隐喻）
+
+纯粹呈现层规则（[`deskCalendar.ts`](../../src/utils/deskCalendar.ts)），不改写任何服务端指标：
+
+- **自然日时间诚实**：`buildDeskDayPageModel` 按 `localDay(...) === selectedDate` 严格归属当日工作回合与新立记忆，绝不把多日前的旧提交塞进「今天」；当日无任何待拍板、已定案、回合、新记忆、索引事件与任务单回执且 `isToday === true` 时，`isPeacefulEmpty` 为真，界面进入「今日清平」与上一活跃日快捷便签。
+- **跨日未决结转**：历史上产生的未决架构分歧（排除候选项与当前刚拍板项）在「今日」页置顶渲染并标记 `isCarriedOver` 与 `originMonthDay`（如 `源自 12-04 遗留`），不因跨日而被淹没，但绝不叠到无关的历史空白页上。
+- **日签与活跃日跳转**：`extractDailySign` 剥离常见 Git 前缀、Markdown 符号与路径装饰并截断为至多 12 个字，确保 7 列月历格单行不撑爆；`findAdjacentActiveDays` 只沿 `buildActiveDaysIndex` 产出的有记录日序列跳转，自动越过无提交日与空白周末。
+
 ### 工作回合聚合与批阅锚点
 
 两条**前端专用**呈现层规则（[`sessionBursts.ts`](../../src/utils/sessionBursts.ts)、[`reviewAnchor.ts`](../../src/utils/reviewAnchor.ts)），不在跨语言镜像表里：
@@ -95,7 +103,7 @@
 
 ## 约束
 
-- **纯函数模块不得导入 `.css` 或 React。** `stateProjection.ts`、`decisionBlocks.ts`、`multimodalDiff.ts`、`chronosDigest.ts`、`contextBudget.ts`、`dispatchBrief.ts`、`dispatchReview.ts` 都要在 node 测试里直接可导入。
+- **纯函数模块不得导入 `.css` 或 React。** `stateProjection.ts`、`decisionBlocks.ts`、`multimodalDiff.ts`、`chronosDigest.ts`、`contextBudget.ts`、`dispatchBrief.ts`、`dispatchReview.ts`、`deskCalendar.ts` 都要在 node 测试里直接可导入。
 - **对 `apiTypes.ts` 只做类型导入**，编译期擦除，避免与 services 层形成运行时回环。
 - **`contextSanitizer.ts` 绝不读取 `process.env` 或任何宿主环境变量**，只做确定性的文本与路径检测。
 - **改镜像规则时，同一改动里两侧一起改**，并在提交说明里写明另一侧改了什么。

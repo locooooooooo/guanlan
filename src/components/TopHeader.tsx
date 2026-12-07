@@ -899,12 +899,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               onChange={(key) => onSelectTab(key as PrimaryTab)}
               className="shrink-0"
               items={[
-                { key: 'home', label: <span>首页</span> },
+                {
+                  key: 'home',
+                  label: (
+                    <span title="日历 · 案头单页台历与整月挂历（M 键缩放）">
+                      日历
+                    </span>
+                  ),
+                },
                 {
                   key: 'panorama',
                   label: (
-                    <span title={`全景溯源 · 共 ${eventCount} 条事件`}>
-                      全景溯源
+                    <span title={`星图 · 全局时间轴星图 · 共 ${eventCount} 条事件`}>
+                      星图
                     </span>
                   ),
                 },
@@ -915,11 +922,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       className="inline-flex items-center"
                       title={
                         unreadFilesCount > 0
-                          ? `知识资产库 · 共 ${config.enumSnapshot.totalCount} 份 · 未读 ${unreadFilesCount} 份（${unreadStatusLabel('never_read')} / ${unreadStatusLabel('updated_since_last_read')}）`
-                          : `知识资产库 · 共 ${config.enumSnapshot.totalCount} 份`
+                          ? `资产库 · 共 ${config.enumSnapshot.totalCount} 份 · 未读 ${unreadFilesCount} 份（${unreadStatusLabel('never_read')} / ${unreadStatusLabel('updated_since_last_read')}）`
+                          : `资产库 · 共 ${config.enumSnapshot.totalCount} 份`
                       }
                     >
-                      <span>知识资产库</span>
+                      <span>资产库</span>
                     </span>
                   ),
                 },

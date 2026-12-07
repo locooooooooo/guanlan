@@ -328,10 +328,10 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               } else {
                 setCalendarFocusRequest(null);
               }
-              setActiveTab('panorama');
-              setPanoramaMode('list');
-              setReviewDisplayMode('calendar');
+              setActiveTab('home');
             }}
+            onOpenContextDrawer={openContextDrawer}
+            calendarFocusRequest={calendarFocusRequest}
             onPreviewFile={openQuickPreview}
             onDispatchToAgent={(pointers, draft) => {
               ctx.setDispatchDraft(draft ?? null);

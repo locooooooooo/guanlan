@@ -99,7 +99,7 @@ const EMPTY_WALL: MemoryRuleWall = {
   unreadable: [],
 };
 
-test('HomeView Hero 去重口号、问候先于晨报，默认进入单焦气泡模式且只聚焦最重要的一件事', () => {
+test('HomeView 去重口号，默认进入案头单页日历并支持直接原位拍板', () => {
   const html = renderToStaticMarkup(
     React.createElement(HomeView, {
       files: [makeFile('f1', 'docs/首页打磨.md')],
@@ -114,19 +114,12 @@ test('HomeView Hero 去重口号、问候先于晨报，默认进入单焦气泡
 
   assert.equal(html.includes('司辰记时，观澜见脉'), false, '首页不再重复顶栏 Slogan');
   assert.equal(html.includes('⚖'), false, '行动钮使用矢量图标，不裸用 emoji');
-  assert.ok(html.includes('data-home-mode="bubble"'), '首页默认打开单焦气泡模式');
-  assert.equal(html.includes('data-home-asset-scope'), false, '单焦模式下页头右侧不渲染文档/源码计数，避免拉走视线');
-  assert.ok(html.includes('data-home-bubble-stage=""'), '挂载单焦气泡舞台');
-  const bubbleMatches = html.match(/data-home-focus-bubble="/g) ?? [];
-  assert.equal(bubbleMatches.length, 1, '首屏视口内同一时刻只渲染 1 个焦点气泡');
-  assert.ok(html.includes('data-home-focus-bubble="decision"'), '有待拍板时首焦为待拍板气泡');
-  assert.ok(html.includes('data-brief-quick-resolve="dec_1"'), '焦点气泡内直接提供原位拍板主行动钮');
-  assert.ok(html.includes('var(--sem-decision-ink)') && html.includes('var(--paper-on-ink)'), '主钮遵循明暗双态对比度令牌');
-  assert.ok(html.includes('data-home-toggle-overview=""'), '底栏保留按需展开全部概览的入口');
-  const h1Idx = html.indexOf('<h1');
-  const briefIdx = html.indexOf('data-home-brief=');
-  const bubbleIdx = html.indexOf('data-home-focus-bubble=');
-  assert.ok(h1Idx > 0 && h1Idx < briefIdx && briefIdx < bubbleIdx, '视觉流：问候主标题 → 一句话晨报 → 单焦气泡');
+  assert.ok(html.includes('data-home-mode="calendar"'), '首页默认打开案头单页日历模式');
+  assert.ok(html.includes('data-desk-calendar-paper=""'), '挂载 920px 宣纸单页日历');
+  assert.ok(html.includes('data-calendar-decision-item="dec_1"'), '有待拍板时首屏纸面展示待决卡点');
+  assert.ok(html.includes('data-brief-quick-resolve="dec_1"'), '纸面卡点内直接挂载原位拍板表单');
+  assert.ok(html.includes('data-calendar-zoom-month=""'), '页眉提供退后看整月挂历按钮');
+  assert.ok(html.includes('data-home-brief-line=""'), '页眉展示今日一语汇总');
 
   const homeSrc = readSrc('components/HomeView.tsx');
   assert.ok(homeSrc.includes('fetchRevisionContentsBatch('), '首页主动预取记忆载体正文以填充铁律墙');

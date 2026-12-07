@@ -80,11 +80,16 @@ test('接线（源码级）：雷达行与首页卡都有原位拍板入口，�
   assert.ok(quickSrc.includes("cas_ok === false"), 'CAS 冲突如实返回 conflict');
 });
 
-test('接线（源码级）：首页把 onQuickResolved 一路传到卡片，缺一环即失效', () => {
+test('接线（源码级）：首页把 onQuickResolved 一路传到台历原位表单，缺一环即失效', () => {
   const homeSrc = readSrc('components/HomeView.tsx');
   assert.ok(
-    homeSrc.includes('onQuickResolved={onQuickResolved}'),
-    'HomeView 必须把 onQuickResolved 传给 HomeBriefCards（漏传则原位拍板入口整块消失）'
+    homeSrc.includes('onQuickResolved={handleQuickResolved}'),
+    'HomeView 必须把 onQuickResolved 传给 DeskCalendarView（漏传则原位拍板入口整块消失）'
+  );
+  const deskSrc = readSrc('components/DeskCalendarView.tsx');
+  assert.ok(
+    deskSrc.includes('<QuickResolveForm') && deskSrc.includes('onQuickResolved={onQuickResolved}'),
+    'DeskCalendarView 必须把 onQuickResolved 传给 QuickResolveForm'
   );
   const viewsSrc = readSrc('components/app/AppMainViews.tsx');
   assert.ok(viewsSrc.includes('onQuickResolved={(p) =>'), 'AppMainViews 接线（适配 statementId 后转给 store）');

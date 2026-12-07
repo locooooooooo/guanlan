@@ -159,8 +159,9 @@ test('HomeView counts pending decisions from the same considered list as its car
       onOpenDecision: () => {},
     }),
   );
-  assert.match(html, /当前有 2 项待你拍板/, '晨报计数与待拍板卡同源（已考虑列表口径）');
-  assert.ok(html.includes('data-brief-pending-item'), '待拍板卡展示高优条目');
+  assert.match(html, /待你拍板\s*\(2\)/, '案头台历待拍板栏与已考虑列表同源');
+  assert.match(html, /当前有 2 项待你拍板/, '摘要句展示相同待决数量');
+  assert.ok(html.includes('data-calendar-decision-item="dec_1"'), '待拍板栏展示高优条目');
   assert.ok(!html.includes('288'), '首页不再展示服务端全库未决总数，杜绝「0 vs 列表」口径分裂');
 });
 

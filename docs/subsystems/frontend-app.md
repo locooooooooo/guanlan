@@ -46,13 +46,13 @@
 
 ### 全景溯源
 
-在「每日脉络」可以按时段读项目记录，也可以按日期找某份材料。「全局星图」把事件放到同一条时间轴上。
+在顶栏切换到「星图」默认直达**全局星图画布**（`panoramaMode` 默认值为 `'canvas'`，由 `useWorkspaceStore` 初始化）；右上分段器仍可切往「每日脉络」（按日/周流式归档或贡献热力日历），各子模块数据与时间口径保持一致。
 
 | 入口 | 能核对什么 | 实现 |
 | --- | --- | --- |
+| 全局星图（默认） | 画布默认使用抓手，可切换视图、粒度、筛选域和全站主题，也可聚焦司辰。`chronosSliderOpen` 控制司辰立绘，`computeDynamicTrunkEndY` 按活跃日与空档日调整时间轴长度。 | [KnowledgeGraph](../../src/components/KnowledgeGraph.tsx) · [画布控制](../../src/components/graph/useGraphCanvasController.tsx) · [时间轴布局](../../src/components/graph/geometry.ts) |
 | 每日脉络 · 脉络流 | 按日或周折叠为摘要条。展开可看「迭代包」「人类决策」「记忆演进」「已验收任务单」。事件可按五类语义角色筛选，工具噪音从迭代记录中过滤。 | [DailyReviewStream](../../src/components/DailyReviewStream.tsx) · [buildDailyReviewStream](../../src/utils/dailyReview.ts) · [dispatchReview](../../src/utils/dispatchReview.ts) |
-| 每日脉络 · 日历 | 顶部常驻 GitHub 风格 52–53 周贡献热力图（五档绿阶、年份切换与操作类型占比）。月历按天排成七列，选中一天后在右侧读「修改动态」时间线与三类明细（仅有日汇总时显示代表样本）。年度视图用 7 列周对齐绿阶点阵与按月贡献动态。「文档矩阵」打开原有的文件矩阵。 | [DailyReviewCalendar](../../src/components/DailyReviewCalendar.tsx) · [ContributionHeatmap](../../src/components/ContributionHeatmap.tsx) · [贡献图模型](../../src/utils/contributionGraph.ts) · [日期汇总](../../src/utils/dailyCalendar.ts) · [文档矩阵](../../src/components/CalendarBoardView.tsx) · [矩阵窗口化测试](../../test/tl-cal-02-window.test.ts) |
-| 全局星图 | 画布默认使用抓手，可切换视图、粒度、筛选域和全站主题，也可聚焦司辰。`chronosSliderOpen` 控制司辰立绘，`computeDynamicTrunkEndY` 按活跃日与空档日调整时间轴长度。 | [KnowledgeGraph](../../src/components/KnowledgeGraph.tsx) · [画布控制](../../src/components/graph/useGraphCanvasController.tsx) · [时间轴布局](../../src/components/graph/geometry.ts) |
+| 每日脉络 · 贡献矩阵 | 顶部常驻 GitHub 风格 52–53 周贡献热力图（五档绿阶、年份切换与操作类型占比）。月历按天排成七列，选中一天后在右侧读「修改动态」时间线与三类明细（仅有日汇总时显示代表样本）。年度视图用 7 列周对齐绿阶点阵与按月贡献动态。「文档矩阵」打开原有的文件矩阵。 | [DailyReviewCalendar](../../src/components/DailyReviewCalendar.tsx) · [ContributionHeatmap](../../src/components/ContributionHeatmap.tsx) · [贡献图模型](../../src/utils/contributionGraph.ts) · [日期汇总](../../src/utils/dailyCalendar.ts) · [文档矩阵](../../src/components/CalendarBoardView.tsx) · [矩阵窗口化测试](../../test/tl-cal-02-window.test.ts) |
 
 **选日与返回。** 日历首次随索引载入定位到最近有记录的日期，手动选日或翻月后保留位置。只有当日汇总时显示已索引条数，明细载入后再展示文件与决定。通过来源入口从阅读器返回，会回到日历所选日期或脉络流已展开的时段。[日历](../../src/components/DailyReviewCalendar.tsx) · [脉络流](../../src/components/DailyReviewStream.tsx)
 
@@ -64,21 +64,17 @@
 
 ### 首页
 
-**项目的时间跨度。** 左侧「当前项目与迭代周期」可收起，显示项目名、记录起始日、跨度、活跃天数、累计沉淀与截至本地今天的「近 12 周活跃」GitHub 贡献热力矩阵（悬停预览与连更提示；近 12 周静默时提供最近活跃日快捷跳转；点击日期格或「日历记录」直达每日脉络日历）。跨度取已载入记录的首尾两日，首尾都计入。活跃日取日级汇总与事件所在日，两者均无可用日期时才用版本记录。周、月汇总的起点不能证明当天有活动。[项目侧栏](../../src/components/HomeProjectSidebar.tsx) · [贡献热力图](../../src/components/ContributionHeatmap.tsx) · [日期口径](../../src/utils/projectIteration.ts)
+顶栏主导航收敛为正交三项：**「日历 · 星图 · 资产库」**（[TopHeader](../../src/components/TopHeader.tsx) 保持 44px 单行与既定 `PrimaryTab` 键名 `'home' | 'panorama' | 'library'` 不变）。默认首屏为**案头单页台历**，默认收起左侧物理目录树，围绕「今天该审阅/拍板什么，过去每天推了什么」组织双焦段视图：[首页装配](../../src/components/HomeView.tsx) · [台历模型](../../src/utils/deskCalendar.ts)
 
-**晨报的起点。** 有批阅锚点时，从上次批阅时刻统计工作回合。首次使用从本地昨天零点算起，更早的记录在每日脉络查看。普通文件活动称为「项目工作回合」，只有用户实际交棒才显示智能体交接说明。页头列出距上次批阅的时长、最久待决天数与阻塞推进的事项数。[首页装配](../../src/components/HomeView.tsx) · [工作回合聚合与批阅锚点](frontend-rules.md#工作回合聚合与批阅锚点)
+| 视距 | 组件与入口 | 核心职责与视觉约束 |
+| --- | --- | --- |
+| 近景 · 案头单页台历 | [DeskCalendarView](../../src/components/DeskCalendarView.tsx)（`data-home-mode="calendar"`） | 顶部悬 1..31 **月微缩刻度眉**（迭代青点、拍板琥珀点、今日圈环）与 `退后看整月挂历 (M)`；下方在微暗衬底（`--desk-backdrop`）上居中展示 920px 暖白宣纸页（`--desk-paper`，深色模式下对应深暖炭灰纸面），按虚线三原色顺序呈现：**待你拍板（琥珀，含历史遗留 `源自 MM-DD 遗留` 与原位 `QuickResolveForm`）→ 今日推进回合（青蓝）→ 新立长期记忆（苔绿与全量规则抽屉）**；有提交未验收时顶部展示回棒核对条。 |
+| 今日清平诚实空态 | `isPeacefulEmpty`（同在 `DeskCalendarView`） | 严格遵循自然日时间诚实原则——历史工作回合绝不冒充今日。当「今日」无待拍板、无定案、无当日回合、无新立记忆、无当日服务端索引事件且无回执任务单时，呈现留白「今日清平」卡面（不叠三张写着「暂无」的盒子），页脚提供 `[← 翻看上一活跃日]` 便签与至多 3 份核心卷宗入口。 |
+| 远景 · 墙上整月挂历 | [WallCalendarView](../../src/components/WallCalendarView.tsx)（`data-home-mode="wall"`） | 按 `M` 键、点击日期眉或 `退后看整月挂历 (M)` 切换（`120ms ease-out` `.glx-calendar-zoom-enter` 微缩放，支持 `prefers-reduced-motion` 降级）。7 列周一对齐月历格严格只放 3 样东西：**左上日期+微印、居中 `≤12` 字 `dailySign` 日签、底部 1..3 格青蓝脉冲条**，空白周日绝不填废话；顶条提供 `全部 / 仅看拍板日 / 记忆演进` 筛查胶囊；点击历史格跳转至该日台历存档页并挂出右上 `历史回放 · 回到今日 (T)` 书签；经 `onOpenDailyCalendar(date)` 唤起的日历跳转统一收敛回主页。 |
 
-| 用户此时要做什么 | 首页如何呈现 |
-| --- | --- |
-| 决定先看什么 | 主区域默认一次显示一条气泡，依次为待验看/暂停拍板的 `DISP-xxx` 任务单回执、交棒后的核对、待拍板卡点、项目工作回合、项目长期记忆、决策与迭代时间线。`ReviewBoardDrawer` 六泳道视图同步投影活动任务单（卡死归入 `unknown` 泳道）。可从底栏切到「全部概览」。各项均为空时，概览收为一行。[气泡队列](../../src/utils/focusBubbles.ts) · [六泳道看板](../../src/components/ReviewBoardDrawer.tsx) · [全部概览](../../src/components/HomeBriefCards.tsx) |
-| 了解变化及其依据 | 气泡按编号列出事实，并说明本项待确认的事。按类别展示具体改动、现行规则、过往记录或决定的多份来源。首页会预取相关文档和核心界面、逻辑、测试模块的当前与上一版快照。标题清理 Git 提交前缀，脚本明细默认收起。[首页取数](../../src/components/HomeView.tsx) · [速览生成](../../src/utils/focusBubbles.ts) |
-| 停下来核对 | 底栏可关闭自动巡航。开启时，普通气泡在内页播完后可切到下一项，待拍板与待验收事项停在原位。内页有进度提示，悬停、展开文件明细、打开拍板表单或启用减少动态时暂停自动播放。[HomeFocusStage](../../src/components/HomeFocusStage.tsx) |
-| 理解待拍板的顺序 | 晨报、待拍板卡和收起的顶栏雷达共用已载入的未决计数。服务端总数更大时雷达显示 `N+`。首页待拍板与雷达优先级、逐项批阅视图先看来源冲突，再看阻塞项数、证据最早采集时间和决定编号。同等影响下，有有效采集时间的排在前面。卡片用最早采集时间显示悬置天数。[排序与分组](../../src/utils/decisionLists.ts) · [决策雷达](../../src/components/DecisionRadar.tsx) |
-| 作决定或交给智能体 | 在待拍板卡上点选方案或按数字键预选，原位展开拍板表单，拍板成功后可直接「↗ 就此决策签发任务单」。待拍板卡和工作回合都可经「派给智能体」装入派发任务单中心。设置页工作区页签底部支持配置 Tier-3 自定义派发命令模板（仅存 `localStorage`）。用户复制任务单时记录目标文件版本，目标换版后首页出现「去核对」。[首页装配](../../src/components/HomeView.tsx) · [QuickResolveForm](../../src/components/QuickResolveForm.tsx) · [WorkspaceSettingsModal](../../src/components/modals/WorkspaceSettingsModal.tsx) |
+**首页日历快捷键。** 在非输入态且无修饰键时支持全局单键巡检：`M` 在单页台历与整月挂历间缩放切换、`T` 一键跳回今天、`[` / `]` 在案头台历视图下严格按有内容的活跃日索引前后跳转（自动跳过空白周末与无提交日）。
 
-雷达展开时只计算当前所选的优先级、文档或批阅视图，已定案与状态未知的组在展开时才排序和渲染。首页隐藏全局目录侧栏，顶栏导航居中、两侧放工具。阶段分布独立于主区域，有专项且有已分类文档时才显示。「决策」槽把文档份数与未决事项数分开计数。[雷达](../../src/components/DecisionRadar.tsx) · [首页](../../src/components/HomeView.tsx)
-
-首页会预取记忆载体正文来展示现行原则。现行原则和记忆条目都为空、项目仍有待拍板事项时，可从记忆卡进入拍板表单。用户勾选「同步写入项目长期记忆」后，拍板回写任务才更新或创建记忆载体。[工作区写入](workspace-writes.md)
+首页预取记忆载体正文与近期提交，经 `buildDeskDayPageModel` 与 `buildWallMonthModel` 生成只读投影，不消费服务端全库未决总数 `decisionsUnresolvedTotal`（待决计数与卡片列表完全同源）。**拍板优先序与 `QuickResolveForm` 写法不变**：冲突来源最先，其次阻塞项、悬置天数与编号。[排序与分组](../../src/utils/decisionLists.ts) · [QuickResolveForm](../../src/components/QuickResolveForm.tsx) · [工作区写入](workspace-writes.md)
 
 ### 决策雷达
 

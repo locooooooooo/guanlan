@@ -137,7 +137,7 @@ test('普通资料目录按最早和最近记录显示跨度，近七天以今�
   assert.ok(summary.recentSevenDays.every(({ count }) => count === 0));
 });
 
-test('HomeView SSR：渲染项目与迭代周期侧边栏（含项目名、记录跨度与日历快捷入口）', () => {
+test('HomeView SSR：渲染案头日历页眉项目名、月微缩刻度条与整月挂历缩放入口', () => {
   const files = [makeFile('f1', 'docs/plan.md', 'md')];
   const events = [
     makeEvent('e1', 'f1', '2026-11-24'),
@@ -156,20 +156,21 @@ test('HomeView SSR：渲染项目与迭代周期侧边栏（含项目名、记�
       dataSource: 'real',
     } as never)
   );
-  assert.ok(html.includes('data-home-project-sidebar="expanded"'), '首页默认挂载项目信息侧边栏');
-  assert.ok(html.includes('data-home-sidebar-project=""') && html.includes('GuanLan'), '侧栏展示当前项目名');
-  assert.ok(html.includes('记录跨度') && html.includes('8 天'), '侧栏展示首末记录相隔的自然日数，含首尾');
-  assert.ok(html.includes('始于 2026-11-24'), '侧栏展示迭代起始日期');
-  assert.ok(html.includes('data-home-sidebar-open-calendar=""'), '侧栏提供日历记录直达入口');
+  assert.equal(html.includes('data-home-project-sidebar'), false, '默认首页不再渲染左侧物理目录/项目边栏');
+  assert.ok(html.includes('GuanLan'), '台历右上角展示当前项目名');
+  assert.ok(html.includes('data-calendar-month-ribbon=""'), '悬挂载有月微缩刻度眉');
+  assert.ok(html.includes('data-calendar-zoom-month=""'), '提供退后看整月挂历直达入口');
 });
 
-test('首次打开普通资料目录时，旧的工作回合不算入昨日至今的晨报', () => {
+test('首次打开普通资料目录时，历史旧事件不算入今日，如实呈现今日清平并附带最近活跃日便签', () => {
   const files = [makeFile('plan', '策展/展台.md', 'md')];
   const events = [makeEvent('saved', 'plan', '2005-10-06')];
   const html = renderToStaticMarkup(React.createElement(HomeView, {
     files, events, decisions: [], onOpenDoc: () => {}, onOpenPanorama: () => {},
   }));
-  assert.match(html, /昨日至今暂无迭代/);
+  assert.ok(html.includes('data-calendar-peaceful-empty=""'), '今日无实质事件时如实呈递今日清平');
+  assert.ok(html.includes('案头无阻塞卡点，智能体今日尚无新提交'), '严格按自然日诚实呈现，不将历史旧提交冒充为今日');
+  assert.ok(html.includes('data-calendar-peaceful-prev=""'), '提供上一活跃日回看便签');
 });
 
 test('阅读每日记录时，版本链未载入也不会短暂展示最新版正文', () => {

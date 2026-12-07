@@ -402,7 +402,7 @@ test('pickHomeCoverSvgCandidates：每包至多一份、总量封顶、跳过已
   assert.deepEqual(pickHomeCoverSvgCandidates(packages, fileById, 0), [], 'limit 为 0 时返回空');
 });
 
-test('SSR：首页渲染晨报与三张递进主卡，无阶段目录时不挂五阶段分布', () => {
+test('SSR：首页渲染案头单页日历，零活动时呈现今日清平且不再堆叠仪表盘卡片', () => {
   const files = [makeFile('a', 'docs/方案/a.md', 'md'), makeFile('b', 'docs/方案/b.md', 'md')];
   const html = renderToStaticMarkup(
     React.createElement(HomeView, {
@@ -414,22 +414,9 @@ test('SSR：首页渲染晨报与三张递进主卡，无阶段目录时不挂�
     })
   );
 
-  assert.ok(html.includes('data-home-brief-line'), '一句话司辰晨报挂载');
-  assert.ok(html.includes('昨日至今') && !html.includes('智能体昨日至今'), '晨报说明记录时段，未知作者的改动不指派给智能体');
-  assert.ok(html.includes('当前暂无待拍板'), '零待决时晨报如实降级');
-  assert.ok(
-    html.includes('data-brief-card="decision"') || html.includes('data-brief-cards-quiet'),
-    '待你拍板卡挂载或静默条'
-  );
-  assert.ok(
-    html.includes('data-brief-card="iteration"') || html.includes('data-brief-cards-quiet'),
-    '项目工作回合卡挂载'
-  );
-  assert.ok(
-    html.includes('data-brief-card="memory"') || html.includes('data-brief-cards-quiet'),
-    '项目长期记忆卡挂载'
-  );
-  assert.equal(html.includes('data-home-stage-flow'), false, 'docs/方案 这类普通文档目录不冒充五阶段专项，分布细行不挂载');
+  assert.ok(html.includes('data-desk-calendar-paper=""'), '案头单页日历默认挂载');
+  assert.ok(html.includes('data-calendar-peaceful-empty=""'), '无活动当日呈现今日清平，不再硬塞暂无空白框');
+  assert.equal(html.includes('data-home-stage-flow'), false, '阶段分布条已撤下');
   assert.ok(!html.includes('data-home-visual-cockpit'), '态势驾驶舱撤下');
   assert.ok(!html.includes('data-home-trend'), '走势图撤下');
   assert.ok(!html.includes('data-project-card'), '多项目工作台矩阵撤下（切换走顶栏下拉）');

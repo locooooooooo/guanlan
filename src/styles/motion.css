@@ -361,6 +361,21 @@
   animation: glx-view-enter var(--dur-1) var(--ease-spring) both;
 }
 
+@keyframes glx-calendar-zoom-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.glx-calendar-zoom-enter {
+  animation: glx-calendar-zoom-enter var(--dur-1) var(--ease-spring) both;
+}
+
 /* 3.14 日历热力格与胶囊波浪弹出（窗口切换 / 筛选切换时按 --glx-cell-idx 顺序涟漪入场） */
 @keyframes glx-heat-pop {
   from {
@@ -1157,6 +1172,7 @@
   .glx-bar-rise,
   .glx-tab-panel,
   .glx-view-enter,
+  .glx-calendar-zoom-enter,
   .glx-heat-cell,
   .glx-peak-shimmer,
   .glx-doc-pill,

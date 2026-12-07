@@ -304,11 +304,9 @@ test('TaskPackageGallery / HomeView 结构与防穿帮验收', () => {
       onOpenPanorama: () => {},
     })
   );
-  assert.ok(homeHtml.includes('data-home-brief-line'), '首页晨报挂载');
-  assert.ok(
-    homeHtml.includes('data-brief-card="decision"') || homeHtml.includes('data-brief-cards-quiet'),
-    '三张递进主卡挂载或静默条'
-  );
+  assert.ok(homeHtml.includes('data-desk-calendar-paper=""'), '案头单页日历挂载');
+  assert.ok(homeHtml.includes('data-home-brief-line=""'), '首页一语摘要挂载');
+  assert.ok(homeHtml.includes('data-calendar-peaceful-empty=""'), '无待决无回合时今日清平挂载');
 });
 
 
@@ -801,12 +799,13 @@ test('概览页降噪 · 单文件折叠冗余层级 + 零值隐藏 + 单卡适�
     })
   );
   assert.ok(
-    quietHomeHtml.includes('当前记录中没有需要批阅的事项') || quietHomeHtml.includes('全部已定案，✓ 当前无阻塞卡点'),
-    '0 项待拍板时采用冷静语义文案'
+    quietHomeHtml.includes('data-calendar-peaceful-empty=""') &&
+      quietHomeHtml.includes('案头无阻塞卡点，智能体今日尚无新提交'),
+    '0 项待拍板且无回合时采用今日清平平静语义文案'
   );
   assert.ok(
-    quietHomeHtml.includes('生效原则') || quietHomeHtml.includes('data-brief-cards-quiet'),
-    '记忆卡头部保留生效原则计数或静默条'
+    quietHomeHtml.includes('今日清平'),
+    '冷静空态标题清晰明了'
   );
 });
 

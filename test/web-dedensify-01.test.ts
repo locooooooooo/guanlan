@@ -227,7 +227,7 @@ test('批阅看板并入待办入口：顶栏不再单列「批阅」按钮', ()
   assert.ok(radar.includes('暂无待关注'), '零待关注时如实写出，不复制「10 vs 暂无」矛盾');
 });
 
-test('首页：阶段分布只在仓库真的带阶段目录时出现，并在决策槽标注未决事项', () => {
+test('首页：默认隐藏物理目录边栏与旧阶段矩阵，专注当日待决事项与日历脉络', () => {
   const staged = renderToStaticMarkup(
     createElement(HomeView, {
       files: [makeFile({ relative_path: '01-产品需求/需求.md', title: '需求', format: 'md' })],
@@ -239,31 +239,9 @@ test('首页：阶段分布只在仓库真的带阶段目录时出现，并在�
       dataSource: 'real',
     } as never)
   );
-  assert.ok(staged.includes('data-home-stage-flow'), '有专项且带阶段目录的仓库仍显示分布');
-
-  const noInitiative = renderToStaticMarkup(
-    createElement(HomeView, {
-      files: [makeFile({ relative_path: '01-产品需求/需求.md', title: '需求', format: 'md' })],
-      events: [],
-      decisions: [],
-      onOpenDoc: () => {},
-      onOpenPanorama: () => {},
-      dataSource: 'real',
-    } as never)
-  );
-  assert.equal(noInitiative.includes('data-home-stage-flow'), false, '没有服务端专项时不显示五阶段分布');
-
-  const flat = renderToStaticMarkup(
-    createElement(HomeView, {
-      files: [makeFile()],
-      events: [],
-      decisions: [],
-      onOpenDoc: () => {},
-      onOpenPanorama: () => {},
-      dataSource: 'real',
-    } as never)
-  );
-  assert.equal(flat.includes('data-home-stage-flow'), false, '普通工程源码仓库不显示五阶段分布');
+  assert.equal(staged.includes('data-home-stage-flow'), false, '案头台历不叠五阶段分布条');
+  assert.equal(staged.includes('data-home-project-sidebar'), false, '默认首屏隐藏物理目录树/项目边栏');
+  assert.ok(staged.includes('data-desk-calendar-paper=""'), '居中呈递案头单页日历');
 
   const withPending = renderToStaticMarkup(
     createElement(HomeView, {
@@ -276,10 +254,10 @@ test('首页：阶段分布只在仓库真的带阶段目录时出现，并在�
       dataSource: 'real',
     } as never)
   );
-  assert.ok(withPending.includes('data-home-stage-pending="1"'), '决策槽同时标出待拍板口径');
+  assert.ok(withPending.includes('待你拍板 (1)'), '待决卡点直接标出数量并放在第一视觉顺位');
 });
 
-test('首页记忆空态给出可执行出路：有待拍板时直达拍板并沉淀', () => {
+test('首页待决直达原位拍板：无现行铁律时也可直接在纸面上拍板沉淀', () => {
   const html = renderToStaticMarkup(
     createElement(HomeView, {
       files: [],
@@ -290,8 +268,8 @@ test('首页记忆空态给出可执行出路：有待拍板时直达拍板并�
       dataSource: 'real',
     } as never)
   );
-  assert.ok(html.includes('data-memory-seed-cta=""'), '0 条现行原则时卡片内有出口');
-  assert.ok(html.includes('去拍板，沉淀第一条长期记忆'), '按钮文案说明动作与结果');
+  assert.ok(html.includes('data-brief-quick-resolve='), '有待拍板时纸面直接挂载原位拍板表单');
+  assert.equal(html.includes('data-calendar-peaceful-empty'), false, '存在未决事项时不折叠为今日清平');
 });
 
 test('单文件下钻不再渲染司辰立绘（两处画布都清干净）', () => {

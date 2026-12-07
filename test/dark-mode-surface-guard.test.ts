@@ -27,6 +27,8 @@ const DARK_SAFE_COMPONENTS = [
   'components/sidebar/MountedWorkspacesSection.tsx',
   'components/sidebar/ProjectTreeBranch.tsx',
   'components/CalendarBoardView.tsx',
+  'components/DeskCalendarView.tsx',
+  'components/WallCalendarView.tsx',
 ];
 
 test('全站深色适配壳层与抽屉不得残留无 dark: 守护的浅色硬编码背景', () => {

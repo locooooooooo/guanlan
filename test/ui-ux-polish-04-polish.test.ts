@@ -44,13 +44,13 @@ function renderHome(overrides: Record<string, unknown> = {}): string {
   );
 }
 
-test('接线（源码级）：首页晨报与三卡接线，首页不消费服务端全库未决总数；日历→星图直跳仍走锁定语义', () => {
+test('接线（源码级）：首页案头日历与整月挂历接线，首页不消费服务端全库未决总数；日历→星图直跳仍走锁定语义', () => {
   const homeSrc = readSrc('components/HomeView.tsx');
-  assert.ok(homeSrc.includes('<HomeBriefCards'), '首页三张递进主卡挂载');
-  assert.ok(homeSrc.includes('buildMorningBriefLine'), '晨报句来自纯函数（零内联拼接）');
+  assert.ok(homeSrc.includes('<DeskCalendarView'), '首页近景案头单页日历挂载');
+  assert.ok(homeSrc.includes('buildDeskDayPageModel'), '案头日历模型来自纯函数');
   assert.ok(
     !homeSrc.includes('decisionsUnresolvedTotal'),
-    '首页不消费服务端全库未决总数，计数与卡片同源'
+    '首页不消费服务端全库未决总数，计数与案头日历同源'
   );
 
   const viewsSrc = readSrc('components/app/AppMainViews.tsx');
@@ -67,19 +67,13 @@ test('接线（源码级）：首页晨报与三卡接线，首页不消费服�
 });
 
 
-test('交错入场节奏：首页区块 --glx-stagger 递进（无回棒条时 0,2，晨报/三卡）', () => {
-  const html = renderHome();
-  const staggers = [...html.matchAll(/--glx-stagger:(\d+)/g)].map((m) => Number(m[1]));
-  assert.deepEqual(
-    staggers,
-    [0, 2],
-    '问候头/三卡 依序递进，无并列拍（回棒核对条与阶段分布出现时各自取下一拍）'
-  );
-  assert.ok(html.includes('glx-hero-reveal'), '区块入场复用既有 glx-hero-reveal 预设');
+test('动效缩放契约：月历缩放切换使用 .glx-calendar-zoom-enter 并注册 reduce 降级', () => {
+  const wallHtml = renderHome({ initialCalendarMode: 'month' } as never);
+  assert.ok(wallHtml.includes('glx-calendar-zoom-enter'), '整月挂历切换搭载缩放微动效类名');
 });
 
 
-test('动效契约：首页两文件引用的 glx-* 类全部「声明 + reduce 降级」双登记；零内联 animation', () => {
+test('动效契约：首页相关组件引用的 glx-* 类全部「声明 + reduce 降级」双登记；零内联 animation', () => {
   const motionCss = readFileSync(
     fileURLToPath(new URL('../src/styles/motion.css', import.meta.url)),
     'utf8'
@@ -88,7 +82,11 @@ test('动效契约：首页两文件引用的 glx-* 类全部「声明 + reduce 
     motionCss.indexOf('@media (prefers-reduced-motion: reduce)')
   );
   const used = new Set<string>();
-  for (const src of [readSrc('components/HomeView.tsx'), readSrc('components/HomeBriefCards.tsx')]) {
+  for (const src of [
+    readSrc('components/HomeView.tsx'),
+    readSrc('components/DeskCalendarView.tsx'),
+    readSrc('components/WallCalendarView.tsx'),
+  ]) {
     for (const m of src.matchAll(/(?<![-\w])glx-[a-z0-9-]+/g)) used.add(m[0]);
   }
   for (const cls of used) {
