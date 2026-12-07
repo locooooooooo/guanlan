@@ -558,7 +558,7 @@ fn execute_relocate(
             };
             if collides {
                 return Err(GuanlanError::Conflict(format!(
-                    "目标路径已存在同名受管文件：{new_rel}"
+                    "TARGET_ALREADY_EXISTS: 目标路径已存在同名受管文件：{new_rel}"
                 )));
             }
         }
@@ -568,7 +568,7 @@ fn execute_relocate(
     let new_abs = dest_dir_abs.join(final_name);
     if !case_only_rename && fs::symlink_metadata(&new_abs).is_ok() {
         return Err(GuanlanError::Conflict(format!(
-            "磁盘目标路径已存在同名文件，拒绝静默覆盖：{new_rel}"
+            "TARGET_ALREADY_EXISTS: 磁盘目标路径已存在同名文件，拒绝静默覆盖：{new_rel}"
         )));
     }
 

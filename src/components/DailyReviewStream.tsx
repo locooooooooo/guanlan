@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronDown, Scale, Zap } from 'lucide-react';
+import type { DispatchSummaryDto } from '../services/apiTypes';
 import type { DailyReviewDay, DailyReviewUnit } from '../utils/dailyReview';
 import {
   DAILY_REVIEW_GAP_THRESHOLD_DAYS,
   dailyTrackCountsLine,
   dayGapBetween,
 } from '../utils/dailyReview';
+import { groupAcceptedDispatchesByLocalDay } from '../utils/dispatchReview';
 import { STAGE_ACCENT } from '../utils/taskPackages';
 import { Button } from './ui/primitives';
 
@@ -20,6 +22,8 @@ interface DailyReviewStreamProps {
   onOpenFile: (fileId: string, revisionId: string) => void;
   onOpenDecision: (decisionId: string) => void;
   onJumpToStarMap?: (day: string) => void;
+  acceptedDispatches?: readonly DispatchSummaryDto[];
+  onInspectDispatch?: (dispatchId: string) => void;
 }
 
 function TrackCountChip(props: {
@@ -56,7 +60,10 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
   onOpenFile,
   onOpenDecision,
   onJumpToStarMap,
+  acceptedDispatches = [],
+  onInspectDispatch,
 }) => {
+  const acceptedByDay = groupAcceptedDispatchesByLocalDay(acceptedDispatches);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
     () => new Set(defaultExpandedKeys ?? (days[0] ? [days[0].key] : []))
   );
@@ -189,18 +196,49 @@ export const DailyReviewStream: React.FC<DailyReviewStreamProps> = ({
               >
                 {day.iterations.length === 0 &&
                   day.decisions.length === 0 &&
-                  day.memory.length === 0 && (
+                  day.memory.length === 0 &&
+                  (acceptedByDay[day.key]?.length ?? 0) === 0 && (
                     <p className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-[color:var(--ink-soft)]">
                       当日仅有静默目录或噪音文件的变动，无复盘条目。
                     </p>
                   )}
 
-                {day.iterations.length > 0 && (
+                {(day.iterations.length > 0 || (acceptedByDay[day.key]?.length ?? 0) > 0) && (
                   <div className="space-y-1.5 border-l-[3px] border-l-[color:var(--sem-iteration)] pl-2.5">
                     <p className="flex items-center gap-1.5 text-[length:var(--text-micro)] leading-[var(--lh-micro)] font-semibold tracking-[0.14em] text-[color:var(--sem-iteration-ink)]">
                       <Zap className="size-3" aria-hidden="true" />
                       迭代包
                     </p>
+                    {(acceptedByDay[day.key] ?? []).map((disp) => (
+                      <div
+                        key={`day-disp-${disp.dispatch_id}`}
+                        data-review-dispatch-item={disp.dispatch_id}
+                        className="rounded-xl bg-[color:var(--depth-1-bg)] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-semibold text-[color:var(--accent-iris-deep)]">
+                              {disp.dispatch_id}
+                            </span>
+                            <span className="text-[length:var(--text-ui-body)] font-semibold text-[color:var(--ink-strong)] truncate">
+                              {disp.title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[color:var(--ink-soft)]">
+                            {disp.delivery_summary || `已验收合入（涉及 ${disp.changed_paths.length} 项改动）`}
+                          </p>
+                        </div>
+                        {onInspectDispatch && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectDispatch(disp.dispatch_id)}
+                            className="cursor-pointer shrink-0 rounded-full border border-border/70 px-2.5 py-0.5 text-[11px] text-[color:var(--ink-strong)] hover:border-[color:var(--btn-secondary-border-hover)]"
+                          >
+                            回看验看台
+                          </button>
+                        )}
+                      </div>
+                    ))}
                     {day.iterations.map((pkg) => (
                       <div
                         key={pkg.packageId}

@@ -415,6 +415,250 @@ fn common_prefix(stems: &[String]) -> String {
 
 use std::collections::HashMap;
 
+/// 散落新建文件识别输入（MA-09：仅限工作区已入库的新增条目）。
+#[derive(Debug, Clone)]
+pub struct StrayCandidateInput {
+    pub rel_path: String,
+    pub change_kind: String,
+    pub in_main_worktree: bool,
+}
+
+/// 散落新建文件清理/归位建议（零磁盘副作用，等待人工显式确认）。
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct StrayArtifactSuggestion {
+    pub rel_path: String,
+    pub reason: String,
+    pub recommended_action: &'static str,
+    pub recommended_dir: Option<String>,
+}
+
+const STRAY_WHITELIST_NAMES: [&str; 12] = [
+    "readme.md",
+    "agents.md",
+    "claude.md",
+    "license",
+    "license.md",
+    "changelog.md",
+    "contributing.md",
+    "cargo.toml",
+    "package.json",
+    "tsconfig.json",
+    "vite.config.ts",
+    "vite.config.js",
+];
+
+const STRAY_TEMP_TOKENS: [&str; 4] = ["tmp", "temp", "scratch", "debug"];
+const STRAY_DOC_TOKENS: [&str; 8] = [
+    "tmp", "temp", "scratch", "debug", "notes", "draft", "summary", "plan",
+];
+const ARCHIVE_DOC_PREFIXES: [&str; 4] = ["docs/", "specs/", "archive/", "notes/"];
+
+/// 确定性检测 Agent 新增且疑似散落的新建文件，并给出推荐归位目录或系统回收站清理建议。
+pub fn detect_stray_artifacts(
+    candidates: &[StrayCandidateInput],
+    existing_paths: &[String],
+    directory_rules: &[String],
+) -> Vec<StrayArtifactSuggestion> {
+    let mut out = Vec::new();
+    let rule_dirs = extract_rule_dirs(directory_rules);
+
+    for item in candidates {
+        if item.change_kind != "added" || !item.in_main_worktree {
+            continue;
+        }
+        let rel = item
+            .rel_path
+            .replace('\\', "/")
+            .trim_start_matches('/')
+            .to_owned();
+        if rel.is_empty() {
+            continue;
+        }
+        let basename = rel.rsplit('/').next().unwrap_or(&rel);
+        let lower_base = basename.to_ascii_lowercase();
+        if STRAY_WHITELIST_NAMES.contains(&lower_base.as_str()) {
+            continue;
+        }
+
+        let is_root_file = !rel.contains('/');
+        let is_doc_ext = lower_base.ends_with(".md") || lower_base.ends_with(".txt");
+        let is_script_ext = lower_base.ends_with(".mjs")
+            || lower_base.ends_with(".sh")
+            || lower_base.ends_with(".ps1")
+            || lower_base.ends_with(".py");
+        let in_archive_dir = ARCHIVE_DOC_PREFIXES
+            .iter()
+            .any(|p| rel.to_ascii_lowercase().starts_with(p));
+        let tokens = split_filename_tokens(&lower_base);
+        let has_temp_token = tokens
+            .iter()
+            .any(|t| STRAY_TEMP_TOKENS.contains(&t.as_str()));
+        let has_any_stray_token = tokens
+            .iter()
+            .any(|t| STRAY_DOC_TOKENS.contains(&t.as_str()));
+
+        let violated_rule = violated_directory_rule(&rel, is_doc_ext, is_script_ext, &rule_dirs);
+
+        let reason = if is_root_file && is_doc_ext {
+            Some("工作区根目录新建文档，建议归档至规范目录".to_owned())
+        } else if has_any_stray_token && !in_archive_dir {
+            Some(if has_temp_token {
+                "命中临时/调试产物命名，建议移入系统回收站或归档".to_owned()
+            } else {
+                "过程记录/方案草稿位于非文档归档区".to_owned()
+            })
+        } else {
+            violated_rule
+                .as_ref()
+                .map(|rule_dir| format!("偏离任务单目录规矩（期望归于 {rule_dir}）"))
+        };
+
+        let Some(reason_text) = reason else {
+            continue;
+        };
+
+        if has_temp_token {
+            out.push(StrayArtifactSuggestion {
+                rel_path: rel,
+                reason: reason_text,
+                recommended_action: "trash",
+                recommended_dir: None,
+            });
+        } else {
+            let ext = lower_base.rsplit('.').next().unwrap_or("md");
+            let rec_dir = violated_rule
+                .or_else(|| pick_rule_dir_for_ext(ext, &rule_dirs))
+                .or_else(|| pick_frequent_dir_for_ext(ext, existing_paths))
+                .unwrap_or_else(|| {
+                    if is_script_ext {
+                        "scripts".to_owned()
+                    } else {
+                        "docs".to_owned()
+                    }
+                });
+            out.push(StrayArtifactSuggestion {
+                rel_path: rel,
+                reason: reason_text,
+                recommended_action: "move",
+                recommended_dir: Some(rec_dir),
+            });
+        }
+    }
+
+    out
+}
+
+fn split_filename_tokens(lower_name: &str) -> Vec<String> {
+    let stem = match lower_name.rfind('.') {
+        Some(idx) if idx > 0 => &lower_name[..idx],
+        _ => lower_name,
+    };
+    stem.split(['_', '-', '.'])
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn extract_rule_dirs(directory_rules: &[String]) -> Vec<String> {
+    let mut dirs = Vec::new();
+    for rule in directory_rules {
+        for word in rule.split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '`' | '\''
+                        | '"'
+                        | '（'
+                        | '）'
+                        | '('
+                        | ')'
+                        | '，'
+                        | ','
+                        | '；'
+                        | ';'
+                        | '：'
+                        | ':'
+                        | '。'
+                )
+        }) {
+            let trimmed = word.trim_matches('/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            if word.contains('/') && !trimmed.contains('.') {
+                let norm = trimmed.replace('\\', "/");
+                if !dirs.contains(&norm) {
+                    dirs.push(norm);
+                }
+            }
+        }
+    }
+    dirs
+}
+
+fn violated_directory_rule(
+    rel: &str,
+    is_doc_ext: bool,
+    is_script_ext: bool,
+    rule_dirs: &[String],
+) -> Option<String> {
+    if !rel.contains('/') {
+        if is_doc_ext {
+            if let Some(d) = rule_dirs
+                .iter()
+                .find(|d| d.starts_with("docs") || d.starts_with("specs"))
+            {
+                return Some(d.clone());
+            }
+        }
+        if is_script_ext {
+            if let Some(d) = rule_dirs.iter().find(|d| d.starts_with("scripts")) {
+                return Some(d.clone());
+            }
+        }
+    }
+    None
+}
+
+fn pick_rule_dir_for_ext(ext: &str, rule_dirs: &[String]) -> Option<String> {
+    if matches!(ext, "md" | "txt") {
+        if let Some(d) = rule_dirs
+            .iter()
+            .find(|d| d.starts_with("docs") || d.starts_with("specs"))
+        {
+            return Some(d.clone());
+        }
+    }
+    if matches!(ext, "mjs" | "sh" | "ps1" | "py") {
+        if let Some(d) = rule_dirs.iter().find(|d| d.starts_with("scripts")) {
+            return Some(d.clone());
+        }
+    }
+    None
+}
+
+fn pick_frequent_dir_for_ext(ext: &str, existing_paths: &[String]) -> Option<String> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let suffix = format!(".{ext}");
+    for p in existing_paths {
+        let norm = p.replace('\\', "/");
+        if !norm.to_ascii_lowercase().ends_with(&suffix) {
+            continue;
+        }
+        let Some((dir, _)) = norm.rsplit_once('/') else {
+            continue;
+        };
+        if dir.is_empty() {
+            continue;
+        }
+        *counts.entry(dir.to_owned()).or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .max_by(|(da, ca), (db, cb)| ca.cmp(cb).then_with(|| db.cmp(da)))
+        .map(|(dir, _)| dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 入口 | 导入 `index.css`，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
 | 派发任务单中心 | 抽屉支持「派发新任务 / 活跃任务单」切换、主库目录规矩提取、三档派发底栏、6 宿主 MCP 配置与一键安装 `SKILL.md`；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
+| 跨目录任务单验看台 | 4 段式只读验看抽屉（摘要与上下文漂移分级警告、暂停态 `ai_recommendation` 与原位拍板、散落新建文件顺手归位/回收站清理、五类语义角色分组与工具噪音折叠）；对 `!in_main_worktree` 变更诚实标示未合并状态，绝不伪造版本对比。 | [`DispatchReviewDrawer.tsx`](../../src/components/modals/DispatchReviewDrawer.tsx)、[`dispatchReview.ts`](../../src/utils/dispatchReview.ts) |
 | 装配层 | `App` 是**唯一**调用 `useWorkspaceStore()` 的地方。它只做装配：顶栏、工作区门禁、五个分节、弹窗栈。 | [`src/App.tsx`](../../src/App.tsx) |
 | 状态 | `useWorkspaceStore` 是一个自定义 Hook，不是状态库。全部状态、副作用与处理器都在里面，返回一个 `ctx` 对象。 | [`src/stores/useWorkspaceStore.tsx`](../../src/stores/useWorkspaceStore.tsx) |
 | 分节渲染 | `AppBanners`、`AppMainViews`、`AppLibraryStage`、`AppModalsStack`、`GlobalDirectorySidebar`（左侧目录栏仅展示当前聚焦的单个项目目录树，多项目切换与增删统一由顶栏 `TopHeader` 下拉触发）、`ProjectSwitchTransition`（切换聚焦项目期间的过渡条与整层遮罩），都接收 `{ ctx }`。 | [`src/components/app/`](../../src/components/app) |
@@ -48,7 +49,7 @@
 
 | 入口 | 能核对什么 | 实现 |
 | --- | --- | --- |
-| 每日脉络 · 脉络流 | 按日或周折叠为摘要条。展开可看「迭代包」「人类决策」「记忆演进」。事件可按五类语义角色筛选，工具噪音从迭代记录中过滤。 | [DailyReviewStream](../../src/components/DailyReviewStream.tsx) · [buildDailyReviewStream](../../src/utils/dailyReview.ts) |
+| 每日脉络 · 脉络流 | 按日或周折叠为摘要条。展开可看「迭代包」「人类决策」「记忆演进」「已验收任务单」。事件可按五类语义角色筛选，工具噪音从迭代记录中过滤。 | [DailyReviewStream](../../src/components/DailyReviewStream.tsx) · [buildDailyReviewStream](../../src/utils/dailyReview.ts) · [dispatchReview](../../src/utils/dispatchReview.ts) |
 | 每日脉络 · 日历 | 顶部常驻 GitHub 风格 52–53 周贡献热力图（五档绿阶、年份切换与操作类型占比）。月历按天排成七列，选中一天后在右侧读「修改动态」时间线与三类明细（仅有日汇总时显示代表样本）。年度视图用 7 列周对齐绿阶点阵与按月贡献动态。「文档矩阵」打开原有的文件矩阵。 | [DailyReviewCalendar](../../src/components/DailyReviewCalendar.tsx) · [ContributionHeatmap](../../src/components/ContributionHeatmap.tsx) · [贡献图模型](../../src/utils/contributionGraph.ts) · [日期汇总](../../src/utils/dailyCalendar.ts) · [文档矩阵](../../src/components/CalendarBoardView.tsx) · [矩阵窗口化测试](../../test/tl-cal-02-window.test.ts) |
 | 全局星图 | 画布默认使用抓手，可切换视图、粒度、筛选域和全站主题，也可聚焦司辰。`chronosSliderOpen` 控制司辰立绘，`computeDynamicTrunkEndY` 按活跃日与空档日调整时间轴长度。 | [KnowledgeGraph](../../src/components/KnowledgeGraph.tsx) · [画布控制](../../src/components/graph/useGraphCanvasController.tsx) · [时间轴布局](../../src/components/graph/geometry.ts) |
 
@@ -68,7 +69,7 @@
 
 | 用户此时要做什么 | 首页如何呈现 |
 | --- | --- |
-| 决定先看什么 | 主区域默认一次显示一条气泡，依次为交棒后的核对、待拍板卡点、项目工作回合、项目长期记忆、决策与迭代时间线。可从底栏切到「全部概览」。各项均为空时，概览收为一行。[气泡队列](../../src/utils/focusBubbles.ts) · [全部概览](../../src/components/HomeBriefCards.tsx) |
+| 决定先看什么 | 主区域默认一次显示一条气泡，依次为待验看/暂停拍板的 `DISP-xxx` 任务单回执、交棒后的核对、待拍板卡点、项目工作回合、项目长期记忆、决策与迭代时间线。`ReviewBoardDrawer` 六泳道视图同步投影活动任务单（卡死归入 `unknown` 泳道）。可从底栏切到「全部概览」。各项均为空时，概览收为一行。[气泡队列](../../src/utils/focusBubbles.ts) · [六泳道看板](../../src/components/ReviewBoardDrawer.tsx) · [全部概览](../../src/components/HomeBriefCards.tsx) |
 | 了解变化及其依据 | 气泡按编号列出事实，并说明本项待确认的事。按类别展示具体改动、现行规则、过往记录或决定的多份来源。首页会预取相关文档和核心界面、逻辑、测试模块的当前与上一版快照。标题清理 Git 提交前缀，脚本明细默认收起。[首页取数](../../src/components/HomeView.tsx) · [速览生成](../../src/utils/focusBubbles.ts) |
 | 停下来核对 | 底栏可关闭自动巡航。开启时，普通气泡在内页播完后可切到下一项，待拍板与待验收事项停在原位。内页有进度提示，悬停、展开文件明细、打开拍板表单或启用减少动态时暂停自动播放。[HomeFocusStage](../../src/components/HomeFocusStage.tsx) |
 | 理解待拍板的顺序 | 晨报、待拍板卡和收起的顶栏雷达共用已载入的未决计数。服务端总数更大时雷达显示 `N+`。首页待拍板与雷达优先级、逐项批阅视图先看来源冲突，再看阻塞项数、证据最早采集时间和决定编号。同等影响下，有有效采集时间的排在前面。卡片用最早采集时间显示悬置天数。[排序与分组](../../src/utils/decisionLists.ts) · [决策雷达](../../src/components/DecisionRadar.tsx) |

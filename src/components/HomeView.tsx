@@ -18,6 +18,7 @@ import type {
   RelationEdge,
   TimelineEvent,
 } from '../types/guanlan';
+import type { DispatchSummaryDto } from '../services/apiTypes';
 import { enrichPackagesWithEvents, groupFilesIntoPackages } from '../utils/taskPackages';
 import { localDay } from '../utils/timeFormat';
 import { buildStageFlowModel } from '../utils/homeInsights';
@@ -102,6 +103,8 @@ interface HomeViewProps {
   dataError?: string | null;
   retryingConnection?: boolean;
   onRetryConnection?: () => void;
+  dispatches?: readonly DispatchSummaryDto[];
+  onInspectDispatch?: (dispatchId: string) => void;
 }
 
 function greetingHeader(): { greeting: string } {
@@ -152,6 +155,8 @@ const HomeView: React.FC<HomeViewProps> = ({
   dataError = null,
   retryingConnection = false,
   onRetryConnection,
+  dispatches = [],
+  onInspectDispatch,
 }) => {
   const { greeting } = greetingHeader();
 
@@ -370,6 +375,7 @@ const HomeView: React.FC<HomeViewProps> = ({
         return entry?.state === 'ready' ? entry.text ?? null : null;
       },
       handbackFiles: handbackChanged,
+      dispatches,
       pendingDecisions: pendingForBubbles,
       decisions: decisionList,
       bursts,
@@ -385,6 +391,7 @@ const HomeView: React.FC<HomeViewProps> = ({
     files,
     events,
     handbackChanged,
+    dispatches,
     pendingForBubbles,
     decisionList,
     bursts,
@@ -1037,6 +1044,7 @@ const HomeView: React.FC<HomeViewProps> = ({
               onDispatchAfterResolve={handleDispatchAfterResolve}
               onDispatchBurst={handleDispatchBurst}
               onQuickResolved={onQuickResolved}
+              onInspectDispatch={onInspectDispatch}
               onToggleOverview={() => setSurfaceMode('overview')}
             />
           ) : (

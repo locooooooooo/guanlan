@@ -1,3 +1,4 @@
+import type { DispatchSummaryDto } from '../services/apiTypes';
 import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
 import { semanticRoleOfPath, type AssetSemanticRole } from './assetRoles';
 import { cleanDisplayText } from './displayText';
@@ -75,6 +76,7 @@ export type FocusBubble =
       id: string;
       kind: 'handback';
       files: FileRecord[];
+      dispatch?: DispatchSummaryDto;
       brief: FocusBubbleBrief;
     }
   | {
@@ -113,6 +115,7 @@ export interface BuildFocusBubbleQueueInput {
   events?: readonly TimelineEvent[];
   resolveRevisionText?: (revisionId: string) => string | null;
   handbackFiles: readonly FileRecord[];
+  dispatches?: readonly DispatchSummaryDto[];
   pendingDecisions: readonly BriefPendingDecision[];
   decisions: readonly DecisionAssertion[];
   bursts: readonly WorkBurst[];
@@ -1180,6 +1183,53 @@ export function buildFocusBubbleQueue(input: BuildFocusBubbleQueueInput): FocusB
   const events = input.events ?? [];
   const eventsById = new Map(events.map((ev) => [ev.event_id, ev]));
   const decisionById = new Map(input.decisions.map((d) => [d.decision_id, d]));
+
+  const reviewableDispatches = (input.dispatches ?? []).filter(
+    (d) => d.status === 'ready_for_review' || d.status === 'suspended_hitl'
+  );
+  for (const d of reviewableDispatches.slice(0, 3)) {
+    const matchedFiles = d.changed_paths
+      .map((cp) => (input.files ?? []).find((f) => f.relative_path === cp.rel_path))
+      .filter((f): f is FileRecord => Boolean(f));
+    const slides: FocusBubbleChangeSlide[] = d.changed_paths.slice(0, MAX_CHANGE_SLIDES).map((cp, idx) => {
+      const cat = classifyCodeSlideCategory(cp.rel_path);
+      const base = cp.rel_path.replace(/\\/g, '/').split('/').pop() ?? cp.rel_path;
+      return {
+        id: `disp-${d.dispatch_id}-${idx}`,
+        category: cat,
+        tabLabel: `${cat} · ${base}`,
+        title: cp.rel_path,
+        sourceLabel: cp.in_main_worktree ? '已入主库' : '隔离 Worktree 上报',
+        excerpt: cp.in_main_worktree
+          ? `${cp.change_kind} · 主工作树已索引`
+          : `${cp.change_kind} · 未合入主工作树（Agent 上报变更）`,
+        highlights: [cp.rel_path],
+      };
+    });
+    const isHitl = d.status === 'suspended_hitl';
+    bubbles.push({
+      id: `bubble_dispatch_${d.dispatch_id}`,
+      kind: 'handback',
+      files: matchedFiles,
+      dispatch: d,
+      brief: {
+        badgeLabel: isHitl ? `${d.dispatch_id} · 卡点待拍板` : `${d.dispatch_id} · 交卷待验`,
+        headline: d.title,
+        points: [
+          `执行平台：${d.target_platform || '通用 MCP'}${d.branch ? ` · 分支 ${d.branch}` : ''}`,
+          d.delivery_summary?.trim() || `本次共上报 ${d.changed_paths.length} 项跨目录变更。`,
+        ],
+        preview: null,
+        slides,
+        confirmPrompt: isHitl
+          ? '智能体在执行中遇到分歧挂起，请打开验看台拍板解除阻塞。'
+          : '请打开验看台核对上下文跑偏、草案或主库改动及散落新建文件。',
+        requiresDecision: true,
+        primaryDocFileId: matchedFiles[0]?.file_id ?? null,
+        primaryDocLabel: matchedFiles[0]?.title ?? null,
+      },
+    });
+  }
 
   if (input.handbackFiles.length > 0) {
     const filesCopy = [...input.handbackFiles];

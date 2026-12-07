@@ -21,8 +21,8 @@
 
 1. HTTP 处理器先过两道检查：`require_active_writable`（项目开了只读保护则 403）与 `cross_write_preflight`（文件属于只读挂载区则 403）。
 2. 命令发给写线程。`execute_relocate` 校验源与目标都在工作区内（拒绝 `..`、绝对路径、盘符、冒号、控制符、Windows 保留名、隐藏目录、排除目录与逃逸的符号链接），然后 `std::fs::rename`。
-3. 磁盘成功后，在同一个写事务里更新 `files`（保留原 `file_id`）、登记新旧两个 `path_aliases`、写 `file_renamed` 或 `file_moved` 事件、重算状态机、推进代际。数据库事务失败时把磁盘路径改回去。
-4. 删除只有一种实现：`trash_file_with` 要求 `confirm = true`，然后交给 `TrashDriver`。Windows 用 COM `IFileOperation` 并带 `FOFX_RECYCLEONDELETE`，回收站不可用时失败而不永久删除。从回收站还原后，下一轮对账经别名或同哈希候选重新接回原 `file_id`。
+3. 磁盘成功后，在同一个写事务里更新 `files`（保留原 `file_id` 与版本历史链）、登记新旧两个 `path_aliases`、写 `file_renamed` 或 `file_moved` 事件、重算状态机、推进代际。若目标路径已存在同名受管文件或磁盘文件（非纯大小写重命名），拒绝覆盖并返回以 `TARGET_ALREADY_EXISTS: ` 为前缀的冲突错误。数据库事务失败时把磁盘路径改回去。
+4. 删除只有一种实现：`trash_file_with` 要求 `confirm = true`，然后交给 `TrashDriver`。Windows 用 COM `IFileOperation` 并带 `FOFX_RECYCLEONDELETE`，回收站不可用时失败而不永久删除。从回收站还原后，下一轮对账经别名或同哈希候选重新接回原 `file_id`。任务单验看台的「散落新建文件顺手归位/清理」严格复用这两条唯一写线程入口（`postMoveFile` / `postTrashFile(..., true)`），不引入旁路写入。
 
 事件时间戳由 `monotonic_now_iso` 生成，严格单调递增。同一毫秒内连续操作曾因事件身份碰撞被静默丢弃。
 
@@ -103,6 +103,7 @@ cargo test --locked -p guanlan-core --lib -- index::file_ops index::writeback
 cargo test --locked -p guanlan-desktop --bin guanlan-desktop -- save_workspace_file_tests
 cargo test --locked -p guanlan-service --lib -- http::longtask_tests
 cargo test --locked -p guanlan-service --lib -- http::tests::quiet_md_folder_ops
+cargo test --locked -p guanlan-service --test ma09_stray_cleanup
 ```
 
 `longtask_tests.rs` 用真实写线程跑完整链路，`e02_concurrent_human_edit_blocks_adopt_via_cas_without_losing_any_character` 是 CAS 护栏的端到端守卫。`e03_mcp_host_config_merges_existing_servers_and_rejects_remote_endpoint` 守宿主配置的合并与回环限制。

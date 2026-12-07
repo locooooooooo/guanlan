@@ -658,6 +658,7 @@ export function useWorkspaceStore() {
     initiativeId?: string;
     goalSummary?: string;
   } | null>(null);
+  const [activeReviewDispatchId, setActiveReviewDispatchId] = useState<string | null>(null);
   const [handbackRecord, setHandbackRecord] = useState<HandbackRecord | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
@@ -3539,6 +3540,7 @@ export function useWorkspaceStore() {
     setContextPointers([]);
     setDispatches([]);
     setDispatchDraft(null);
+    setActiveReviewDispatchId(null);
     setProposalToast(null);
     setProposalAdopting(false);
     setProposalRejecting(false);
@@ -4966,6 +4968,7 @@ export function useWorkspaceStore() {
     handlePaletteOpenFile, handlePaletteLocate, handlePaletteAddToBasket, handlePaletteAction,
     unreadFilesCount, contextPointers, setContextPointers,
     dispatches, activeDispatchesCount, refreshDispatches, dispatchDraft, setDispatchDraft,
+    activeReviewDispatchId, setActiveReviewDispatchId,
     searchHits, searchHitsTruncated: searchResult.truncated, recentItems, activeFile, packageList, activePackage,
     stateOverviewIndex, activeInitiative, agentContextPreset, presetPointers, recommendedMounts,
     focusedContextFileId: focusedContextTarget.fileId,

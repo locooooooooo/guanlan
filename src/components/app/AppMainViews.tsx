@@ -341,6 +341,8 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             handbackRecord={ctx.handbackRecord}
             onDismissHandback={ctx.handleDismissHandback}
             hasInitiatives={(stateOverview?.initiatives.length ?? 0) > 0}
+            dispatches={ctx.dispatches}
+            onInspectDispatch={(did) => ctx.setActiveReviewDispatchId(did)}
           />
         </main>
       )}
@@ -520,6 +522,8 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
                 onOpenFile={openReviewRevision}
                 onOpenDecision={handleOpenDecisionReference}
                 onJumpToStarMap={handleJumpFromCalendarToStarMap}
+                acceptedDispatches={ctx.dispatches}
+                onInspectDispatch={(did) => ctx.setActiveReviewDispatchId(did)}
               />
             )}
           </div>

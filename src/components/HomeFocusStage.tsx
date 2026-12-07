@@ -67,6 +67,7 @@ export interface HomeFocusStageProps {
     blockingCleared?: boolean;
   }) => void;
   onToggleOverview?: () => void;
+  onInspectDispatch?: (dispatchId: string) => void;
 }
 
 const BUBBLE_SHELL =
@@ -151,6 +152,7 @@ export const HomeFocusStage: React.FC<HomeFocusStageProps> = ({
   onDispatchBurst,
   onQuickResolved,
   onToggleOverview,
+  onInspectDispatch,
 }) => {
   const safeIndex =
     bubbles.length > 0 ? Math.min(Math.max(0, activeIndex), bubbles.length - 1) : 0;
@@ -699,7 +701,18 @@ export const HomeFocusStage: React.FC<HomeFocusStageProps> = ({
           {renderContentPreview()}
           {renderConfirmPrompt()}
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            {targetDocId && (
+            {activeBubble.dispatch && onInspectDispatch && (
+              <button
+                type="button"
+                data-handback-inspect-dispatch={activeBubble.dispatch.dispatch_id}
+                onClick={() => onInspectDispatch(activeBubble.dispatch!.dispatch_id)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[color:var(--sem-iteration-ink)] px-4.5 py-2 text-[length:var(--text-ui-body)] leading-[var(--lh-ui-body)] font-semibold text-[color:var(--paper-on-ink)] hover:opacity-90 motion-safe:transition-opacity"
+              >
+                <span>打开 {activeBubble.dispatch.dispatch_id} 验看台</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
+            {targetDocId && !activeBubble.dispatch && (
               <button
                 type="button"
                 data-handback-check-open=""

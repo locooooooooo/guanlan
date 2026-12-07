@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  DispatchSummaryDto,
   OrphanRepairAction,
   ReviewBoardBucket,
   ReviewBoardCard,
@@ -18,6 +19,7 @@ import type {
   ReviewBoardPendingStatement,
   ReviewBoardResponse,
 } from '../services/apiTypes';
+import { mapDispatchToReviewLane } from '../utils/dispatchReview';
 import { Button, IconButton } from './ui/primitives';
 import {
   Empty,
@@ -190,6 +192,8 @@ export interface ReviewBoardDrawerProps {
   onAcknowledgeStatement: (stmt: ReviewBoardPendingStatement) => void;
   onInspectDraft: (draft: ReviewBoardDraftBrief) => void;
   onRepairOrphan: (initiativeId: string, nodeId: string, action: OrphanRepairAction) => void;
+  dispatches?: readonly DispatchSummaryDto[];
+  onInspectDispatch?: (dispatchId: string) => void;
 }
 
 const BUCKET_BADGE_STYLE: Record<ReviewBoardBucket, string> = {
@@ -229,6 +233,8 @@ export const ReviewBoardDrawer: React.FC<ReviewBoardDrawerProps> = ({
   onAcknowledgeStatement,
   onInspectDraft,
   onRepairOrphan,
+  dispatches = [],
+  onInspectDispatch,
 }) => {
   const [filter, setFilter] = useState<ReviewBoardFilter>('all');
   const [entered, setEntered] = useState(false);
@@ -307,7 +313,7 @@ export const ReviewBoardDrawer: React.FC<ReviewBoardDrawerProps> = ({
     (card) => !settledHidden.includes(card.initiative_id)
   );
 
-  const counts = board?.counts ?? {
+  const baseCounts = board?.counts ?? {
     pending_decision: 0,
     dispatchable: 0,
     agent_running: 0,
@@ -316,6 +322,17 @@ export const ReviewBoardDrawer: React.FC<ReviewBoardDrawerProps> = ({
     unknown: 0,
     total: 0,
   };
+  const dispatchEntries = dispatches
+    .map((dispatch) => ({ dispatch, lane: mapDispatchToReviewLane(dispatch) }))
+    .filter((item): item is { dispatch: DispatchSummaryDto; lane: ReviewBoardBucket } => item.lane !== null);
+  const counts: ReviewBoardCounts = { ...baseCounts };
+  for (const { lane } of dispatchEntries) {
+    counts[lane] += 1;
+    counts.total += 1;
+  }
+  const visibleDispatches = dispatchEntries.filter(
+    (entry) => filter === 'all' || entry.lane === filter
+  );
   const band = computeReviewBoardRatioBand(counts);
   const attentionTotal =
     counts.pending_decision + counts.awaiting_receipt + counts.unknown;
@@ -492,7 +509,7 @@ export const ReviewBoardDrawer: React.FC<ReviewBoardDrawerProps> = ({
             </div>
           )}
 
-          {!error && visibleCards.length === 0 && (
+          {!error && visibleCards.length === 0 && visibleDispatches.length === 0 && (
             <Empty className="rounded-2xl border border-dashed border-border/80 bg-card/65 py-8">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -726,6 +743,50 @@ export const ReviewBoardDrawer: React.FC<ReviewBoardDrawerProps> = ({
               </div>
             );
           })}
+
+          {visibleDispatches.map(({ dispatch: d, lane }) => (
+            <div
+              key={`board-disp-${d.dispatch_id}`}
+              data-board-dispatch-card={d.dispatch_id}
+              data-board-bucket={lane}
+              className="depth-2-card p-3.5 space-y-2"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${BUCKET_BADGE_STYLE[lane]}`}>
+                      {REVIEW_BOARD_LANES.find((l) => l.key === lane)?.label ?? lane}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-[color:var(--accent-iris-deep)]">
+                      {d.dispatch_id}
+                    </span>
+                    <span className="text-[13px] font-semibold text-[color:var(--ink-strong)] truncate">
+                      {d.title}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[color:var(--ink-soft)]">
+                    <span>平台：{d.target_platform || '通用 MCP'}</span>
+                    {d.branch && <span>分支：{d.branch}</span>}
+                    {d.is_stalled && (
+                      <span className="text-[color:var(--stage-ink-anomaly-text)] font-semibold">
+                        失联停滞{d.stalled_duration_secs ? ` · ${formatStallDuration(d.stalled_duration_secs)}` : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {onInspectDispatch && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onInspectDispatch(d.dispatch_id)}
+                    className="cursor-pointer shrink-0"
+                  >
+                    打开验看台
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
         </ScrollArea>
       </div>

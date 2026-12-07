@@ -8,6 +8,7 @@ import {
 } from '../ModalsAndDrawers';
 import ProposalToast from '../ProposalToast';
 import ReviewBoardDrawer from '../ReviewBoardDrawer';
+import DispatchReviewDrawer from '../modals/DispatchReviewDrawer';
 import ChronosDigestDrawer from '../ChronosDigestDrawer';
 import DecisionChangeToast from '../DecisionChangeToast';
 import { FileContextMenu } from '../FileContextMenu';
@@ -132,6 +133,10 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
         initialDispatchDraft={ctx.dispatchDraft}
         activeDispatches={ctx.dispatches}
         onDispatchesChanged={() => void ctx.refreshDispatches()}
+        onSelectDispatch={(did) => {
+          setIsContextDrawerOpen(false);
+          ctx.setActiveReviewDispatchId(did);
+        }}
       />
 
       <ReviewBoardDrawer
@@ -147,6 +152,59 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
         onAcknowledgeStatement={handleBoardAckStatement}
         onInspectDraft={handleBoardInspectDraft}
         onRepairOrphan={handleBoardRepairOrphan}
+        dispatches={ctx.dispatches}
+        onInspectDispatch={(did) => {
+          setIsReviewBoardOpen(false);
+          ctx.setActiveReviewDispatchId(did);
+        }}
+      />
+
+      <DispatchReviewDrawer
+        dispatchId={ctx.activeReviewDispatchId}
+        isOpen={Boolean(ctx.activeReviewDispatchId)}
+        onClose={() => ctx.setActiveReviewDispatchId(null)}
+        files={files}
+        decisions={decisions}
+        onOpenFileRevision={(fileId, revisionId) => {
+          ctx.setActiveReviewDispatchId(null);
+          handleOpenFileFromTimelineOrGraph(fileId, revisionId, 'diff_since_read');
+        }}
+        onInspectDraft={(draft) => {
+          ctx.setActiveReviewDispatchId(null);
+          handleBoardInspectDraft(draft);
+        }}
+        onQuickResolved={(p) =>
+          ctx.handleDecisionResolved({
+            decisionId: p.decisionId,
+            statementId: '',
+            fileId: p.fileId,
+            decisionText: p.decisionText,
+            confirmer: p.confirmer,
+            effectiveDate: p.effectiveDate,
+            blockingCleared: p.blockingCleared,
+          })
+        }
+        onReopenWithBasket={(disp) => {
+          const matched = files
+            .filter((f) => disp.changed_paths.some((cp) => cp.rel_path === f.relative_path))
+            .slice(0, 6)
+            .map((f) => ({
+              file_id: f.file_id,
+              revision_id: f.current_revision_id || '',
+              relative_path: f.relative_path,
+              content_sha256: '',
+              locator: { kind: 'file' as const },
+              evidence_kind: 'explicit_source' as const,
+              index_generation: config.runtimeStatus.indexGeneration,
+              observed_at: new Date().toISOString(),
+              coverage: 'full_text' as const,
+              stale: false,
+              excerpt: f.title || f.relative_path,
+            }));
+          if (matched.length > 0) handleMountPointers(matched);
+        }}
+        onDispatchesChanged={() => void ctx.refreshDispatches()}
+        onWorkspaceMutated={() => void ctx.multiProjects.refreshAll({ reloadExpandedTrees: true })}
       />
 
       <ChronosDigestDrawer

@@ -85,7 +85,7 @@
 - **有待批阅的草案或未决的 P0 / P1 时，绝不跳过人工审阅直接完结。** 批阅看板的分类器有测试守着这条。
 - **人工修复只有两个动作**：`reset_to_dispatchable` 与 `mark_suspended_hitl`。没有任何直接完结或强制完成的动作。
 - **失联的节点如实标为 `unknown`。** 默认 30 分钟（`DEFAULT_ORPHAN_STALL_SECS`）没有新回执即视为失联，不粉饰为已办结或运行中。
-- **候选事项从不自动采纳。** 编织器只产出候选与证据，不移动磁盘文件，不写正式归属；采纳与否决由用户显式触发。每条关联都带可解释的证据，不做黑盒打分。
+- **候选事项从不自动采纳。** 编织器只产出候选与证据，不移动磁盘文件，不写正式归属；采纳与否决由用户显式触发。每条关联都带可解释的证据，不做黑盒打分。[`detect_stray_artifacts`](../../native/crates/guanlan-core/src/domain/candidate_weaver.rs) 对 `change_kind == "added"` 且已并入主库的文件检测根级散落文档与临时文件，在 12 项白名单过滤后仅给出建议（`move` / `trash`），不越权落盘。
 - **草案走独立分支。** 版本标签是 `v(N+1)-agent-draft`，提交草案不碰工作树。采纳时的 CAS 与原稿留档见[工作区写入](workspace-writes.md)。
 - **采纳后记录因果边。** 按 `input_context_hashes` 写 `derived_from_context` 边，至少有一条指向基准版，让每次智能体产出都能溯源到「读了哪几份快照、在哪个基线上生成」。
 - **上下文包里的密钥绝不外泄。** 敏感凭证路径即使用户显式传入也强制脱敏为 `[REDACTED_SECRET]`；超预算时只给降级建议，不自动截断。
@@ -104,6 +104,7 @@ cargo test --locked -p guanlan-core --lib -- candidate_weaver::
 cargo test --locked -p guanlan-core --lib -- state_machine_first_scan state_machine_transition state_machine_recompute
 cargo test --locked -p guanlan-service --lib -- http::longtask_tests
 cargo test --locked -p guanlan-service --test v03_l4a_and_decisions_ssot
+cargo test --locked -p guanlan-service --test ma09_stray_cleanup
 ```
 
 `stage_from_path` 的关键词表与前端并非逐字镜像，两边有意保留的分歧登记在 `stage-vectors.json` 里；`stage_from_path_keeps_registered_divergences` 守着这些分歧不被无意抹平。
