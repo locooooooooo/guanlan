@@ -80,6 +80,7 @@
 - **分页不能每页重读全量。** 文件摘要、事件、决定、版本链各有一次「不再每页全量重读」的修复。来源：`query/` 各模块的查询计划与分页实现。
 - **频繁切换的状态不要放进 React 树。** 画布主题用 `useState` 时一次切换是整棵树重渲两次，实测 2.1 秒；移出 React 状态后 723 毫秒。来源：`src/stores/useWorkspaceStore.tsx` 的 `handleCanvasThemeChange`。
 - **大列表要开窗。** 日历一次渲染 4776 天、上万个元素，改成窗口化加聚合槽。来源：`test/tl-cal-02-window.test.ts`。
+- **按名字找子节点要查表，不要在数组里线性找。** 非当前项目的目录树在构建时，每插入一条路径都在父节点的 `children` 里 `find` 一遍，同一目录下的子目录越多越慢：5 万个子目录要 16.8 秒，改成按（父节点，名字）查表后 0.12 秒。来源：`src/utils/sidebarTree.ts` 的 `createChildLookupByParentAndName` 与它的回归测试。
 - **大正文走流式，内联有字节预算。** 此前整读快照再复制再序列化，单请求峰值是正文的三倍。来源：`http/response_budget.rs`。
 - **读取用流式哈希，恒定内存。** 代价是变更文件读两遍，换来的是 2 GB 的视频也只占 64 KiB 的缓冲。来源：`index/collector.rs`。
 - **表达式索引要对着真实的查询计划验收，只断言「命中索引名」不算。** `idx_files_ws_status_normpath` 的 `REPLACE` 查找串写成了空串，索引等于按路径原值排序，而分页查询比较的是反斜杠。规划器照样报「用了这条索引」（拿它做 `workspace_id` 与 `status` 的等值查找），同一个计划的下一行才是 `USE TEMP B-TREE FOR ORDER BY`，所以只断言计划里出现索引名的测试一直是绿的，实际每一页都在整序。现在索引定义与查询的排序键共用一个常量，测试拿真实的页查询去跑 `EXPLAIN QUERY PLAN`、断言没有 `TEMP B-TREE`；另有一条测试断言顺序确实是 `/` 分隔的路径，因为共用常量之后两边会「一致地错」，只有顺序能发现。[查询计划测试](native/crates/guanlan-core/src/query/files_tests.rs) · [旧库就地重建](native/crates/guanlan-core/src/index/writer.rs)
