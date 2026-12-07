@@ -344,7 +344,14 @@ fn e05_five_concurrent_mcp_clients_plus_ui_500_requests_sandbox_and_tamper_audit
             let init = send_rpc("initialize", json!({ "protocolVersion": "2024-11-05" }));
             assert_eq!(init["result"]["serverInfo"]["name"], "guanlan-mcp");
             let tools = send_rpc("tools/list", json!({}));
-            assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+            let tool_list = tools["result"]["tools"].as_array().unwrap();
+            assert_eq!(tool_list.len(), 9, "默认 collaborate 模式暴露 9 个安全工具");
+            assert!(
+                !tool_list
+                    .iter()
+                    .any(|t| t["name"].as_str() == Some("guanlan.resolve_decision")),
+                "collaborate 默认模式不得暴露 resolve_decision"
+            );
             let _ = send_rpc("ping", json!({}));
 
             let attacks = [

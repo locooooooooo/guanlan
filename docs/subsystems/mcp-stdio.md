@@ -1,6 +1,6 @@
 # MCP stdio 代理
 
-`guanlan mcp` 让支持 MCP 的智能体读写观澜的工作区。它是一个**代理**：自己不开数据库、不扫目录、不维护另一套历史，只把六个工具的调用转成对本地 `guanlan serve` 的 HTTP 请求。所有安全边界都建立在「代理从不直接读工作区文件」这一点上。
+`guanlan mcp` 让支持 MCP 的智能体读写观澜的工作区。它是一个**代理**：自己不开数据库、不扫目录、不维护另一套历史，只把工具与只读资源的调用转成对本地 `guanlan serve` 的 HTTP 请求。所有安全边界都建立在「代理从不直接读工作区文件」这一点上。
 
 ## 职责与事实来源
 
@@ -9,11 +9,11 @@
 | 端点发现与路由 | `parse_mcp_cli_args` 与 `DynamicHttpBackend`：支持 `--endpoint`（`is_loopback_http_endpoint` 强校验回环）或 `--workspace <auto\|目录>` 经 `runtime.json` 探活、热挂载与 `spawn.lock` 无头自启汇聚。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs)、[`runtime/registry.rs`](../../native/crates/guanlan-service/src/runtime/registry.rs) |
 | Worktree 归一与双根沙箱 | `resolve_workspace_target` 鉴别真实 Git Worktree（`commondir` + `worktrees` 父目录）并归一回主仓 `rootKey`（Submodule 绝不穿透父仓）；`remap_dual_root_path` 归一 Worktree 与主仓绝对路径。 | [`mcp/worktree.rs`](../../native/crates/guanlan-service/src/mcp/worktree.rs) |
 | stdio 传输 | `serve_stdio` 逐行读 JSON-RPC 2.0，有响应就写一行；诊断只走 stderr。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
-| 消息分发 | `handle_message` 与 `dispatch_request` 处理 `initialize`、`ping`、`tools/list`、`tools/call`。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
+| 消息分发 | `handle_message_with_mode` 与 `dispatch_request` 处理 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read`，并执行三档权限双层拦截。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
 | HTTP 客户端 | `HttpBackend` 与 `DynamicHttpBackend` 手写最小 `TcpStream` HTTP/1.1 客户端（免疫代理劫持），动态模式每请求附带 `X-Guanlan-Root-Key` 并在断连时自动重连重试一次。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
-| 工具清单 | `TOOL_NAMES` 与 `tool_definitions`。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
+| 工具与资源清单 | `TOOL_NAMES`（10 工具保序）、`tool_definitions` 与 `resource_definitions`；内置协作规范模板见 [`skills/guanlan/SKILL.md`](../../skills/guanlan/SKILL.md)。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
 | 路径沙箱 | `validate_mcp_rel_path`、`validate_mcp_dir_prefix`、`is_sensitive_secret_path`。 | [`storage/sandbox.rs`](../../native/crates/guanlan-core/src/storage/sandbox.rs)、[`application/context.rs`](../../native/crates/guanlan-core/src/application/context.rs) |
-| 宿主配置生成 | HTTP 端点 `mcp_host_config` 替 `orca`、`claude_code`、`codex`、`cursor`、`zcode`、`antigravity` 合并写入宿主配置（`.mcp.json` / `.cursor/mcp.json` / `.codex/config.toml`）。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
+| 宿主配置与 Skill 安装 | `mcp_host_config` 替 6 大宿主合并配置；`mcp_install_skill`（`POST /api/v1/mcp/install-skill`）受控写入 `.claude/skills/guanlan/SKILL.md` 或 `.agents/skills/guanlan/SKILL.md`。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 
 ## 运行路径
 
@@ -24,8 +24,8 @@
 ### 一次工具调用
 
 1. 客户端写一行 `{"jsonrpc":"2.0","id":…,"method":"tools/call","params":{…}}`。
-2. `dispatch_request` 按 `TOOL_NAMES` 找到工具，未知名返回 -32602。
-3. 工具函数做参数校验与沙箱校验，然后经 `HttpBackend` 发请求。每个请求一条连接（`Connection: close`），连接超时 5 秒，读写超时 20 秒，响应体上限 16 MiB。
+2. `dispatch_request` 按 `TOOL_NAMES` 找到工具，未知名返回 -32602；再核验 `McpPermissionMode::allows_tool`——越权直接返回 `-32043`（`PERMISSION_DENIED_HITL_GATE` / `PERMISSION_DENIED_READONLY_MODE`）且不发任何 HTTP 请求。
+3. 工具函数做参数校验与沙箱校验，然后经 `HttpBackend` / `DynamicHttpBackend` 发请求。每个请求一条连接（`Connection: close`），连接超时 5 秒，读写超时 20 秒，响应体上限 16 MiB。
 4. 成功结果包成一个 `text` 内容块；失败包成带 `isError: true` 的结果。**工具级失败不断协议。**
 
 提交类工具拿到 202 后轮询 `GET /api/v1/jobs/{id}`：每 300 毫秒一次，至多 33 次，约 10 秒封顶。超时如实报告「仍在进行中」，不冒充终态。
@@ -36,18 +36,34 @@
 - 通知（没有 `id` 的消息）不回。对端发来的响应帧忽略。
 - 未知方法 -32601，消息不是对象或缺字段 -32600，JSON 解析失败 -32700。
 
-## 工具
+## 工具与权限闸门
 
-| 工具 | 转发到 | 说明 |
-| --- | --- | --- |
-| `guanlan.read_artifact` | `GET /files?q=` 精确匹配，再 `GET /revisions/{id}/content` | 读 md、svg、pdf 的当前版或指定版本。文本按 256 KiB 在 UTF-8 边界安全截断；413 时回退 `raw=1`；PDF 返回 `raw_url` 而不内联。 |
-| `guanlan.propose_revision` | `POST /revision-proposals` 加轮询 | 提交修订草案到独立分支，不碰工作树。可带 `input_context_hashes` 与 `receipt_summary`。 |
-| `guanlan.resolve_decision` | `POST /decisions/{id}/resolve` 加轮询 | 拍板。会写本地 `.md`，工具描述里写明只在协议授权时调用。 |
-| `guanlan.commit_checkpoint` | `POST /checkpoints` | 同步受理，201。 |
-| `guanlan.get_context_bundle` | `POST /context` | Token 预算感知的上下文包，与观澜界面里预览、复制的内容同源。 |
-| `guanlan.search_workspace` | `GET /search` | 全文、路径、符号与决定编号检索；`limit` 夹在 1 到 50，默认 20。 |
+代理支持三档权限 `--mode <readonly|collaborate|privileged>`（默认与环境变量 `GUANLAN_MCP_MODE` 缺省均为 `collaborate`），采用 `tools/list` 过滤 + `tools/call` `-32043` 硬拦截双层防线：
 
-`TOOL_NAMES` 的顺序是公开契约的一部分（四个基础工件与检查点工具在前，上下文包与检索工具在后），测试按它逐字断言。
+| 序号 | 工具 | 权限（`ro` / `collab` / `priv`） | 转发到 / 说明 |
+| --- | --- | --- | --- |
+| 0 | `guanlan.read_artifact` | 全允许 | `GET /files?q=` + `GET /revisions/{id}/content`（UTF-8 按 256 KiB 截断；413 回退 `raw=1`；PDF 只返回 `raw_url`） |
+| 1 | `guanlan.propose_revision` | 禁 / 允 / 允 | `POST /revision-proposals` + 轮询（写独立草案分支） |
+| 2 | `guanlan.resolve_decision` | 禁 / **-32043 硬拦** / 允 | `POST /decisions/{id}/resolve` + 轮询（仅人类 UI 或 `--mode privileged` 开放） |
+| 3 | `guanlan.commit_checkpoint` | 禁 / 允 / 允 | `POST /checkpoints`（同步 201，支持 `dispatch_id` 与 Worktree 来源元数据） |
+| 4 | `guanlan.get_context_bundle` | 全允许 | `POST /context`（Token 预算感知上下文包） |
+| 5 | `guanlan.search_workspace` | 全允许 | `GET /search`（代理侧二次剔除敏感凭据路径） |
+| 6 | `guanlan.get_resume_context` | 全允许 | `GET /workspace/resume-context`（最近 SUCCESS、非噪音演进文件、现行铁律与活跃任务单） |
+| 7 | `guanlan.list_pending_decisions` | 全允许 | `GET /workspace/pending-decisions`（按 `P0→P1→P2` 排序，P0/P1 标 `blocks_execution=true`） |
+| 8 | `guanlan.get_dispatch_brief` | 全允许（`ro` 不认领） | `GET /dispatches/{id}` + 可选推进 `in_progress`（下发实时剔除 `~~...~~` 的主库铁律） |
+| 9 | `guanlan.report_dispatch_result` | 禁 / 允 / 允 | `POST /dispatches/{id}/report`（路径经双根沙箱归一，输出 `in_main_worktree` 与 `stale_read`/`concurrent_update` 漂移） |
+
+`TOOL_NAMES[0..6]` 的名称与顺序是公开兼容性契约，测试按它逐字断言。
+
+### 只读 MCP Resources
+
+`initialize` 声明 `resources` 能力；`resources/list` 固定返回 4 项，`resources/templates/list` 声明任务单简报模板，`resources/read` 均返回 `text/markdown`：
+
+- `guanlan://workspace/resume-context`
+- `guanlan://workspace/pending-decisions`
+- `guanlan://workspace/constitution`（主库现行有效长期记忆，已剔除 `~~...~~` 废止条目）
+- `guanlan://dispatches/active`
+- `guanlan://dispatches/{dispatch_id}/brief`（校验 `dispatch_id` 无路径穿越）
 
 ## 约束与失败行为
 
@@ -66,7 +82,9 @@ cd native
 cargo test --locked -p guanlan-service --lib -- mcp::
 cargo test --locked -p guanlan-service --test e05_concurrent_mcp_audit
 cargo test --locked -p guanlan-service --test ma01_ma02_runtime_worktree
+cargo test --locked -p guanlan-service --test ma03_ma04_dispatches
 ```
+根目录并发与多 Worktree 冒烟：`node scripts/smoke-multi-worktree.mjs`。
 
 `mcp_tests.rs` 用 mock 后端逐字断言每个工具发出的 method、path 与 body，另有对真实本地 TCP 监听的端到端用例。`e05_concurrent_mcp_audit.rs` 起真实的 `guanlan serve` 与多个 MCP 子进程，覆盖并发、沙箱与账本审计。
 

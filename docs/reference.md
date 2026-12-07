@@ -202,16 +202,26 @@ guanlan-desktop --unregister-context-menu
 
 `POST /api/v1/mcp/host-config` 会把条目合并写进宿主配置：`orca`、`claude_code`、`zcode`、`antigravity` 写 `.mcp.json`，`cursor` 写 `.cursor/mcp.json`，`codex` 写 `.codex/config.toml`。请求体是 `{ host, endpoint?, dry_run, confirm }`：`dry_run` 为真只返回合并结果；落盘必须带 `confirm: true` 并留 `.bak` 备份。未传 `endpoint` 时生成稳定入口与 `["mcp", "--workspace", "auto", "--mode", "collaborate"]`；显式传入 `endpoint` 时仅接受本地回环（`127.0.0.1`、`localhost`、`[::1]`）。
 
-### 工具
+`POST /api/v1/mcp/install-skill` 将内置的 [`skills/guanlan/SKILL.md`](../skills/guanlan/SKILL.md) 模板受控安装到工作区 `.claude/skills/guanlan/SKILL.md`（`target: "claude"`）或 `.agents/skills/guanlan/SKILL.md`（`target: "agents"`），支持 `dry_run`、`confirm: true` 与 `expected_sha256` CAS 护栏。
+
+### 工具与权限
+
+默认权限为 `--mode collaborate`（全平台默认拦截 `resolve_decision` 防止越权替人拍板；还可选 `readonly` 与仅限高信任脚本显式启用的 `privileged`）：
 
 | 工具 | 必填参数 | 说明 |
 | --- | --- | --- |
 | `guanlan.read_artifact` | `path`、`uri` 或 `file_id` 之一 | 读文档正文。`file_id` 方式必须同时给 `revision_id`。文本超过 256 KiB 时截断并标注；PDF 只返回 `raw_url` |
-| `guanlan.propose_revision` | `content`，以及 `file_id` 或 `path` | 把完整修订后的正文提交为独立草案分支，不碰工作树。可带 `note`、`input_context_hashes`、`receipt_summary` |
-| `guanlan.resolve_decision` | `statement_id`、`decision`、`confirmer` | 拍板。会写本地 `.md` 文件 |
-| `guanlan.commit_checkpoint` | `initiative_id`、`stage`、`status`、`input_context_hash` | 提交检查点。`status` 是 `SUCCESS`、`FAILED_RETRYABLE`、`SUSPENDED_HITL` 之一 |
+| `guanlan.propose_revision` | `content`，以及 `file_id` 或 `path` | 把完整修订后的正文提交为独立草案分支，不碰工作树。可带 `note`、`input_context_hashes`、`receipt_summary`（`readonly` 禁用） |
+| `guanlan.resolve_decision` | `statement_id`、`decision`、`confirmer` | 拍板，会写本地 `.md`（仅 `privileged` 开放，`collaborate` / `readonly` 返回 `-32043` 硬拦截） |
+| `guanlan.commit_checkpoint` | `initiative_id`、`stage`、`status`、`input_context_hash` | 提交检查点，支持 `dispatch_id` / `worktree_path` / `branch` 等来源字段（`readonly` 禁用） |
 | `guanlan.get_context_bundle` | 无 | Token 预算感知的上下文包。可选 `intent`、`focus_file_id`、`initiative_id`、`items`、`mode`、`budget_tokens` |
 | `guanlan.search_workspace` | `q` | 检索全文、路径、符号与决定编号。可选 `path_prefix`、`format`、`limit`（1 到 50，默认 20） |
+| `guanlan.get_resume_context` | 无 | 工作区或指定专项恢复上下文、近期非噪音变更文件与现行长期记忆铁律 |
+| `guanlan.list_pending_decisions` | 无 | 按 `P0→P1→P2` 返回未决卡点清单，支持 `priority_filter` |
+| `guanlan.get_dispatch_brief` | `dispatch_id` | 拉取 `DISP-xxx` 任务单简报、绑定决策全文、主库实时铁律（已剔除 `~~...~~`）与基线哈希；非 `readonly` 默认认领为 `in_progress` |
+| `guanlan.report_dispatch_result` | `dispatch_id`、`status` | 上报阶段进展、`suspended_hitl`（含候选建议并自动落 checkpoint）或 `ready_for_review` 交卷，输出 `in_main_worktree` 与双重上下文漂移（`readonly` 禁用） |
+
+同时提供只读 MCP Resources（`resources/list` 与 `resources/read`）：`guanlan://workspace/resume-context`、`guanlan://workspace/pending-decisions`、`guanlan://workspace/constitution`、`guanlan://dispatches/active` 及模板 `guanlan://dispatches/{dispatch_id}/brief`。
 
 代理的限制与安全边界见 [MCP stdio 代理](subsystems/mcp-stdio.md)：代理自己不读工作区文件，路径先过沙箱，敏感凭据路径被拒，单次响应上限 16 MiB，提交类工具轮询约 10 秒后如实报告超时。
 
@@ -220,7 +230,7 @@ guanlan-desktop --unregister-context-menu
 - 基址是 `http://127.0.0.1:<port>/api/v1`。桌面应用里端口是随机的，由壳注入页面。
 - 成功响应直接是数据对象，顶层 `ok: true`。失败响应是 `{ ok: false, code, error, detail?, index_generation? }`，码表见[查询接口](subsystems/query-api.md#错误包络)。
 - 异步操作返回 202 加 `job_id`，用 `GET /api/v1/jobs/{job_id}` 轮询；状态是 `queued`、`running`、`completed`、`failed`，取消后在活跃期报 `cancelled`。
-- 实时通知走 `GET /api/v1/stream`（SSE）：连接即发 `hello`（`instance_id`、`notice_seq`、`index_generation`），之后是 `workspace-change`（`index_generation`、`new_events`、`new_revisions`、`at`、`kinds`），每 15 秒一个 `ping`。
+- 实时通知走 `GET /api/v1/stream`（SSE）：连接即发 `hello`（`instance_id`、`notice_seq`、`index_generation`），之后常规变更发 `workspace-change`（`index_generation`、`new_events`、`new_revisions`、`at`、`kinds`），协同任务单变更发 `dispatch.updated`（`dispatch_id`、`status`、`worktree_path`、`branch`），每 15 秒一个 `ping`。
 - 逐端点的字段契约在 [`contract-query-api.md`](../native/docs/contract-query-api.md)。
 
 ## 诊断

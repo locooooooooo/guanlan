@@ -1004,6 +1004,20 @@ pub struct CheckpointDetail {
     pub token_usage: Option<i64>,
     pub elapsed_ms: Option<i64>,
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_recommendation: Option<serde_json::Value>,
     pub created_at: String,
 }
 
@@ -2044,4 +2058,308 @@ pub struct ReadingStateBatchResponse {
     pub affected_count: u64,
     pub updated_items: Vec<ReadingStateEntry>,
     pub undo_items: Vec<ReadingStateUndoItem>,
+}
+
+/// 任务单基线文件版本冻结条目
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DispatchBaselineRef {
+    pub file_id: String,
+    pub rel_path: String,
+    pub revision_id: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub seq: i64,
+}
+
+/// 任务单上报的变更文件条目及主工作树索引对账状态
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DispatchChangedPath {
+    pub rel_path: String,
+    pub change_kind: String,
+    pub in_main_worktree: bool,
+    pub indexed_revision_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_sha256: Option<String>,
+}
+
+/// 上下文双重漂移诊断条目（stale_read vs concurrent_update）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DispatchContextDrift {
+    pub rel_path: String,
+    /// `stale_read` | `concurrent_update`
+    pub drift_type: String,
+    pub reported_hash: String,
+    pub expected_rev: Option<String>,
+    pub actual_rev: Option<String>,
+}
+
+/// 任务单汇总计数（供首页与看板条直接展示）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DispatchCounts {
+    pub issued: u64,
+    pub in_progress: u64,
+    pub suspended_hitl: u64,
+    pub ready_for_review: u64,
+    pub accepted: u64,
+    pub cancelled: u64,
+    pub stalled: u64,
+}
+
+/// 任务单摘要/详情 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DispatchSummary {
+    pub dispatch_id: String,
+    pub seq_num: i64,
+    pub initiative_id: Option<String>,
+    pub title: String,
+    pub goal_summary: String,
+    pub status: String,
+    pub target_platform: String,
+    pub agent_name: Option<String>,
+    pub worktree_path: Option<String>,
+    pub branch: Option<String>,
+    pub session_id: Option<String>,
+    pub decision_ids: Vec<String>,
+    pub baseline_revisions: Vec<DispatchBaselineRef>,
+    pub directory_rules: Vec<String>,
+    pub changed_paths: Vec<DispatchChangedPath>,
+    pub context_drift: Vec<DispatchContextDrift>,
+    pub delivery_summary: Option<String>,
+    pub ai_recommendation: Option<serde_json::Value>,
+    pub last_heartbeat_at_ms: Option<i64>,
+    pub is_stalled: bool,
+    pub stalled_duration_secs: Option<i64>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+/// GET /api/v1/dispatches 响应（含 v0/v1/v2 只读老库降级标记）
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchesListResponse {
+    pub ok: bool,
+    pub index_generation: u64,
+    pub schema_degraded: bool,
+    pub counts: DispatchCounts,
+    pub items: Vec<DispatchSummary>,
+}
+
+/// 任务单绑定的决策实时状态
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchDecisionStatus {
+    pub statement_id: Option<String>,
+    pub decision_id: Option<String>,
+    pub code: String,
+    pub question: String,
+    pub status: String,
+    pub doc_rel_path: Option<String>,
+    pub quote: Option<String>,
+}
+
+/// 主库现行长期记忆铁律提取结果（已剔除 `~~...~~` 废止规则）
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceConstitutionResponse {
+    pub ok: bool,
+    pub index_generation: u64,
+    pub source_path: Option<String>,
+    pub revision_id: Option<String>,
+    pub rules: Vec<String>,
+    pub markdown: String,
+}
+
+/// GET /api/v1/dispatches/{dispatch_id} 详情响应
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchDetailResponse {
+    pub ok: bool,
+    pub index_generation: u64,
+    pub schema_degraded: bool,
+    pub dispatch: DispatchSummary,
+    pub decisions: Vec<DispatchDecisionStatus>,
+    pub constitution: WorkspaceConstitutionResponse,
+    pub gate_status: DispatchGateStatus,
+}
+
+/// 任务单前置闸门状态
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchGateStatus {
+    pub has_p0_blockers: bool,
+    pub pending_p0_count: usize,
+    pub pending_p1_count: usize,
+}
+
+/// 工作区级恢复上下文响应（GET /api/v1/workspace/resume-context）
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceResumeContextResponse {
+    pub ok: bool,
+    pub index_generation: u64,
+    pub schema_degraded: bool,
+    pub initiative_id: Option<String>,
+    pub latest_checkpoint: Option<WorkspaceResumeCheckpoint>,
+    pub recent_changed_files: Vec<WorkspaceResumeFile>,
+    pub recent_decisions: Vec<ResumeDecision>,
+    pub constitution: WorkspaceConstitutionResponse,
+    pub active_dispatches: Vec<DispatchSummary>,
+    pub markdown: String,
+}
+
+/// 工作区恢复上下文中最近一次 SUCCESS checkpoint 摘要
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceResumeCheckpoint {
+    pub checkpoint_id: String,
+    pub initiative_id: String,
+    pub stage: String,
+    pub output_revision_id: Option<String>,
+    pub created_at: String,
+}
+
+/// 工作区恢复上下文中增量演进的非噪音文件
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceResumeFile {
+    pub file_id: String,
+    pub rel_path: String,
+    pub title: String,
+    pub revision_id: String,
+    pub version: String,
+    pub observed_at: String,
+}
+
+/// 待决事项列表项（GET /api/v1/workspace/pending-decisions）
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingDecisionItem {
+    pub statement_id: String,
+    pub priority: String,
+    pub code: String,
+    pub title: String,
+    pub status: String,
+    pub doc_rel_path: String,
+    pub line_anchor: i64,
+    pub candidate_options: Vec<String>,
+    pub blocks_execution: bool,
+}
+
+/// 待决事项列表响应（GET /api/v1/workspace/pending-decisions）
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingDecisionsResponse {
+    pub ok: bool,
+    pub index_generation: u64,
+    pub total: usize,
+    pub p0_count: usize,
+    pub p1_count: usize,
+    pub items: Vec<PendingDecisionItem>,
+}
+
+/// POST /api/v1/dispatches 请求体
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CreateDispatchRequest {
+    pub title: String,
+    #[serde(default)]
+    pub goal_summary: String,
+    #[serde(default)]
+    pub initiative_id: Option<String>,
+    #[serde(default)]
+    pub target_platform: Option<String>,
+    #[serde(default)]
+    pub agent_name: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub decision_ids: Vec<String>,
+    #[serde(default)]
+    pub file_ids: Vec<String>,
+    #[serde(default)]
+    pub file_paths: Vec<String>,
+    #[serde(default)]
+    pub directory_rules: Vec<String>,
+}
+
+/// POST /api/v1/dispatches/{dispatch_id}/transition 请求体
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TransitionDispatchRequest {
+    pub status: String,
+    #[serde(default)]
+    pub agent_platform: Option<String>,
+    #[serde(default)]
+    pub agent_name: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub delivery_summary: Option<String>,
+}
+
+/// POST /api/v1/dispatches/{dispatch_id}/report 中单个上报改动路径
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct ReportDispatchChangedPathInput {
+    pub path: String,
+    #[serde(default = "default_change_kind")]
+    pub change_kind: String,
+    #[serde(default)]
+    pub reported_sha256: Option<String>,
+}
+
+fn default_change_kind() -> String {
+    "modified".to_owned()
+}
+
+/// POST /api/v1/dispatches/{dispatch_id}/report 请求体
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ReportDispatchResultRequest {
+    pub status: String,
+    #[serde(default)]
+    pub changed_paths: Vec<ReportDispatchChangedPathInput>,
+    #[serde(default)]
+    pub input_context_hashes: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub delivery_summary: Option<String>,
+    #[serde(default)]
+    pub blocker_note: Option<String>,
+    #[serde(default)]
+    pub ai_recommendation: Option<serde_json::Value>,
+    #[serde(default)]
+    pub agent_platform: Option<String>,
+    #[serde(default)]
+    pub agent_name: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// POST /api/v1/mcp/install-skill 请求体
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct InstallSkillRequest {
+    #[serde(default = "default_skill_target")]
+    pub target: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
+}
+
+fn default_skill_target() -> String {
+    "claude".to_owned()
+}
+
+/// POST /api/v1/mcp/install-skill 响应
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallSkillResponse {
+    pub ok: bool,
+    pub target: String,
+    pub target_relative_path: String,
+    pub target_absolute_path: String,
+    pub already_up_to_date: bool,
+    pub existing_sha256: Option<String>,
+    pub template_sha256: String,
+    pub written: bool,
+    pub content: String,
 }

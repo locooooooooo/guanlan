@@ -199,6 +199,13 @@ pub struct CheckpointRow {
     pub token_usage: Option<i64>,
     pub elapsed_ms: Option<i64>,
     pub note: Option<String>,
+    pub agent_platform: Option<String>,
+    pub agent_name: Option<String>,
+    pub dispatch_id: Option<String>,
+    pub worktree_path: Option<String>,
+    pub branch: Option<String>,
+    pub session_id: Option<String>,
+    pub ai_recommendation_json: Option<String>,
     pub created_at: String,
 }
 
@@ -428,6 +435,19 @@ pub(crate) fn checkpoint_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Checkp
         token_usage: row.get("token_usage")?,
         elapsed_ms: row.get("elapsed_ms")?,
         note: row.get("note")?,
+        agent_platform: row
+            .get::<_, Option<String>>("agent_platform")
+            .ok()
+            .flatten(),
+        agent_name: row.get::<_, Option<String>>("agent_name").ok().flatten(),
+        dispatch_id: row.get::<_, Option<String>>("dispatch_id").ok().flatten(),
+        worktree_path: row.get::<_, Option<String>>("worktree_path").ok().flatten(),
+        branch: row.get::<_, Option<String>>("branch").ok().flatten(),
+        session_id: row.get::<_, Option<String>>("session_id").ok().flatten(),
+        ai_recommendation_json: row
+            .get::<_, Option<String>>("ai_recommendation_json")
+            .ok()
+            .flatten(),
         created_at: row.get("created_at")?,
     })
 }
@@ -511,10 +531,11 @@ impl ReadonlyStore {
     /// - `1`：写入侧接管后的首个版本值（契约 §1.2 status 的 schema_version）
     /// - `2`：长任务扩展 schema（7 张新表：initiatives/artifact_states/task_nodes/
     ///   checkpoints/revision_drafts/summary_jobs/job_runs；contract-storage.md §4.3）
+    /// - `3`：跨平台 Agent 协同 schema（dispatches 表 + checkpoints 来源列）
     ///
     /// 其他值直接报错拒绝打开：不迁移、不写入（契约 §4-1）。
     /// 注意：低版本二进制打开已升版库会被版本门禁拒绝，读写侧需同包升级（契约 §4.3）。
-    pub const SUPPORTED_SCHEMA_VERSIONS: [i64; 3] = [0, 1, 2];
+    pub const SUPPORTED_SCHEMA_VERSIONS: [i64; 4] = [0, 1, 2, 3];
 
     /// 以只读方式打开 `index.db` 并做 schema 版本校验。
     /// `data_dir` 取库文件父目录，`blobs/` 同目录（契约 §3.2）。
@@ -646,6 +667,19 @@ impl ReadonlyStore {
     /// 读取 `PRAGMA user_version`（契约 §1.3：现库恒为 0）
     pub fn schema_version(&self) -> Result<i64, GuanlanError> {
         Self::read_schema_version(&self.conn)
+    }
+
+    /// 探测只读库中是否存在指定表（用于 v0/v1/v2 老库无损只读降级判定）
+    pub fn has_table(&self, name: &str) -> Result<bool, GuanlanError> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+                [name],
+                |row| row.get(0),
+            )
+            .map_err(internal_sql)?;
+        Ok(count > 0)
     }
 
     fn validate_schema_version(conn: &Connection) -> Result<(), GuanlanError> {
@@ -1123,19 +1157,19 @@ mod tests {
         let fixture = FixtureDb::new("schema-gate");
         fixture
             .conn
-            .execute_batch("PRAGMA user_version = 3")
+            .execute_batch("PRAGMA user_version = 4")
             .expect("写 user_version 失败");
         let result = ReadonlyStore::open(&fixture.db_path);
         let err = result.expect_err("未知 schema 版本应拒绝打开");
         assert!(
-            err.to_string().contains("不支持的 schema 版本 3"),
+            err.to_string().contains("不支持的 schema 版本 4"),
             "报错应指明版本不符：{err}"
         );
         cleanup(&fixture.dir);
     }
 
     #[test]
-    fn readonly_open_accepts_versions_0_and_1_and_2() {
+    fn readonly_open_accepts_versions_0_through_3() {
         let fixture = FixtureDb::new("schema-accept");
         assert_eq!(
             fixture
@@ -1158,11 +1192,20 @@ mod tests {
             .conn
             .execute_batch("PRAGMA user_version = 2")
             .expect("写版本失败");
-        let store = ReadonlyStore::open(&fixture2.db_path).expect("user_version=2 应放行");
-        assert_eq!(store.schema_version().expect("读版本"), 2);
+        let store2 = ReadonlyStore::open(&fixture2.db_path).expect("user_version=2 应放行");
+        assert_eq!(store2.schema_version().expect("读版本"), 2);
+
+        let fixture3 = FixtureDb::new("schema-accept-3");
+        fixture3
+            .conn
+            .execute_batch("PRAGMA user_version = 3")
+            .expect("写版本失败");
+        let store3 = ReadonlyStore::open(&fixture3.db_path).expect("user_version=3 应放行");
+        assert_eq!(store3.schema_version().expect("读版本"), 3);
         cleanup(&fixture.dir);
         cleanup(&fixture1.dir);
         cleanup(&fixture2.dir);
+        cleanup(&fixture3.dir);
     }
 
     #[test]

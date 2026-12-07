@@ -207,7 +207,7 @@ PRAGMA busy_timeout = 5000;
     文件事件关联四路 UNION 各自的可检索路径；
   - `DROP INDEX IF EXISTS idx_rev_file`：删除与 `UNIQUE (file_id, seq)` 完全重复的冗余索引。
 - `meta` 键值表存储 `extract_rule_version` 等运行元数据。抽取规则版本常量 `EXTRACT_RULE_VERSION = 'v0.4.3'`；规则升级时按版本号差异删除旧派生数据并全量重建。
-- **`PRAGMA user_version` 由写入侧条件登记**（0/1 → 2，只升不降），读侧白名单为 `[0, 1, 2]`（见 §4.3.1；旧 Node 管线不读写该值）。
+- **`PRAGMA user_version` 由写入侧条件登记**（0/1/2 → 3，只升不降），读侧白名单为 `[0, 1, 2, 3]`（见 §4.3.1 与 §14；旧 Node 管线不读写该值）。
 - **只读连接禁止执行任何写路径**：不执行 `SCHEMA`、不 `ALTER TABLE`、不写 `meta`。详见 §4。
 
 ### 1.4 统计口径的既有怪癖（读取侧照抄行为即可）
@@ -807,3 +807,12 @@ seed-fixture 示例值（含 `BOM与图纸联动方案`）。既有键 `extract_
   - **父子互斥判定**：组件级、大小写无关的前缀比较（`H:\work` 与 `H:\work2` 无关；`H:\work` 与 `H:\workspace` 不是父子）——挂载前对「主区 ↔ 参考区」「参考区 ↔ 既有挂载区」两两校验，互为祖先/后代一律 409 `MOUNT_REJECTED`（quiet-md 外挂目录隔离纪律，严禁嵌套成环）；同一目录重复挂载（含大小写变体）→ 409 `CONFLICT`。
 - **mounts.json 侧车**（`<主区数据目录>/mounts.json`，观澜私有区，**业务目录零散落**）：`{ version: 1, mounts: [{ mount_key, root_path, ref_data_dir, name, added_at, last_known: MountedWorkspaceInfo? }] }`；挂载/卸载时 tmp+rename 原子落盘，写失败仅 stderr 告警（内存登记仍是事实源，挂载是可重建的轻状态）。服务启动 `MountRegistry::load`：逐条按记录的 `ref_data_dir` 重开只读连接，打不开的条目**离线降级**——保留 `last_known` 全部字段并置 `online=false` + `error`（优雅显示最后已知摘要，绝不伪造在线）；侧车缺失/损坏按空挂载表起步（stderr 告警，不阻断启动）。
 - **跨库边界**：主/挂载区之间硬性禁止 move/rename/trash 与一切跨库写入（HTTP 受理前置溯源，403 `CROSS_WORKSPACE_FORBIDDEN`）；版本级只读端点按 revision 溯源路由到对应挂载区自己的 `blobs/`。外挂资料阅读位置（前端 localStorage `guanlan.mountReading.v1.<来源工作区 root_key>`）以参考区库内工作区行身份哈希（与 plain() 规范化路径稳定哈希同源派生）为键持久保留——参考区离线/卸载重挂/服务重启后阅读位置与最后已知摘要均可恢复。
+
+---
+
+## 14. schema v3：跨平台 Agent 协同任务单（`dispatches`）与来源链（`checkpoints`）
+
+`CURRENT_SCHEMA_VERSION` 升至 `3`；迁移前先在 `backups/` 生成通过 `PRAGMA quick_check` 的 SQLite 在线备份，事务内建 `dispatches` 表及 `idx_dispatches_ws_seq / idx_dispatches_ws_status / idx_dispatches_initiative` 索引，并为 `checkpoints` 幂等追加 7 个可空来源列（`agent_platform`、`agent_name`、`dispatch_id`、`worktree_path`、`branch`、`session_id`、`ai_recommendation_json`），**严格隔离核心历史六表，确保 Node ↔ Rust 对拍零差异**。
+
+- **`ReadonlyStore` 兼容性**：允许打开 `user_version ∈ {0, 1, 2, 3}`；对 `user_version >= 4` 以 `SCHEMA_TOO_NEW` 拒绝。读取未升级的 v0/v1/v2 只读库时：`list_dispatches` 探测不到 `dispatches` 表直接返回 `{ dispatches/items: [], schema_degraded: true }`，`checkpoints` 读旧列投影并置新来源列为 `None`，绝不抛 SQL 异常且零写盘。
+- **失联态纯查询派生**：`status == 'in_progress'` 且 `now_ms - COALESCE(last_heartbeat_at_ms, updated_at_ms) > DEFAULT_ORPHAN_STALL_SECS * 1000`（1800s）时由查询侧派生 `is_stalled: true` 与 `stalled_duration_secs`，不触发后台轮询写放大。

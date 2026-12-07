@@ -922,6 +922,7 @@ pub fn commit_checkpoint(
     }
 
     let outcome = recompute_full(writer, &workspace_id, &input.created_at)?;
+    crate::index::dispatches::sync_dispatch_from_suspended_checkpoint(writer, input)?;
 
     let node_state = match (&input.node_id, &resolved_node) {
         (Some(node_id), _) => writer.get_task_node(node_id)?.map(|row| row.state),

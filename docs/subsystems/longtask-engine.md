@@ -16,8 +16,8 @@
 | 上下文组装 | `assemble_context` 按 `document`、`initiative`、`global` 三种意图组装 Token 预算感知的上下文包。 | [`application/context.rs`](../../native/crates/guanlan-core/src/application/context.rs) |
 | 资料胶囊 | `preview_capsule` 与 `export_capsule` 两阶段导出离线包。 | [`application/capsule.rs`](../../native/crates/guanlan-core/src/application/capsule.rs) |
 | 语义 diff | `compute_diff` 的行级 LCS 与分节，单版上限 2000 行。 | [`application/diff.rs`](../../native/crates/guanlan-core/src/application/diff.rs) |
-| 只读查询 | 陈述、checkpoint、任务节点、草案、摘要、恢复上下文。 | [`query/longtasks.rs`](../../native/crates/guanlan-core/src/query/longtasks.rs)、[`query/resume.rs`](../../native/crates/guanlan-core/src/query/resume.rs) |
-| 写线程执行体 | `execute_propose`、`execute_adopt`、`execute_archive`、`execute_reopen`、`execute_dismiss` 与候选事项的采纳、否决、剔除。 | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs) |
+| 只读查询 | 陈述、checkpoint、任务节点、草案、摘要、恢复上下文、协同任务单与现行铁律。 | [`query/longtasks.rs`](../../native/crates/guanlan-core/src/query/longtasks.rs)、[`query/resume.rs`](../../native/crates/guanlan-core/src/query/resume.rs)、[`query/dispatches.rs`](../../native/crates/guanlan-core/src/query/dispatches.rs) |
+| 写线程执行体 | `execute_propose`、`execute_adopt`、`execute_archive`、`execute_reopen`、`execute_dismiss`、任务单流转与候选事项的采纳、否决、剔除。 | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs)、[`index/dispatches.rs`](../../native/crates/guanlan-core/src/index/dispatches.rs) |
 
 ## 状态
 
@@ -66,7 +66,11 @@
 
 ### 提交一个 checkpoint
 
-`POST /api/v1/checkpoints` 把 `CheckpointCommit` 命令发给写线程，在一个写事务里完成校验、插行、写事件、槽位推进与重算，返回 201。`node_id` 缺省时按专项与阶段反查槽位。状态只有三种：`SUCCESS`、`FAILED_RETRYABLE`、`SUSPENDED_HITL`。
+`POST /api/v1/checkpoints` 把 `CheckpointCommit` 命令发给写线程，在一个写事务里完成校验、插行、写事件、槽位推进与重算，返回 201。`node_id` 缺省时按专项与阶段反查槽位。状态只有三种：`SUCCESS`、`FAILED_RETRYABLE`、`SUSPENDED_HITL`；支持可选 `agent_platform`、`agent_name`、`dispatch_id`、`worktree_path`、`branch`、`session_id`、`ai_recommendation` 来源字段，提交 `SUSPENDED_HITL` 且携带 `dispatch_id` 时同步挂起对应任务单并广播 SSE。
+
+### 协同任务单状态机（`dispatches`）
+
+任务单状态流转为：`issued` → `in_progress | suspended_hitl | ready_for_review | cancelled`；`in_progress` → `suspended_hitl | ready_for_review | cancelled`；`suspended_hitl` → `in_progress | ready_for_review | cancelled`；`ready_for_review` → `accepted | in_progress | cancelled`；`accepted` 与 `cancelled` 为终态。绑定了 `initiative_id` 时进入 `in_progress` 同步把专项 `Generate` 槽位推为 `running`，上报 `suspended_hitl` 自动写入 `SUSPENDED_HITL` checkpoint。失联态 `is_stalled` 按纯查询从 `last_heartbeat_at_ms` 与 `DEFAULT_ORPHAN_STALL_SECS`（1800s）派生，不写库；`report_dispatch_result` 通过主库只读对账标记 `in_main_worktree` 与双重上下文漂移（`stale_read` / `concurrent_update`）。
 
 ### 恢复上下文
 
@@ -88,7 +92,7 @@
 - **Token 估算公式是跨端契约**：`ceil(cjk × 0.7 + non_cjk_bytes / 3.5)`，Rust 的 `estimate_tokens` 与前端的 `contextBudget.ts` 必须同公式，向量文件 `token-vectors.json` 双端同读。
 - **胶囊导出是两阶段的。** 先预览拿到 `preview_token`，再带 `confirmed_preview = true` 导出；参数漂移即以 `PREVIEW_REQUIRED` 拒绝。快照缺失时不拿磁盘现态冒充。
 - **diff 有预算。** 行级 LCS 每版至多 2000 行，超限标记 `truncated` 并给出分块游标。
-- v0 与 v1 的库里没有长任务表。恢复上下文、状态总览与 L4A 进度在这类库上如实返回空，不报「无此表」。
+- v0 与 v1 的库里没有长任务表，v2 库里没有 `dispatches` 表。恢复上下文、任务单列表、状态总览与 L4A 进度在这类库上如实降级返回（含 `schema_degraded: true`），不报「无此表」。
 
 ## 验证
 

@@ -9,7 +9,7 @@
 | 数据目录布局 | `<dataDir>/index.db`（WAL，伴随 `-wal`、`-shm`）与 `<dataDir>/blobs/<哈希前两位>/<完整哈希>`。数据目录本身的解析见[服务运行时](service-runtime.md)。 | [`storage/mod.rs`](../../native/crates/guanlan-core/src/storage/mod.rs) |
 | 只读句柄 | `ReadonlyStore` 以 `SQLITE_OPEN_READONLY` 打开，没有任何写方法；持有行结构 `FileRow`、`RevisionRow`、`EventRow` 等。 | [`storage/mod.rs`](../../native/crates/guanlan-core/src/storage/mod.rs) |
 | 写入侧 | `Writer` 持有唯一可写连接、`SCHEMA` 常量与全部写语句。写事务一律 `BEGIN IMMEDIATE`。 | [`index/writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) |
-| schema 与迁移 | `CURRENT_SCHEMA_VERSION` 是 2。`run_safe_schema_migration` 负责版本门禁、升级前备份、事务内 DDL 与失败回滚。 | [`storage/migration.rs`](../../native/crates/guanlan-core/src/storage/migration.rs) |
+| schema 与迁移 | `CURRENT_SCHEMA_VERSION` 是 3。`run_safe_schema_migration` 负责版本门禁、升级前备份、事务内 DDL 与失败回滚。 | [`storage/migration.rs`](../../native/crates/guanlan-core/src/storage/migration.rs) |
 | 维护 | `verify_blobs_integrity`、`execute_storage_gc`、`export_workspace_open_archive`、`export_diagnostic_zip`。 | [`storage/maintenance.rs`](../../native/crates/guanlan-core/src/storage/maintenance.rs) |
 | 决定账本 | `seal_event_in_ledger` 在写事务内追加链节点；`verify_decision_ledger` 只读审计。 | [`storage/ledger.rs`](../../native/crates/guanlan-core/src/storage/ledger.rs) |
 | 路径沙箱 | `validate_workspace_rel_path` 做词法校验；`resolve_existing_file_in_dir_jail` 做磁盘校验；`audit_workspace_file_paths` 审计库里全部路径。 | [`storage/sandbox.rs`](../../native/crates/guanlan-core/src/storage/sandbox.rs) |
@@ -20,7 +20,7 @@
 
 ### 打开只读连接
 
-`ReadonlyStore::open` 设 `busy_timeout = 5000` 与 `foreign_keys = ON`。`journal_mode = WAL` 是写操作，只读连接不执行，沿用库文件既有模式。随后校验 `PRAGMA user_version` 在 `{0, 1, 2}` 内，否则拒绝打开。
+`ReadonlyStore::open` 设 `busy_timeout = 5000` 与 `foreign_keys = ON`。`journal_mode = WAL` 是写操作，只读连接不执行，沿用库文件既有模式。随后校验 `PRAGMA user_version` 在 `{0, 1, 2, 3}` 内，否则拒绝打开。对于未升级到 v3 的历史只读库，`dispatches` 查询返回 `schema_degraded: true`（空列表），`checkpoints` 自动把新增来源列留空而不报错。
 
 `open_for_root` 解析默认数据目录后调用 `claim_workspace`：先按 `root_key` 精确匹配工作区行；未命中且全表恰好一行时按那一行认领。读侧只认领已有行，从不新建。
 
@@ -37,7 +37,7 @@
 
 ### 一次 schema 迁移
 
-`run_safe_schema_migration` 先 `probe_schema_migration`。`user_version` 已是 2 但缺少增量列或派生表时，同样算需要迁移。需要迁移且库里已有历史表时，先用 SQLite Online Backup API 在 `backups/` 生成一份通过 `PRAGMA quick_check` 的独立备份，按时间保留最近 5 份。全新空库不备份。然后在一个 `BEGIN IMMEDIATE` 事务里执行 DDL 并推进 `user_version`；任何一步失败就 `ROLLBACK`，原库不变。`restore_backup_to_db` 可以从备份还原。
+`run_safe_schema_migration` 先 `probe_schema_migration`。`user_version` 已是 3 但缺少增量列或派生表时，同样算需要迁移。需要迁移且库里已有历史表时，先用 SQLite Online Backup API 在 `backups/` 生成一份通过 `PRAGMA quick_check` 的独立备份，按时间保留最近 5 份。全新空库不备份。然后在一个 `BEGIN IMMEDIATE` 事务里执行 DDL（包括 v3 的 `dispatches` 表及 `checkpoints` 7 个可空来源列）并推进 `user_version`；任何一步失败就 `ROLLBACK`，原库不变。`restore_backup_to_db` 可以从备份还原。
 
 ### 封存一条关键事件
 

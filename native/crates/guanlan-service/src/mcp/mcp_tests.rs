@@ -111,22 +111,67 @@ fn initialize_without_client_version_pins_default() {
 }
 
 #[test]
-fn tools_list_is_exactly_the_six_tools_in_order() {
+fn tools_list_preserves_first_six_and_enforces_three_permission_modes() {
     let backend = MockBackend::new(|_| unreachable!("tools/list 不发 HTTP"));
-    let response = handle_message(&request("tools/list", json!({})), &backend).expect("应有响应");
-    let tools = result_payload(&response)["tools"]
+
+    let priv_resp = handle_message_with_mode(
+        &request("tools/list", json!({})),
+        &backend,
+        McpPermissionMode::Privileged,
+    )
+    .expect("应有响应");
+    let priv_tools = result_payload(&priv_resp)["tools"]
         .as_array()
         .expect("tools 数组")
         .clone();
-    let names: Vec<&str> = tools
+    let priv_names: Vec<&str> = priv_tools
         .iter()
         .map(|t| t["name"].as_str().expect("工具名"))
         .collect();
+    assert_eq!(priv_names.len(), 10);
     assert_eq!(
-        names, TOOL_NAMES,
-        "六个 MCP 工具名及顺序应与 TOOL_NAMES 一致"
+        priv_names, TOOL_NAMES,
+        "特权模式十个工具名及顺序应与 TOOL_NAMES 一致"
     );
-    for tool in &tools {
+    assert_eq!(
+        &priv_names[..6],
+        &[
+            "guanlan.read_artifact",
+            "guanlan.propose_revision",
+            "guanlan.resolve_decision",
+            "guanlan.commit_checkpoint",
+            "guanlan.get_context_bundle",
+            "guanlan.search_workspace",
+        ],
+        "前六个工具名称与顺序绝不允许变更"
+    );
+
+    let collab_resp =
+        handle_message(&request("tools/list", json!({})), &backend).expect("应有响应");
+    let collab_tools = result_payload(&collab_resp)["tools"]
+        .as_array()
+        .expect("tools 数组")
+        .clone();
+    assert_eq!(collab_tools.len(), 9, "collaborate 默认档开放 9 个工具");
+    assert!(
+        !collab_tools
+            .iter()
+            .any(|t| t["name"] == "guanlan.resolve_decision"),
+        "collaborate 不暴露 resolve_decision"
+    );
+
+    let ro_resp = handle_message_with_mode(
+        &request("tools/list", json!({})),
+        &backend,
+        McpPermissionMode::Readonly,
+    )
+    .expect("应有响应");
+    let ro_tools = result_payload(&ro_resp)["tools"]
+        .as_array()
+        .expect("tools 数组")
+        .clone();
+    assert_eq!(ro_tools.len(), 6, "readonly 档仅开放 6 个只读工具");
+    for tool in &priv_tools {
         assert!(
             tool["inputSchema"].is_object(),
             "每个工具必须带 inputSchema"
@@ -139,7 +184,7 @@ fn tools_list_is_exactly_the_six_tools_in_order() {
 fn unknown_method_returns_32601() {
     let backend = MockBackend::new(|_| unreachable!("未知方法不发 HTTP"));
     let response =
-        handle_message(&request("resources/list", json!({})), &backend).expect("应有响应");
+        handle_message(&request("prompts/unknown", json!({})), &backend).expect("应有响应");
     assert_eq!(response["error"]["code"], -32601);
 }
 
@@ -338,7 +383,7 @@ fn resolve_decision_forwards_and_polls_writeback_report() {
         }
         Err(format!("意外请求：{}", req.path))
     });
-    let response = handle_message(
+    let response = handle_message_with_mode(
         &request(
             "tools/call",
             json!({
@@ -352,6 +397,7 @@ fn resolve_decision_forwards_and_polls_writeback_report() {
             }),
         ),
         &backend,
+        McpPermissionMode::Privileged,
     )
     .expect("应有响应");
     assert!(!is_error_result(&response));
@@ -725,7 +771,7 @@ fn e05_mcp_blocks_all_path_escape_and_secret_paths_before_http() {
     assert!(is_error_result(&rev_escape));
     assert!(content_text(&rev_escape).contains("PATH_ESCAPE_DENIED"));
 
-    let stmt_escape = handle_message(
+    let stmt_escape = handle_message_with_mode(
         &request(
             "tools/call",
             json!({
@@ -738,6 +784,7 @@ fn e05_mcp_blocks_all_path_escape_and_secret_paths_before_http() {
             }),
         ),
         &backend,
+        McpPermissionMode::Privileged,
     )
     .expect("应有响应");
     assert!(is_error_result(&stmt_escape));
@@ -1048,4 +1095,226 @@ fn parse_mcp_cli_args_supports_workspace_auto_and_modes() {
 
     let missing = parse_mcp_cli_args(&[], None, None).expect_err("缺少端点与工作区应退出码 1");
     assert_eq!(missing.0, 1);
+}
+
+#[test]
+fn ma04_permission_gate_blocks_resolve_decision_in_collaborate_and_writes_in_readonly() {
+    let backend = MockBackend::new(|req| {
+        panic!("越权工具调用必须被硬拦截，严禁触达后端：{req:?}");
+    });
+    for mode in [McpPermissionMode::Collaborate, McpPermissionMode::Readonly] {
+        let resp = handle_message_with_mode(
+            &request(
+                "tools/call",
+                json!({
+                    "name": "guanlan.resolve_decision",
+                    "arguments": {
+                        "statement_id": "st_1",
+                        "decision": "私自通过",
+                        "confirmer": "agent",
+                    }
+                }),
+            ),
+            &backend,
+            mode,
+        )
+        .expect("应有 JSON-RPC 错误");
+        assert_eq!(resp["error"]["code"], -32043);
+        let msg = resp["error"]["message"].as_str().unwrap_or("");
+        assert!(msg.contains("PERMISSION_DENIED_HITL_GATE"));
+    }
+
+    for tool_name in [
+        "guanlan.propose_revision",
+        "guanlan.commit_checkpoint",
+        "guanlan.report_dispatch_result",
+    ] {
+        let resp = handle_message_with_mode(
+            &request("tools/call", json!({ "name": tool_name, "arguments": {} })),
+            &backend,
+            McpPermissionMode::Readonly,
+        )
+        .expect("readonly 写操作应被拦截");
+        assert_eq!(resp["error"]["code"], -32043);
+        assert!(resp["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("PERMISSION_DENIED_READONLY_MODE"));
+    }
+    assert!(backend.recorded().is_empty());
+}
+
+#[test]
+fn ma04_new_four_tools_and_resources_roundtrip() {
+    let backend = MockBackend::new(|req| {
+        if req.path == "/api/v1/workspace/resume-context?initiative_id=init_01&max_changed_files=10"
+        {
+            return Ok(MockBackend::ok(
+                200,
+                json!({ "ok": true, "markdown": "# 恢复摘要\n", "active_dispatches": [] }),
+            ));
+        }
+        if req.path == "/api/v1/workspace/resume-context" {
+            return Ok(MockBackend::ok(
+                200,
+                json!({ "ok": true, "markdown": "# 全局恢复\n- 规则 1" }),
+            ));
+        }
+        if req.path == "/api/v1/workspace/pending-decisions?priority_filter=P0_P1" {
+            return Ok(MockBackend::ok(
+                200,
+                json!({ "ok": true, "total": 1, "items": [{ "statement_id": "s1", "priority": "P0", "blocks_execution": true }] }),
+            ));
+        }
+        if req.path == "/api/v1/workspace/pending-decisions" {
+            return Ok(MockBackend::ok(
+                200,
+                json!({
+                    "ok": true,
+                    "items": [{
+                        "statement_id": "s1",
+                        "priority": "P0",
+                        "code": "Q1",
+                        "title": "是否拆分",
+                        "doc_rel_path": "docs/spec.md",
+                        "line_anchor": 12
+                    }]
+                }),
+            ));
+        }
+        if req.path == "/api/v1/workspace/constitution" {
+            return Ok(MockBackend::ok(
+                200,
+                json!({ "ok": true, "rules": ["仅允许回环端口"], "markdown": "- 仅允许回环端口" }),
+            ));
+        }
+        if req.path == "/api/v1/dispatches?limit=50" {
+            return Ok(MockBackend::ok(
+                200,
+                json!({
+                    "ok": true,
+                    "items": [{ "dispatch_id": "DISP-001", "status": "in_progress", "title": "任务一", "branch": "feat/wt" }]
+                }),
+            ));
+        }
+        if req.path == "/api/v1/dispatches/DISP-001" {
+            return Ok(MockBackend::ok(
+                200,
+                json!({
+                    "ok": true,
+                    "dispatch": { "dispatch_id": "DISP-001", "status": "issued", "title": "测试任务", "goal_summary": "完成契约" },
+                    "constitution": { "markdown": "- 现行规则 A" },
+                }),
+            ));
+        }
+        if req.path == "/api/v1/dispatches/DISP-001/transition" {
+            assert_eq!(req.method, "POST");
+            assert_eq!(req.body.as_ref().unwrap()["status"], "in_progress");
+            return Ok(MockBackend::ok(
+                200,
+                json!({ "ok": true, "dispatch": { "dispatch_id": "DISP-001", "status": "in_progress", "title": "测试任务" } }),
+            ));
+        }
+        if req.path == "/api/v1/dispatches/DISP-001/report" {
+            assert_eq!(req.method, "POST");
+            let body = req.body.as_ref().unwrap();
+            assert_eq!(body["changed_paths"][0]["path"], "docs/out.md");
+            assert_eq!(body["input_context_hashes"]["docs/spec.md"], "rev_1");
+            return Ok(MockBackend::ok(
+                200,
+                json!({ "ok": true, "dispatch": { "dispatch_id": "DISP-001", "status": "ready_for_review" } }),
+            ));
+        }
+        Err(format!("意外请求：{}", req.path))
+    });
+
+    let resume = handle_message(
+        &request(
+            "tools/call",
+            json!({
+                "name": "guanlan.get_resume_context",
+                "arguments": { "initiative_id": "init_01", "max_changed_files": 10 }
+            }),
+        ),
+        &backend,
+    )
+    .expect("resume");
+    assert!(!is_error_result(&resume));
+    assert!(content_text(&resume).contains("恢复摘要"));
+
+    let pending = handle_message(
+        &request(
+            "tools/call",
+            json!({
+                "name": "guanlan.list_pending_decisions",
+                "arguments": { "priority_filter": "P0_P1" }
+            }),
+        ),
+        &backend,
+    )
+    .expect("pending");
+    assert!(!is_error_result(&pending));
+    assert!(content_text(&pending).contains("blocks_execution"));
+
+    let brief = handle_message(
+        &request(
+            "tools/call",
+            json!({ "name": "guanlan.get_dispatch_brief", "arguments": { "dispatch_id": "DISP-001" } }),
+        ),
+        &backend,
+    )
+    .expect("brief");
+    assert!(!is_error_result(&brief));
+    let parsed_brief: Value = serde_json::from_str(&content_text(&brief)).unwrap();
+    assert_eq!(parsed_brief["dispatch"]["status"], "in_progress");
+
+    let report = handle_message(
+        &request(
+            "tools/call",
+            json!({
+                "name": "guanlan.report_dispatch_result",
+                "arguments": {
+                    "dispatch_id": "DISP-001",
+                    "status": "ready_for_review",
+                    "changed_paths": [{ "path": "docs\\out.md", "change_kind": "added" }],
+                    "input_context_hashes": { "guanlan://docs/spec.md": "rev_1" },
+                    "delivery_summary": "完成"
+                }
+            }),
+        ),
+        &backend,
+    )
+    .expect("report");
+    assert!(!is_error_result(&report));
+
+    let res_list = handle_message(&request("resources/list", json!({})), &backend).expect("list");
+    assert_eq!(
+        result_payload(&res_list)["resources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    for uri in [
+        "guanlan://workspace/resume-context",
+        "guanlan://workspace/pending-decisions",
+        "guanlan://workspace/constitution",
+        "guanlan://dispatches/active",
+        "guanlan://dispatches/DISP-001/brief",
+    ] {
+        let read_res = handle_message(&request("resources/read", json!({ "uri": uri })), &backend)
+            .expect("read");
+        assert!(read_res["result"]["contents"][0]["text"].is_string());
+    }
+
+    let bad_uri = handle_message(
+        &request(
+            "resources/read",
+            json!({ "uri": "guanlan://dispatches/../bad/brief" }),
+        ),
+        &backend,
+    )
+    .expect("bad");
+    assert_eq!(bad_uri["error"]["code"], -32602);
 }

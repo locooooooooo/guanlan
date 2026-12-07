@@ -450,8 +450,8 @@ Markdown = 模式 A `<guanlan_context>` XML；payload = 模式 B `guanlan-mcp/v1
 
 #### E. /api/v1/checkpoints + /api/v1/initiatives/{id}/tasks — 长任务 DAG 与断点续跑
 
-- `POST /api/v1/checkpoints` body `{ node_id?, initiative_id, stage:'蓝图'|'计划'|'决策'|'执行'|'交付', status:'SUCCESS'|'FAILED_RETRYABLE'|'SUSPENDED_HITL', input_context_hash, output_revision_id?, token_usage?, elapsed_ms?, note? }` — **同步受理**：`201 { ok, checkpoint_id, node_state:string|null }`；校验失败（专项/阶段不存在）→ `404 NOT_FOUND`（checkpoint 不落库）；写线程积压时 handler 等回执 5s 超时 → `503 INDEX_BUSY`。**node_id 缺省时按 (initiative_id, stage) 反查槽位推进**。**外部智能体经 `guanlan.commit_checkpoint` 提交 SUCCESS checkpoint 是执行槽唯一完成通道**。checkpoint seq 由库内行数派生（重启安全）；重复 SUCCESS 追加新行，「最近一次 SUCCESS」恢复 = created_at/rowid 最新。SUCCESS 行落 `checkpoint_committed` 事件。
-- `GET /api/v1/checkpoints?initiative_id=&node_id=&status=&limit=` — `200 { ok, index_generation, items:[{ checkpoint_id, node_id|null, initiative_id, stage, status, input_context_hash, output_revision_id|null, token_usage|null, elapsed_ms|null, note|null, created_at }], next_cursor|null }`（恢复=取节点最新 SUCCESS）。
+- `POST /api/v1/checkpoints` body `{ node_id?, initiative_id, stage:'蓝图'|'计划'|'决策'|'执行'|'交付', status:'SUCCESS'|'FAILED_RETRYABLE'|'SUSPENDED_HITL', input_context_hash, output_revision_id?, token_usage?, elapsed_ms?, note?, agent_platform?, agent_name?, dispatch_id?, worktree_path?, branch?, session_id?, ai_recommendation? }` — **同步受理**：`201 { ok, checkpoint_id, node_state:string|null }`；校验失败（专项/阶段不存在）→ `404 NOT_FOUND`（checkpoint 不落库）；写线程积压时 handler 等回执 5s 超时 → `503 INDEX_BUSY`。**node_id 缺省时按 (initiative_id, stage) 反查槽位推进**。**外部智能体经 `guanlan.commit_checkpoint` 提交 SUCCESS checkpoint 是执行槽唯一完成通道**；若 `status='SUSPENDED_HITL'` 且携带 `dispatch_id`，同步把对应任务单推进到 `suspended_hitl` 并广播 `dispatch.updated` SSE 事件。checkpoint seq 由库内行数派生（重启安全）；重复 SUCCESS 追加新行，「最近一次 SUCCESS」恢复 = created_at/rowid 最新。SUCCESS 行落 `checkpoint_committed` 事件。
+- `GET /api/v1/checkpoints?initiative_id=&node_id=&status=&limit=` — `200 { ok, index_generation, items:[{ checkpoint_id, node_id|null, initiative_id, stage, status, input_context_hash, output_revision_id|null, token_usage|null, elapsed_ms|null, note|null, agent_platform?, agent_name?, dispatch_id?, worktree_path?, branch?, session_id?, ai_recommendation?, created_at }], next_cursor|null }`（恢复=取节点最新 SUCCESS；旧库缺列时自动省略新增来源字段）。
 - `GET /api/v1/initiatives/{initiative_id}/tasks` — `200 { ok, index_generation, nodes:[{ node_id, stage, node_kind:'derive'|'await_decision'|'generate'|'deliver', title, state:'queued'|'running'|'completed'|'suspended_on_hitl'|'cancelled'|'failed', depends:[node_id…], latest_checkpoint_id|null, error|null }] }`。五槽位为**声明式跨轮持久态**，每轮 reconcile 幂等重算。FAILED_RETRYABLE 只记录不自愈：derive/deliver/await 槽每轮重算等效重判，generate 槽重试由外部 agent 重新提交。
 - `GET /api/v1/initiatives/{initiative_id}/resume-context?stage=` — `200 { ok, index_generation, initiative_id, checkpoint:{ checkpoint_id, stage, output_revision_id|null, output_artifact_version|null, created_at }|null, delta:[{ file_id, path, title, revision_id, version:'vN', observed_at }], latest_decisions:[{ decision_id, code, question, status, priority, quote, file_id, path, line_start, line_end }], prompt_context }`。取最近 SUCCESS checkpoint（stage 可选过滤）之后的增量文件（每文件最新一版）+ 该专项每个 decision 的主陈述；`prompt_context` 为可直接注入外部 Agent 下一步 Prompt 的文本，**引擎不做 Prompt 注入/编排**。无 SUCCESS checkpoint 时 `checkpoint=null`、`delta=[]`，仍返回最新决策并明确提示无可用快照。
 
@@ -477,17 +477,28 @@ Markdown = 模式 A `<guanlan_context>` XML；payload = 模式 B `guanlan-mcp/v1
 
 #### J. GET /api/v1/stream — SSE
 
-`text/event-stream`。hello：`{ type:'hello', instance_id, notice_seq, index_generation }`；workspace-change：`{ type:'workspace-change', index_generation, new_events, new_revisions, at, kinds:string[]∈{'watcher','decision_writeback','proposal','l4a','state','task','candidates','search'} }`；心跳 `: ping` 15s。notice_seq 为传输层取号器（独立于业务 events.seq）。监听语义不变：watcher 只作触发核验信号、不作审计日志，版本判定永远由对账做（OS 原生事件驱动，100ms 滑动防抖 + 220ms 合并上限，300s 兜底轮询只做 mtime stat 比对、不哈希）。
+`text/event-stream`。hello：`{ type:'hello', instance_id, notice_seq, index_generation }`；workspace-change：`{ type:'workspace-change', index_generation, new_events, new_revisions, at, kinds:string[]∈{'watcher','decision_writeback','proposal','l4a','state','task','candidates','search','dispatch'} }`；任务单具名事件 `dispatch.updated`：`{ dispatch_id, status, initiative_id, worktree_path, branch, updated_at_ms?, at }`；心跳 `: ping` 15s。notice_seq 为传输层取号器（独立于业务 events.seq）。监听语义不变：watcher 只作触发核验信号、不作审计日志，版本判定永远由对账做（OS 原生事件驱动，100ms 滑动防抖 + 220ms 合并上限，300s 兜底轮询只做 mtime stat 比对、不哈希）。
 
 #### K. MCP stdio 代理
 
-`guanlan mcp` 子命令（`mcp/mod.rs`）：手写 JSON-RPC 2.0 over stdio（按行分隔 JSON）与最小 HTTP/1.1 客户端。endpoint = `--endpoint` 参数或 `GUANLAN_ENDPOINT` 环境变量，两者皆缺 → stderr 一行错误包络 + 退出码 1（不猜端口）。协议面：initialize（回显客户端 protocolVersion，缺省 2024-11-05）/ initialized 通知忽略 / tools/list / tools/call / ping；未知方法 -32601、未知工具 -32602、解析失败 -32700；工具级失败以 isError 结果回传不断协议。6 个白名单工具（顺序固定，全部转发到同一服务的 HTTP 等价端点）：
-- `guanlan.read_artifact`：path/uri（guanlan://<相对路径>）→ GET /files?q= 精确匹配 → GET /revisions/{id}/content（md/svg 内联 text；413 超预算回退 raw=1 纯文本；pdf 返回 raw_url 指引）；
-- `guanlan.propose_revision`：content + file_id|path（base 缺省取当前版）→ POST /revision-proposals（202）→ 有界轮询 /jobs/{id}（300ms×33≈10s 封顶）回报 report.proposal；
-- `guanlan.resolve_decision`：POST /decisions/{id}/resolve（恒 202）→ 同轮询回报 report.writeback（含 CAS 分支）；
-- `guanlan.commit_checkpoint`：载荷直传 POST /checkpoints（同步 201）；
-- `guanlan.get_context_bundle`：POST /context，Token 预算感知的上下文包；
-- `guanlan.search_workspace`：GET /search，敏感凭据路径在代理侧二次过滤。
+`guanlan mcp` 子命令（`mcp/mod.rs`）：手写 JSON-RPC 2.0 over stdio（按行分隔 JSON）与最小 `TcpStream` HTTP/1.1 客户端。支持 `--endpoint` / `GUANLAN_ENDPOINT` 或 `--workspace <auto|目录>`（含 `--exact-root`、`--no-auto-spawn`、Worktree 主仓归一与 `X-Guanlan-Root-Key` 隔离），以及 `--mode <readonly|collaborate|privileged>`（默认 `collaborate`，双层拦截 `resolve_decision` 于 `tools/list` + `-32043 PERMISSION_DENIED_HITL_GATE`）。协议面：`initialize`（声明 `tools` 与 `resources` 能力）/ `initialized` / `tools/list` / `tools/call` / `resources/list` / `resources/templates/list` / `resources/read` / `ping`。10 个保序工具（`TOOL_NAMES[0..6]` 逐字保留）：
+- `guanlan.read_artifact`、`guanlan.propose_revision`、`guanlan.resolve_decision`、`guanlan.commit_checkpoint`、`guanlan.get_context_bundle`、`guanlan.search_workspace`；
+- `guanlan.get_resume_context`：GET `/api/v1/workspace/resume-context`；
+- `guanlan.list_pending_decisions`：GET `/api/v1/workspace/pending-decisions`；
+- `guanlan.get_dispatch_brief`：GET `/api/v1/dispatches/{id}` + 可选 `POST /api/v1/dispatches/{id}/transition`（自动认领并下发已剔除 `~~...~~` 的主库现行铁律）；
+- `guanlan.report_dispatch_result`：双根路径沙箱归一后 `POST /api/v1/dispatches/{id}/report`。
+
+4+1 只读 MCP Resources：`guanlan://workspace/resume-context`、`guanlan://workspace/pending-decisions`、`guanlan://workspace/constitution`、`guanlan://dispatches/active`、`guanlan://dispatches/{dispatch_id}/brief`。
+
+#### L. 跨平台协同任务单、工作区恢复上下文与协作 Skill 端点
+
+- `POST /api/v1/dispatches`：在唯一写线程冻结传入 `file_ids / file_paths` 基线版本号并签发 `DISP-xxx`（201 `{ ok, dispatch }`）。
+- `GET /api/v1/dispatches`（支持 `status`、`initiative_id`、`limit`）：返回 `{ ok, index_generation, schema_degraded, counts, items }`，老库缺表降级 `schema_degraded: true`。
+- `GET /api/v1/dispatches/{dispatch_id}`：返回任务单详情、绑定决策实时状态、主库现行铁律与前置 P0/P1 阻塞 `gate_status`。
+- `POST /api/v1/dispatches/{dispatch_id}/transition`：经唯一写线程推进合法状态（`issued | in_progress | suspended_hitl | ready_for_review | accepted | cancelled`），非法跃迁返回 `409 CONFLICT`。
+- `POST /api/v1/dispatches/{dispatch_id}/report`：校验沙箱路径、主库对账 `in_main_worktree` 与双重上下文漂移（`stale_read` vs `concurrent_update`），`suspended_hitl` 时联动写入 `SUSPENDED_HITL` checkpoint 并推送 `dispatch.updated` SSE。
+- `GET /api/v1/workspace/resume-context` / `GET /api/v1/workspace/pending-decisions` / `GET /api/v1/workspace/constitution`：工作区恢复上下文、P0→P1→P2 待决清单与主库现行长期记忆提取（自动剔除 `~~...~~`）。
+- `POST /api/v1/mcp/install-skill`：受控将内嵌 `skills/guanlan/SKILL.md` 安装至 `.claude/skills/guanlan/SKILL.md` 或 `.agents/skills/guanlan/SKILL.md`（带 `dry_run`、`confirm=true`、`require_active_writable`、`expected_sha256` CAS、`.bak` 备份）。
 
 ### 2.2.1 身份保真文件操作
 

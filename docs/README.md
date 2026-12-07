@@ -28,7 +28,7 @@ Markdown、Office（DOCX / XLSX / PPTX）、PDF、SVG、图片、源码与文本
 
 决定保留来源文件、版本与证据锚点。拍板回写前会核对磁盘内容。发现并发修改时保留人工编辑，拟写入的决定留作草案。采纳智能体草案时也会校验基准版本。文件删除需要确认，目标是系统回收站。[工作区写入](subsystems/workspace-writes.md)
 
-MCP 宿主通过 stdio 启动代理。代理从索引读取指定版本，支持检索、组装带 Token 预算的上下文包、提交修订草案、登记决定和检查点。长期使用的固定端口配置与桌面临时端点的区别见[参考手册](reference.md#mcp-接入)。
+MCP 宿主通过 stdio 启动代理。代理从索引读取指定版本，支持三档权限控制、十工具与只读 MCP Resources、任务单签发回执、组装带 Token 预算的上下文包、提交修订草案、登记决定和检查点；内置跨生态协作规范位于 [`skills/guanlan/SKILL.md`](../skills/guanlan/SKILL.md)。长期配置与桌面临时端点的区别见[参考手册](reference.md#mcp-接入)。
 
 ## 时间与注意力
 

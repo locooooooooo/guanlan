@@ -45,14 +45,17 @@ use guanlan_core::application;
 use guanlan_core::application::BootstrapQuery;
 use guanlan_core::dto::{
     BatchFileMutationResponse, BootstrapResponse, CheckpointAccepted, CheckpointsPage,
-    ContextResponse, CreateDocumentResponse, CrossSearchResponse, DecisionsResponse,
-    DraftContentResponse, DraftsPage, EventDaysResult, EventPage, EventTimeRangeResponse,
-    FileDetailResponse, FileMutationResponse, FileRevisionsResponse, FileSummaryPage,
-    FileSummaryResponse, FolderListResponse, FolderMutationResponse, IndexJobAccepted,
-    IndexJobRequest, IndexJobStatusResponse, JobAccepted, MountAccepted, MountListResponse,
-    MountedFilesResponse, ProposalAccepted, RelationsResponse, ResolveAccepted,
-    ResumeContextResponse, ReviewBoardResponse, StateOverviewResponse, StatementsResponse,
-    StorageStatsResponse, TasksResponse, UpdateStoragePolicyResponse,
+    ContextResponse, CreateDispatchRequest, CreateDocumentResponse, CrossSearchResponse,
+    DecisionsResponse, DispatchDetailResponse, DispatchesListResponse, DraftContentResponse,
+    DraftsPage, EventDaysResult, EventPage, EventTimeRangeResponse, FileDetailResponse,
+    FileMutationResponse, FileRevisionsResponse, FileSummaryPage, FileSummaryResponse,
+    FolderListResponse, FolderMutationResponse, IndexJobAccepted, IndexJobRequest,
+    IndexJobStatusResponse, InstallSkillRequest, InstallSkillResponse, JobAccepted, MountAccepted,
+    MountListResponse, MountedFilesResponse, PendingDecisionsResponse, ProposalAccepted,
+    RelationsResponse, ReportDispatchResultRequest, ResolveAccepted, ResumeContextResponse,
+    ReviewBoardResponse, StateOverviewResponse, StatementsResponse, StorageStatsResponse,
+    TasksResponse, TransitionDispatchRequest, UpdateStoragePolicyResponse,
+    WorkspaceConstitutionResponse, WorkspaceResumeContextResponse,
 };
 use guanlan_core::error::GuanlanError;
 use guanlan_core::index::collector;
@@ -348,6 +351,32 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/diff", post(diff))
         .route("/api/v1/context", post(context))
         .route("/api/v1/mcp/host-config", post(mcp_host_config))
+        .route("/api/v1/mcp/install-skill", post(mcp_install_skill))
+        .route(
+            "/api/v1/dispatches",
+            get(dispatches_list).post(dispatches_create),
+        )
+        .route("/api/v1/dispatches/{dispatch_id}", get(dispatches_detail))
+        .route(
+            "/api/v1/dispatches/{dispatch_id}/transition",
+            post(dispatches_transition),
+        )
+        .route(
+            "/api/v1/dispatches/{dispatch_id}/report",
+            post(dispatches_report),
+        )
+        .route(
+            "/api/v1/workspace/resume-context",
+            get(workspace_resume_context_handler),
+        )
+        .route(
+            "/api/v1/workspace/pending-decisions",
+            get(workspace_pending_decisions_handler),
+        )
+        .route(
+            "/api/v1/workspace/constitution",
+            get(workspace_constitution_handler),
+        )
         .route("/api/v1/review-board", get(review_board))
         .route(
             "/api/v1/review-board/{initiative_id}/repair-orphan",
@@ -2297,6 +2326,20 @@ struct CheckpointRequest {
     elapsed_ms: Option<i64>,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    agent_platform: Option<String>,
+    #[serde(default)]
+    agent_name: Option<String>,
+    #[serde(default)]
+    dispatch_id: Option<String>,
+    #[serde(default)]
+    worktree_path: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    ai_recommendation: Option<serde_json::Value>,
 }
 
 async fn checkpoint_commit(
@@ -2331,6 +2374,13 @@ async fn checkpoint_commit(
         token_usage: request.token_usage,
         elapsed_ms: request.elapsed_ms,
         note: request.note,
+        agent_platform: request.agent_platform,
+        agent_name: request.agent_name,
+        dispatch_id: request.dispatch_id,
+        worktree_path: request.worktree_path,
+        branch: request.branch,
+        session_id: request.session_id,
+        ai_recommendation_json: request.ai_recommendation.map(|v| v.to_string()),
         created_at: guanlan_core::index::clock::now_iso(),
     };
     let reply_rx = state
@@ -2894,6 +2944,276 @@ async fn mcp_host_config(
     }))
 }
 
+const GUANLAN_SKILL_MD: &str = include_str!("../../../../../skills/guanlan/SKILL.md");
+
+async fn mcp_install_skill(
+    State(state): State<AppState>,
+    body: Result<Json<InstallSkillRequest>, JsonRejection>,
+) -> Result<Json<InstallSkillResponse>, ApiError> {
+    let Json(request) = body.map_err(|rejection| {
+        ApiError::from(GuanlanError::BadRequest(format!(
+            "请求体不是合法 JSON：{rejection}"
+        )))
+    })?;
+    let target = request.target.trim().to_ascii_lowercase();
+    let rel_path = match target.as_str() {
+        "claude" | "claude_code" => ".claude/skills/guanlan/SKILL.md",
+        "agents" | "universal" => ".agents/skills/guanlan/SKILL.md",
+        other => {
+            return Err(ApiError::from(GuanlanError::BadRequest(format!(
+                "不支持的 Skill 安装目标「{other}」（支持 claude | agents）"
+            ))))
+        }
+    };
+    if !request.dry_run && !request.confirm {
+        return Err(ApiError::from(GuanlanError::BadRequest(
+            "向工作区写入协作 Skill 需显式 confirm=true（或设 dry_run=true 仅预览）".to_owned(),
+        )));
+    }
+    if !request.dry_run {
+        state.require_active_writable()?;
+    }
+    let root_path = run_query(&state, |store| Ok(store.workspace()?.root_path.clone())).await?;
+    let target_abs = PathBuf::from(&root_path).join(rel_path);
+    let template_sha256 = guanlan_core::domain::sha256_hex(GUANLAN_SKILL_MD.as_bytes());
+    let existing_raw = if target_abs.exists() {
+        Some(std::fs::read(&target_abs).map_err(|e| {
+            ApiError::from(GuanlanError::Internal(format!("读取已有 Skill 失败：{e}")))
+        })?)
+    } else {
+        None
+    };
+    let existing_sha256 = existing_raw
+        .as_deref()
+        .map(guanlan_core::domain::sha256_hex);
+    if let Some(expected) = request
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let actual = existing_sha256.as_deref().unwrap_or("");
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(ApiError::from(GuanlanError::Conflict(format!(
+                "Skill 文件内容已在外部变更（expected={expected}, actual={actual}）"
+            ))));
+        }
+    }
+    let already_up_to_date = existing_sha256
+        .as_deref()
+        .is_some_and(|h| h.eq_ignore_ascii_case(&template_sha256));
+    let mut written = false;
+    if !request.dry_run && !already_up_to_date {
+        if let Some(parent) = target_abs.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                ApiError::from(GuanlanError::Internal(format!("创建 Skill 目录失败：{e}")))
+            })?;
+        }
+        if let Some(old_bytes) = existing_raw.as_ref() {
+            let bak_path = PathBuf::from(format!("{}.bak", target_abs.display()));
+            std::fs::write(&bak_path, old_bytes).map_err(|e| {
+                ApiError::from(GuanlanError::Internal(format!("写入 Skill 备份失败：{e}")))
+            })?;
+        }
+        let tmp_path = PathBuf::from(format!("{}.guanlan.tmp", target_abs.display()));
+        std::fs::write(&tmp_path, GUANLAN_SKILL_MD.as_bytes()).map_err(|e| {
+            ApiError::from(GuanlanError::Internal(format!(
+                "写入 Skill 临时文件失败：{e}"
+            )))
+        })?;
+        std::fs::rename(&tmp_path, &target_abs).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            ApiError::from(GuanlanError::Internal(format!("原子落盘 Skill 失败：{e}")))
+        })?;
+        written = true;
+    }
+    Ok(Json(InstallSkillResponse {
+        ok: true,
+        target,
+        target_relative_path: rel_path.to_owned(),
+        target_absolute_path: target_abs.to_string_lossy().into_owned(),
+        already_up_to_date,
+        existing_sha256,
+        template_sha256,
+        written,
+        content: GUANLAN_SKILL_MD.to_owned(),
+    }))
+}
+
+async fn dispatches_list(
+    State(state): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<DispatchesListResponse>, ApiError> {
+    let status = param(&params, "status").map(str::to_owned);
+    let initiative_id = param(&params, "initiative_id").map(str::to_owned);
+    let limit = parse_limit(&params, "limit");
+    let stall_threshold_secs = params
+        .get("stall_threshold_secs")
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|&v| v > 0);
+    let resp = run_query(&state, move |store| {
+        query::list_dispatches(
+            store,
+            status.as_deref(),
+            initiative_id.as_deref(),
+            limit,
+            None,
+            stall_threshold_secs,
+        )
+    })
+    .await?;
+    Ok(Json(resp))
+}
+
+async fn dispatches_create(
+    State(state): State<AppState>,
+    body: Result<Json<CreateDispatchRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let Json(request) = body.map_err(|rejection| {
+        ApiError::with_generation(
+            GuanlanError::BadRequest(format!("请求体不是合法 JSON：{rejection}")),
+            &state,
+        )
+    })?;
+    state.require_active_writable()?;
+    let reply_rx = state
+        .active_jobs()
+        .create_dispatch(request)
+        .map_err(|err| ApiError::with_generation(err, &state))?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        reply_rx.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await
+    .map_err(|e| {
+        ApiError::with_generation(
+            GuanlanError::Internal(format!("签发任务单回执失败：{e}")),
+            &state,
+        )
+    })?;
+    match outcome {
+        Ok(Ok(dispatch)) => Ok((
+            StatusCode::CREATED,
+            Json(serde_json::json!({ "ok": true, "dispatch": dispatch })),
+        )),
+        Ok(Err(err)) => Err(ApiError::with_generation(err, &state)),
+        Err(_timeout) => Err(ApiError::with_generation(GuanlanError::IndexBusy, &state)),
+    }
+}
+
+async fn dispatches_detail(
+    State(state): State<AppState>,
+    Path(dispatch_id): Path<String>,
+) -> Result<Json<DispatchDetailResponse>, ApiError> {
+    let resp = run_query(&state, move |store| {
+        query::get_dispatch_detail(store, &dispatch_id, None, None)
+    })
+    .await?;
+    Ok(Json(resp))
+}
+
+async fn dispatches_transition(
+    State(state): State<AppState>,
+    Path(dispatch_id): Path<String>,
+    body: Result<Json<TransitionDispatchRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(request) = body.map_err(|rejection| {
+        ApiError::with_generation(
+            GuanlanError::BadRequest(format!("请求体不是合法 JSON：{rejection}")),
+            &state,
+        )
+    })?;
+    state.require_active_writable()?;
+    let reply_rx = state
+        .active_jobs()
+        .transition_dispatch(dispatch_id, request)
+        .map_err(|err| ApiError::with_generation(err, &state))?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        reply_rx.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await
+    .map_err(|e| {
+        ApiError::with_generation(
+            GuanlanError::Internal(format!("推进任务单回执失败：{e}")),
+            &state,
+        )
+    })?;
+    match outcome {
+        Ok(Ok(dispatch)) => Ok(Json(
+            serde_json::json!({ "ok": true, "dispatch": dispatch }),
+        )),
+        Ok(Err(err)) => Err(ApiError::with_generation(err, &state)),
+        Err(_timeout) => Err(ApiError::with_generation(GuanlanError::IndexBusy, &state)),
+    }
+}
+
+async fn dispatches_report(
+    State(state): State<AppState>,
+    Path(dispatch_id): Path<String>,
+    body: Result<Json<ReportDispatchResultRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(request) = body.map_err(|rejection| {
+        ApiError::with_generation(
+            GuanlanError::BadRequest(format!("请求体不是合法 JSON：{rejection}")),
+            &state,
+        )
+    })?;
+    state.require_active_writable()?;
+    let reply_rx = state
+        .active_jobs()
+        .report_dispatch_result(dispatch_id, request)
+        .map_err(|err| ApiError::with_generation(err, &state))?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        reply_rx.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await
+    .map_err(|e| {
+        ApiError::with_generation(
+            GuanlanError::Internal(format!("上报任务单回执失败：{e}")),
+            &state,
+        )
+    })?;
+    match outcome {
+        Ok(Ok(dispatch)) => Ok(Json(
+            serde_json::json!({ "ok": true, "dispatch": dispatch }),
+        )),
+        Ok(Err(err)) => Err(ApiError::with_generation(err, &state)),
+        Err(_timeout) => Err(ApiError::with_generation(GuanlanError::IndexBusy, &state)),
+    }
+}
+
+async fn workspace_resume_context_handler(
+    State(state): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<WorkspaceResumeContextResponse>, ApiError> {
+    let initiative_id = param(&params, "initiative_id").map(str::to_owned);
+    let max_changed_files = parse_limit(&params, "max_changed_files");
+    let resp = run_query(&state, move |store| {
+        query::workspace_resume_context(store, initiative_id.as_deref(), max_changed_files)
+    })
+    .await?;
+    Ok(Json(resp))
+}
+
+async fn workspace_pending_decisions_handler(
+    State(state): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<PendingDecisionsResponse>, ApiError> {
+    let initiative_id = param(&params, "initiative_id").map(str::to_owned);
+    let priority_filter = param(&params, "priority_filter").map(str::to_owned);
+    let resp = run_query(&state, move |store| {
+        query::list_pending_decisions(store, initiative_id.as_deref(), priority_filter.as_deref())
+    })
+    .await?;
+    Ok(Json(resp))
+}
+
+async fn workspace_constitution_handler(
+    State(state): State<AppState>,
+) -> Result<Json<WorkspaceConstitutionResponse>, ApiError> {
+    let resp = run_query(&state, query::workspace_constitution).await?;
+    Ok(Json(resp))
+}
+
 #[derive(Debug, serde::Deserialize)]
 struct ReviewBoardQuery {
     #[serde(default)]
@@ -3023,17 +3343,30 @@ impl futures_core::Stream for SseNoticeStream {
         }
         match self.rx.poll_recv(cx) {
             Poll::Ready(Some(notice)) => {
-                let payload = serde_json::json!({
-                    "type": "workspace-change",
-                    "index_generation": notice.index_generation,
-                    "new_events": notice.new_events,
-                    "new_revisions": notice.new_revisions,
-                    "at": notice.at,
-                    "kinds": notice.kinds,
-                });
-                Poll::Ready(Some(Ok(SseEvent::default()
-                    .event("workspace-change")
-                    .data(payload.to_string()))))
+                if let Some(event_name) = notice.event_name {
+                    let data = notice.dispatch.unwrap_or_else(|| {
+                        serde_json::json!({
+                            "type": event_name,
+                            "at": notice.at,
+                            "kinds": notice.kinds,
+                        })
+                    });
+                    Poll::Ready(Some(Ok(SseEvent::default()
+                        .event(event_name)
+                        .data(data.to_string()))))
+                } else {
+                    let payload = serde_json::json!({
+                        "type": "workspace-change",
+                        "index_generation": notice.index_generation,
+                        "new_events": notice.new_events,
+                        "new_revisions": notice.new_revisions,
+                        "at": notice.at,
+                        "kinds": notice.kinds,
+                    });
+                    Poll::Ready(Some(Ok(SseEvent::default()
+                        .event("workspace-change")
+                        .data(payload.to_string()))))
+                }
             }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,

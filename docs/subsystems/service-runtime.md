@@ -61,7 +61,7 @@ CLI 最后打印端点行并 `join`。桌面壳持有 `RunningService`，切换�
 
 ### SSE
 
-`GET /api/v1/stream` 连接即发 `hello`（`instance_id`、`notice_seq`、`index_generation`），之后每条通知作为 `workspace-change` 事件发出，每 15 秒一个 `ping` 注释行保活。慢订阅者被 broadcast 丢弃旧通知时只跳过，不报错。
+`GET /api/v1/stream` 连接即发 `hello`（`instance_id`、`notice_seq`、`index_generation`），之后常规变更以 `workspace-change` 事件发出，协同任务单变更还会发送具名事件 `dispatch.updated`（含 `dispatch_id`、`status`、`worktree_path`、`branch`）；每 15 秒一个 `ping` 注释行保活。慢订阅者被 broadcast 丢弃旧通知时只跳过，不报错。
 
 ## 状态
 
@@ -77,7 +77,7 @@ CLI 最后打印端点行并 `join`。桌面壳持有 `RunningService`，切换�
 - 只监听回环地址。stdout 只有一行端点约定，新增诊断信息必须走 stderr。
 - `background_index` 默认关闭。开启后的启动核验会改写 `last_observed_at` 等观测事实，`smoke-v1` 的 Node ↔ Rust 端点比对依赖「打开已有数据零扫描」这个口径。
 - 同一数据目录的第二个实例得到 `ROOT_IN_USE`（409）。进程崩溃留下的锁文件不构成占用，内核随句柄释放锁。
-- 只读连接打不开时启动直接失败，不退化为可写连接；`user_version` 不在 `{0, 1, 2}` 内同样拒绝打开。
+- 只读连接打不开时启动直接失败，不退化为可写连接；`user_version` 不在 `{0, 1, 2, 3}` 内同样拒绝打开。
 - 饱和一律是 `INDEX_BUSY`（503）并带 `Retry-After: 2`：队列满、排队超时、响应预算等待超时、写线程回执超时都用它。
 - 查询体 panic 不再让连接随任务消失：`catch_unwind` 接住后丢弃该连接、重建并重新认领工作区，对外返回 500。
 - 内联正文受响应字节预算约束，见[查询接口](query-api.md)。

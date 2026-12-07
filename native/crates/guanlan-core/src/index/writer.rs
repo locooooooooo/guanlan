@@ -296,18 +296,25 @@ CREATE INDEX IF NOT EXISTS idx_nodes_init ON task_nodes(initiative_id, stage, st
 -- ④ 执行快照（断点续跑）。checkpoint_id 主键的 seq 由库内既有行数派生
 --    （重启安全）；恢复 = 取节点/initiative+stage 最近一次 SUCCESS。
 CREATE TABLE IF NOT EXISTS checkpoints (
-  checkpoint_id        TEXT PRIMARY KEY,
-  node_id              TEXT,
-  workspace_id         TEXT NOT NULL,
-  initiative_id        TEXT NOT NULL,
-  stage                TEXT NOT NULL,
-  status               TEXT NOT NULL,
-  input_context_hash   TEXT NOT NULL,
-  output_revision_id   TEXT,
-  token_usage          INTEGER,
-  elapsed_ms           INTEGER,
-  note                 TEXT,
-  created_at           TEXT NOT NULL
+  checkpoint_id          TEXT PRIMARY KEY,
+  node_id                TEXT,
+  workspace_id           TEXT NOT NULL,
+  initiative_id          TEXT NOT NULL,
+  stage                  TEXT NOT NULL,
+  status                 TEXT NOT NULL,
+  input_context_hash     TEXT NOT NULL,
+  output_revision_id     TEXT,
+  token_usage            INTEGER,
+  elapsed_ms             INTEGER,
+  note                   TEXT,
+  agent_platform         TEXT,
+  agent_name             TEXT,
+  dispatch_id            TEXT,
+  worktree_path          TEXT,
+  branch                 TEXT,
+  session_id             TEXT,
+  ai_recommendation_json TEXT,
+  created_at             TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ckpt_init ON checkpoints(initiative_id, stage, created_at);
 CREATE INDEX IF NOT EXISTS idx_ckpt_node ON checkpoints(node_id);
@@ -445,6 +452,35 @@ CREATE TABLE IF NOT EXISTS reading_states (
   PRIMARY KEY (workspace_id, file_id)
 );
 CREATE INDEX IF NOT EXISTS idx_reading_states_ws ON reading_states(workspace_id);
+
+-- ⑦ 跨平台 Agent 协同任务单（Schema v3）
+CREATE TABLE IF NOT EXISTS dispatches (
+  dispatch_id             TEXT PRIMARY KEY,
+  workspace_id            TEXT NOT NULL,
+  seq_num                 INTEGER NOT NULL,
+  initiative_id           TEXT,
+  title                   TEXT NOT NULL,
+  goal_summary            TEXT NOT NULL,
+  status                  TEXT NOT NULL,
+  target_platform         TEXT NOT NULL DEFAULT 'generic',
+  agent_name              TEXT,
+  worktree_path           TEXT,
+  branch                  TEXT,
+  session_id              TEXT,
+  decision_ids_json       TEXT NOT NULL DEFAULT '[]',
+  baseline_revisions_json TEXT NOT NULL DEFAULT '[]',
+  directory_rules_json    TEXT NOT NULL DEFAULT '[]',
+  changed_paths_json      TEXT NOT NULL DEFAULT '[]',
+  context_drift_json      TEXT NOT NULL DEFAULT '[]',
+  delivery_summary        TEXT,
+  ai_recommendation_json  TEXT,
+  last_heartbeat_at_ms    INTEGER,
+  created_at_ms           INTEGER NOT NULL,
+  updated_at_ms           INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dispatches_ws_seq ON dispatches(workspace_id, seq_num);
+CREATE INDEX IF NOT EXISTS idx_dispatches_ws_status ON dispatches(workspace_id, status, updated_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_dispatches_initiative ON dispatches(initiative_id);
 "#;
 
 /// checkpoint 状态枚举
@@ -452,7 +488,7 @@ pub const CHECKPOINT_STATUSES: [&str; 3] = ["SUCCESS", "FAILED_RETRYABLE", "SUSP
 
 /// checkpoint 插入载荷。
 /// `node_id` 可缺省：缺省时由 `state_engine` 按 `(initiative_id, stage)` 反查槽位推进。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CheckpointInput {
     pub node_id: Option<String>,
     pub workspace_id: String,
@@ -465,6 +501,13 @@ pub struct CheckpointInput {
     pub token_usage: Option<i64>,
     pub elapsed_ms: Option<i64>,
     pub note: Option<String>,
+    pub agent_platform: Option<String>,
+    pub agent_name: Option<String>,
+    pub dispatch_id: Option<String>,
+    pub worktree_path: Option<String>,
+    pub branch: Option<String>,
+    pub session_id: Option<String>,
+    pub ai_recommendation_json: Option<String>,
     pub created_at: String,
 }
 
@@ -691,6 +734,45 @@ impl Writer {
                 let has_col: i64 = conn
                     .query_row(
                         "SELECT COUNT(*) FROM pragma_table_info('revision_drafts') WHERE name = ?",
+                        params![col],
+                        |row| row.get(0),
+                    )
+                    .map_err(internal_sql)?;
+                if has_col == 0 {
+                    conn.execute_batch(ddl)
+                        .map_err(|e| GuanlanError::Internal(format!("补 {col} 列失败：{e}")))?;
+                }
+            }
+            for (col, ddl) in [
+                (
+                    "agent_platform",
+                    "ALTER TABLE checkpoints ADD COLUMN agent_platform TEXT",
+                ),
+                (
+                    "agent_name",
+                    "ALTER TABLE checkpoints ADD COLUMN agent_name TEXT",
+                ),
+                (
+                    "dispatch_id",
+                    "ALTER TABLE checkpoints ADD COLUMN dispatch_id TEXT",
+                ),
+                (
+                    "worktree_path",
+                    "ALTER TABLE checkpoints ADD COLUMN worktree_path TEXT",
+                ),
+                ("branch", "ALTER TABLE checkpoints ADD COLUMN branch TEXT"),
+                (
+                    "session_id",
+                    "ALTER TABLE checkpoints ADD COLUMN session_id TEXT",
+                ),
+                (
+                    "ai_recommendation_json",
+                    "ALTER TABLE checkpoints ADD COLUMN ai_recommendation_json TEXT",
+                ),
+            ] {
+                let has_col: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM pragma_table_info('checkpoints') WHERE name = ?",
                         params![col],
                         |row| row.get(0),
                     )
@@ -2523,8 +2605,9 @@ impl Writer {
                     .execute(
                         "INSERT INTO checkpoints (checkpoint_id, node_id, workspace_id, initiative_id,
                             stage, status, input_context_hash, output_revision_id, token_usage,
-                            elapsed_ms, note, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            elapsed_ms, note, agent_platform, agent_name, dispatch_id,
+                            worktree_path, branch, session_id, ai_recommendation_json, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         params![
                             checkpoint_id,
                             input.node_id,
@@ -2537,6 +2620,13 @@ impl Writer {
                             input.token_usage,
                             input.elapsed_ms,
                             input.note,
+                            input.agent_platform,
+                            input.agent_name,
+                            input.dispatch_id,
+                            input.worktree_path,
+                            input.branch,
+                            input.session_id,
+                            input.ai_recommendation_json,
                             input.created_at,
                         ],
                     )
@@ -3424,7 +3514,7 @@ mod tests {
             .conn()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");
-        assert_eq!(version, 2, "首次建库应登记 schema v2");
+        assert_eq!(version, 3, "首次建库应登记 schema v3");
 
         for table in [
             "initiatives",
@@ -3434,6 +3524,7 @@ mod tests {
             "revision_drafts",
             "summary_jobs",
             "job_runs",
+            "dispatches",
         ] {
             let count: i64 = writer
                 .conn()
@@ -3451,18 +3542,18 @@ mod tests {
             .conn()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");
-        assert_eq!(version2, 2, "重开不回退版本");
+        assert_eq!(version2, 3, "重开不回退版本");
 
         writer2
             .conn()
-            .execute_batch("PRAGMA user_version = 1;")
+            .execute_batch("PRAGMA user_version = 2;")
             .expect("降版本");
         let writer3 = Writer::open_at(&dir, &root).expect("三开写库");
         let version3: i64 = writer3
             .conn()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");
-        assert_eq!(version3, 2, "旧库应被条件升级到 2");
+        assert_eq!(version3, 3, "旧库应被条件升级到 3");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3515,6 +3606,7 @@ mod tests {
             elapsed_ms: Some(5000),
             note: Some(note.to_owned()),
             created_at: clock::now_iso(),
+            ..Default::default()
         };
 
         let first = writer

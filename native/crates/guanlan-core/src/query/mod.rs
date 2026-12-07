@@ -12,6 +12,7 @@ pub mod candidates;
 pub mod cross_search;
 pub mod cursor;
 pub(crate) mod decisions;
+pub mod dispatches;
 pub(crate) mod events;
 pub(crate) mod files;
 pub mod longtasks;
@@ -35,6 +36,11 @@ pub use cursor::{
     KeyCursor,
 };
 pub use decisions::{decisions, decisions_tx, relations, relations_tx};
+pub use dispatches::{
+    dispatch_summary_from_row, extract_constitution_rules, get_dispatch_detail, list_dispatches,
+    list_pending_decisions, now_epoch_ms, validate_dispatch_transition, workspace_constitution,
+    workspace_resume_context,
+};
 pub use events::{
     event_time_range, query_event_days, query_event_days_tx, query_events, query_events_tx,
 };

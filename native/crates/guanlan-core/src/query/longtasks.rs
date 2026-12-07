@@ -208,6 +208,10 @@ pub fn checkpoints(
             .map(|row| {
                 let output_artifact_version =
                     version_of(&mut version_stmt, row.output_revision_id.as_deref());
+                let ai_recommendation = row
+                    .ai_recommendation_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
                 CheckpointDetail {
                     checkpoint_id: row.checkpoint_id,
                     node_id: row.node_id,
@@ -220,6 +224,13 @@ pub fn checkpoints(
                     token_usage: row.token_usage,
                     elapsed_ms: row.elapsed_ms,
                     note: row.note,
+                    agent_platform: row.agent_platform,
+                    agent_name: row.agent_name,
+                    dispatch_id: row.dispatch_id,
+                    worktree_path: row.worktree_path,
+                    branch: row.branch,
+                    session_id: row.session_id,
+                    ai_recommendation,
                     created_at: row.created_at,
                 }
             })

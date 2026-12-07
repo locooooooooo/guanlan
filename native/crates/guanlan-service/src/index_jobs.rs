@@ -43,15 +43,19 @@ use guanlan_core::index::{
 };
 
 /// SSE 通知（写线程经桥回传；runtime 模块广播给订阅者）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SseNotice {
     pub index_generation: Option<u64>,
     pub new_events: u64,
     pub new_revisions: u64,
     /// 事件时刻（ISO）
     pub at: String,
-    /// watcher | decision_writeback | proposal | l4a | state | task
+    /// watcher | decision_writeback | proposal | l4a | state | task | dispatch
     pub kinds: Vec<String>,
+    /// 专用命名 SSE 事件（如 `dispatch.updated`）；None 时按 `workspace-change` 下发
+    pub event_name: Option<String>,
+    /// 任务单或决策结构化增量载荷
+    pub dispatch: Option<serde_json::Value>,
 }
 
 /// 任务类型（payload 内聚在变体里）
@@ -493,6 +497,20 @@ enum JobCommand {
         request: guanlan_core::dto::ReadingStateBatchRequest,
         reply: Sender<Result<guanlan_core::dto::ReadingStateBatchResponse, GuanlanError>>,
     },
+    CreateDispatch {
+        request: guanlan_core::dto::CreateDispatchRequest,
+        reply: Sender<Result<guanlan_core::dto::DispatchSummary, GuanlanError>>,
+    },
+    TransitionDispatch {
+        dispatch_id: String,
+        request: guanlan_core::dto::TransitionDispatchRequest,
+        reply: Sender<Result<guanlan_core::dto::DispatchSummary, GuanlanError>>,
+    },
+    ReportDispatchResult {
+        dispatch_id: String,
+        request: guanlan_core::dto::ReportDispatchResultRequest,
+        reply: Sender<Result<guanlan_core::dto::DispatchSummary, GuanlanError>>,
+    },
     Shutdown,
 }
 
@@ -853,6 +871,58 @@ impl IndexJobManager {
         Ok(reply_rx)
     }
 
+    /// 签发跨平台协同任务单至唯一写线程
+    pub fn create_dispatch(
+        &self,
+        request: guanlan_core::dto::CreateDispatchRequest,
+    ) -> Result<Receiver<Result<guanlan_core::dto::DispatchSummary, GuanlanError>>, GuanlanError>
+    {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.sender
+            .send(JobCommand::CreateDispatch {
+                request,
+                reply: reply_tx,
+            })
+            .map_err(|_| GuanlanError::IndexBusy)?;
+        Ok(reply_rx)
+    }
+
+    /// 推进任务单状态及 Worktree/Agent 归属元数据至唯一写线程
+    pub fn transition_dispatch(
+        &self,
+        dispatch_id: String,
+        request: guanlan_core::dto::TransitionDispatchRequest,
+    ) -> Result<Receiver<Result<guanlan_core::dto::DispatchSummary, GuanlanError>>, GuanlanError>
+    {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.sender
+            .send(JobCommand::TransitionDispatch {
+                dispatch_id,
+                request,
+                reply: reply_tx,
+            })
+            .map_err(|_| GuanlanError::IndexBusy)?;
+        Ok(reply_rx)
+    }
+
+    /// 上报任务单进度、挂起或交卷结果至唯一写线程
+    pub fn report_dispatch_result(
+        &self,
+        dispatch_id: String,
+        request: guanlan_core::dto::ReportDispatchResultRequest,
+    ) -> Result<Receiver<Result<guanlan_core::dto::DispatchSummary, GuanlanError>>, GuanlanError>
+    {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.sender
+            .send(JobCommand::ReportDispatchResult {
+                dispatch_id,
+                request,
+                reply: reply_tx,
+            })
+            .map_err(|_| GuanlanError::IndexBusy)?;
+        Ok(reply_rx)
+    }
+
     /// 取任务状态
     pub fn get(&self, job_id: &str) -> Option<IndexJob> {
         self.jobs.lock().expect("任务表锁").get(job_id).cloned()
@@ -1009,6 +1079,8 @@ fn drain_l4a_idle_step(writer: &mut Writer, notices: &Option<Sender<SseNotice>>)
                     new_revisions: 0,
                     at: guanlan_core::index::clock::now_iso(),
                     kinds: vec!["l4a".to_owned()],
+                    event_name: None,
+                    dispatch: None,
                 });
             }
         }
@@ -1112,6 +1184,28 @@ fn writer_loop(
                         Err(_) => Vec::new(),
                     },
                 );
+                if outcome.is_ok() && payload.status == "SUSPENDED_HITL" {
+                    if let Some(dispatch_id) = payload.dispatch_id.as_deref() {
+                        if let Some(sender) = &notices {
+                            let _ = sender.send(SseNotice {
+                                index_generation: None,
+                                new_events: 0,
+                                new_revisions: 0,
+                                at: guanlan_core::index::clock::now_iso(),
+                                kinds: vec!["dispatch".to_owned(), "task".to_owned()],
+                                event_name: Some("dispatch.updated".to_owned()),
+                                dispatch: Some(serde_json::json!({
+                                    "dispatch_id": dispatch_id,
+                                    "status": "suspended_hitl",
+                                    "initiative_id": payload.initiative_id,
+                                    "worktree_path": payload.worktree_path,
+                                    "branch": payload.branch,
+                                    "at": guanlan_core::index::clock::now_iso(),
+                                })),
+                            });
+                        }
+                    }
+                }
                 let _ = reply.send(outcome);
             }
             JobCommand::FileOp { op, reply } => {
@@ -1136,6 +1230,8 @@ fn writer_loop(
                             new_revisions: 0,
                             at: guanlan_core::index::clock::now_iso(),
                             kinds: vec!["file_op".to_owned(), "state".to_owned()],
+                            event_name: None,
+                            dispatch: None,
                         });
                     }
                 }
@@ -1164,6 +1260,8 @@ fn writer_loop(
                             new_revisions: 0,
                             at: guanlan_core::index::clock::now_iso(),
                             kinds: vec!["file_op".to_owned(), "state".to_owned()],
+                            event_name: None,
+                            dispatch: None,
                         });
                     }
                 }
@@ -1185,6 +1283,8 @@ fn writer_loop(
                             new_revisions: 1,
                             at: guanlan_core::index::clock::now_iso(),
                             kinds: vec!["file_op".to_owned(), "state".to_owned()],
+                            event_name: None,
+                            dispatch: None,
                         });
                     }
                 }
@@ -1212,6 +1312,8 @@ fn writer_loop(
                                 new_revisions: 0,
                                 at: guanlan_core::index::clock::now_iso(),
                                 kinds: vec!["file_op".to_owned(), "state".to_owned()],
+                                event_name: None,
+                                dispatch: None,
                             });
                         }
                     }
@@ -1259,6 +1361,58 @@ fn writer_loop(
                     continue;
                 }
                 let outcome = writer.batch_reading_state(&request);
+                let _ = reply.send(outcome);
+            }
+            JobCommand::CreateDispatch { request, reply } => {
+                if shutting_down.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = reply.send(Err(GuanlanError::Internal(
+                        "服务正在停机，已拒绝签发任务单".to_owned(),
+                    )));
+                    continue;
+                }
+                let outcome = guanlan_core::index::create_dispatch(&mut writer, &request);
+                if let Ok(summary) = &outcome {
+                    publish_dispatch_notice(&notices, summary);
+                }
+                let _ = reply.send(outcome);
+            }
+            JobCommand::TransitionDispatch {
+                dispatch_id,
+                request,
+                reply,
+            } => {
+                if shutting_down.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = reply.send(Err(GuanlanError::Internal(
+                        "服务正在停机，已拒绝推进任务单".to_owned(),
+                    )));
+                    continue;
+                }
+                let outcome =
+                    guanlan_core::index::transition_dispatch(&mut writer, &dispatch_id, &request);
+                if let Ok(summary) = &outcome {
+                    publish_dispatch_notice(&notices, summary);
+                }
+                let _ = reply.send(outcome);
+            }
+            JobCommand::ReportDispatchResult {
+                dispatch_id,
+                request,
+                reply,
+            } => {
+                if shutting_down.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = reply.send(Err(GuanlanError::Internal(
+                        "服务正在停机，已拒绝上报任务单结果".to_owned(),
+                    )));
+                    continue;
+                }
+                let outcome = guanlan_core::index::report_dispatch_result(
+                    &mut writer,
+                    &dispatch_id,
+                    &request,
+                );
+                if let Ok(summary) = &outcome {
+                    publish_dispatch_notice(&notices, summary);
+                }
                 let _ = reply.send(outcome);
             }
             JobCommand::Shutdown => break,
@@ -2592,6 +2746,7 @@ fn auto_checkpoint_after_adopt(
         elapsed_ms: None,
         note: Some("采纳修订草案自动落检查点".to_owned()),
         created_at: guanlan_core::index::clock::now_iso(),
+        ..Default::default()
     };
     match writer.transaction(|tx| guanlan_core::index::state_engine::commit_checkpoint(tx, &input))
     {
@@ -2985,8 +3140,46 @@ fn publish_notice(
         new_revisions,
         at: guanlan_core::index::clock::now_iso(),
         kinds,
+        event_name: None,
+        dispatch: None,
     };
     let _ = sender.send(notice);
+}
+
+fn publish_dispatch_notice(
+    notices: &Option<Sender<SseNotice>>,
+    summary: &guanlan_core::dto::DispatchSummary,
+) {
+    let Some(sender) = notices else {
+        return;
+    };
+    let at = guanlan_core::index::clock::now_iso();
+    let _ = sender.send(SseNotice {
+        index_generation: None,
+        new_events: 0,
+        new_revisions: 0,
+        at: at.clone(),
+        kinds: vec!["dispatch".to_owned(), "task".to_owned()],
+        event_name: Some("dispatch.updated".to_owned()),
+        dispatch: Some(serde_json::json!({
+            "dispatch_id": summary.dispatch_id,
+            "status": summary.status,
+            "initiative_id": summary.initiative_id,
+            "worktree_path": summary.worktree_path,
+            "branch": summary.branch,
+            "updated_at_ms": summary.updated_at_ms,
+            "at": at,
+        })),
+    });
+    let _ = sender.send(SseNotice {
+        index_generation: None,
+        new_events: 0,
+        new_revisions: 0,
+        at,
+        kinds: vec!["dispatch".to_owned(), "task".to_owned()],
+        event_name: None,
+        dispatch: None,
+    });
 }
 
 fn update(

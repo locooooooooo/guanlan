@@ -17,6 +17,7 @@ pub mod clock;
 pub mod collector;
 pub mod decision_block;
 pub mod derive;
+pub mod dispatches;
 pub mod file_format;
 pub mod file_ops;
 pub mod ident;
@@ -49,6 +50,10 @@ use crate::storage::{FileRow, RevisionRow, StatementRow};
 
 use collector::CollectedFile;
 use derive::{derive_document_time, derive_edges, derive_statements, DeriveInput};
+pub use dispatches::{
+    create_dispatch, report_dispatch_result, sync_dispatch_from_suspended_checkpoint,
+    transition_dispatch,
+};
 pub use file_format::{FileFormat, FormatClass, SnapshotPolicy, SnapshotTier};
 pub use file_ops::{
     batch_move_files, batch_trash_files_with, create_document, create_folder, move_file,

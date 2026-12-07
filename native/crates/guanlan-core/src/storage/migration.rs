@@ -23,7 +23,7 @@ use crate::error::GuanlanError;
 use crate::storage::internal_sql;
 
 /// 本版本观澜支持的最高 SQLite Schema 版本（与 `PRAGMA user_version` 对齐）
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// 升级前一致性备份默认最大保留份数（保留最近 5 份）
 pub const MAX_MIGRATION_BACKUPS: usize = 5;

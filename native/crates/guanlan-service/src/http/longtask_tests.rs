@@ -2687,3 +2687,17 @@ async fn e03_plus_five_hosts_and_antigravity_zero_port_and_codex_toml() {
     );
     assert!(codex_dir.join("config.toml.bak").is_file());
 }
+
+#[tokio::test]
+async fn ma03_http_get_dispatches_on_v2_readonly_db_returns_200_degraded() {
+    let fixture = Fixture::new("ma03_v2_ro");
+    let root = fixture.root();
+    let _ws = fixture.workspace(&root);
+    let app = app_for_readonly(&fixture, &root);
+
+    let (status, body) = get(&app, "/api/v1/dispatches").await;
+    assert_eq!(status, StatusCode::OK, "v2 只读老库应 200 降级：{body}");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["schema_degraded"], true);
+    assert_eq!(body["items"].as_array().unwrap().len(), 0);
+}

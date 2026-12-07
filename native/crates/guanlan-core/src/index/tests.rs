@@ -543,6 +543,7 @@ fn checkpoint_commit_advances_generate_slot_without_node_id() {
         elapsed_ms: None,
         note: None,
         created_at: "2026-11-17T04:00:00.000Z".to_owned(),
+        ..Default::default()
     };
     writer
         .transaction(|writer| commit_checkpoint(writer, &bad))
@@ -560,6 +561,7 @@ fn checkpoint_commit_advances_generate_slot_without_node_id() {
         elapsed_ms: Some(12_000),
         note: Some("执行完成".to_owned()),
         created_at: "2026-11-17T04:00:00.000Z".to_owned(),
+        ..Default::default()
     };
     let outcome = writer
         .transaction(|writer| commit_checkpoint(writer, &good))

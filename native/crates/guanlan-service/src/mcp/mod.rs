@@ -45,13 +45,17 @@ use serde_json::{json, Value};
 
 use guanlan_core::error::GuanlanError;
 
-pub(crate) const TOOL_NAMES: [&str; 6] = [
+pub(crate) const TOOL_NAMES: [&str; 10] = [
     "guanlan.read_artifact",
     "guanlan.propose_revision",
     "guanlan.resolve_decision",
     "guanlan.commit_checkpoint",
     "guanlan.get_context_bundle",
     "guanlan.search_workspace",
+    "guanlan.get_resume_context",
+    "guanlan.list_pending_decisions",
+    "guanlan.get_dispatch_brief",
+    "guanlan.report_dispatch_result",
 ];
 
 const MCP_MAX_HTTP_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -109,6 +113,22 @@ impl McpPermissionMode {
             other => Err(GuanlanError::BadRequest(format!(
                 "未知的 --mode「{other}」（支持 readonly | collaborate | privileged）"
             ))),
+        }
+    }
+
+    pub(crate) fn allows_tool(self, name: &str) -> bool {
+        match self {
+            Self::Readonly => matches!(
+                name,
+                "guanlan.read_artifact"
+                    | "guanlan.get_context_bundle"
+                    | "guanlan.search_workspace"
+                    | "guanlan.get_resume_context"
+                    | "guanlan.list_pending_decisions"
+                    | "guanlan.get_dispatch_brief"
+            ),
+            Self::Collaborate => name != "guanlan.resolve_decision",
+            Self::Privileged => true,
         }
     }
 }
@@ -657,7 +677,7 @@ pub fn run(args: &[String]) {
                 config.mode
             );
             let backend = HttpBackend::new(endpoint);
-            serve_stdio(&backend)
+            serve_stdio(&backend, config.mode)
         }
         McpCliTarget::Workspace {
             workspace,
@@ -685,7 +705,7 @@ pub fn run(args: &[String]) {
                 backend.target.root_key,
                 config.mode
             );
-            serve_stdio(&backend)
+            serve_stdio(&backend, config.mode)
         }
     };
     if let Err(e) = res {
@@ -694,7 +714,10 @@ pub fn run(args: &[String]) {
     }
 }
 
-pub(crate) fn serve_stdio<B: McpBackend>(backend: &B) -> std::io::Result<()> {
+pub(crate) fn serve_stdio<B: McpBackend>(
+    backend: &B,
+    mode: McpPermissionMode,
+) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut reader = stdin.lock();
@@ -711,7 +734,7 @@ pub(crate) fn serve_stdio<B: McpBackend>(backend: &B) -> std::io::Result<()> {
             continue;
         }
         let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(msg) => handle_message(&msg, backend),
+            Ok(msg) => handle_message_with_mode(&msg, backend, mode),
             Err(err) => Some(rpc_error(
                 Value::Null,
                 -32700,
@@ -737,7 +760,16 @@ fn rpc_result(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
+#[cfg(test)]
 pub(crate) fn handle_message(msg: &Value, backend: &dyn McpBackend) -> Option<Value> {
+    handle_message_with_mode(msg, backend, McpPermissionMode::Collaborate)
+}
+
+pub(crate) fn handle_message_with_mode(
+    msg: &Value,
+    backend: &dyn McpBackend,
+    mode: McpPermissionMode,
+) -> Option<Value> {
     let obj = match msg.as_object() {
         Some(obj) => obj,
         None => {
@@ -761,12 +793,18 @@ pub(crate) fn handle_message(msg: &Value, backend: &dyn McpBackend) -> Option<Va
         (Some(method), true) => {
             let id = obj.get("id").cloned().unwrap_or(Value::Null);
             let params = obj.get("params").cloned().unwrap_or(Value::Null);
-            Some(dispatch_request(method, &params, &id, backend))
+            Some(dispatch_request(method, &params, &id, backend, mode))
         }
     }
 }
 
-fn dispatch_request(method: &str, params: &Value, id: &Value, backend: &dyn McpBackend) -> Value {
+fn dispatch_request(
+    method: &str,
+    params: &Value,
+    id: &Value,
+    backend: &dyn McpBackend,
+    mode: McpPermissionMode,
+) -> Value {
     match method {
         "initialize" => {
             let version = params
@@ -779,7 +817,10 @@ fn dispatch_request(method: &str, params: &Value, id: &Value, backend: &dyn McpB
                 id.clone(),
                 json!({
                     "protocolVersion": version,
-                    "capabilities": { "tools": { "listChanged": false } },
+                    "capabilities": {
+                        "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false }
+                    },
                     "serverInfo": {
                         "name": "guanlan-mcp",
                         "version": env!("CARGO_PKG_VERSION"),
@@ -788,24 +829,50 @@ fn dispatch_request(method: &str, params: &Value, id: &Value, backend: &dyn McpB
             )
         }
         "ping" => rpc_result(id.clone(), json!({})),
-        "tools/list" => rpc_result(id.clone(), json!({ "tools": tool_definitions() })),
+        "tools/list" => {
+            let visible: Vec<Value> = tool_definitions()
+                .into_iter()
+                .filter(|def| {
+                    def.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| mode.allows_tool(n))
+                })
+                .collect();
+            rpc_result(id.clone(), json!({ "tools": visible }))
+        }
         "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let raw_name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-            let Some(name) = TOOL_NAMES.iter().find(|t| **t == name) else {
+            let Some(name) = TOOL_NAMES.iter().find(|t| **t == raw_name) else {
                 return rpc_error(
                     id.clone(),
                     -32602,
-                    format!("未知工具「{name}」，可用：{}", TOOL_NAMES.join(" / ")),
+                    format!("未知工具「{raw_name}」，可用：{}", TOOL_NAMES.join(" / ")),
                 );
             };
+            if !mode.allows_tool(name) {
+                let message = if *name == "guanlan.resolve_decision" {
+                    "PERMISSION_DENIED_HITL_GATE: guanlan.resolve_decision requires human confirmation in GuanLan UI or --mode privileged. Use commit_checkpoint(SUSPENDED_HITL) or propose_revision instead.".to_owned()
+                } else {
+                    format!(
+                        "PERMISSION_DENIED_READONLY_MODE: {name} is disabled under --mode readonly"
+                    )
+                };
+                return rpc_error(id.clone(), -32043, message);
+            }
             let outcome = match *name {
                 "guanlan.read_artifact" => tool_read_artifact(&arguments, backend),
                 "guanlan.propose_revision" => tool_propose_revision(&arguments, backend),
                 "guanlan.resolve_decision" => tool_resolve_decision(&arguments, backend),
                 "guanlan.commit_checkpoint" => tool_commit_checkpoint(&arguments, backend),
                 "guanlan.get_context_bundle" => tool_get_context_bundle(&arguments, backend),
-                _ => tool_search_workspace(&arguments, backend),
+                "guanlan.search_workspace" => tool_search_workspace(&arguments, backend),
+                "guanlan.get_resume_context" => tool_get_resume_context(&arguments, backend),
+                "guanlan.list_pending_decisions" => {
+                    tool_list_pending_decisions(&arguments, backend)
+                }
+                "guanlan.get_dispatch_brief" => tool_get_dispatch_brief(&arguments, backend, mode),
+                _ => tool_report_dispatch_result(&arguments, backend),
             };
             match outcome {
                 Ok(result) => rpc_result(
@@ -821,6 +888,29 @@ fn dispatch_request(method: &str, params: &Value, id: &Value, backend: &dyn McpB
                         "isError": true,
                     }),
                 ),
+            }
+        }
+        "resources/list" => rpc_result(id.clone(), json!({ "resources": resource_definitions() })),
+        "resources/templates/list" => rpc_result(
+            id.clone(),
+            json!({
+                "resourceTemplates": [{
+                    "uriTemplate": "guanlan://dispatches/{dispatch_id}/brief",
+                    "name": "观澜任务单摘要（按单号）",
+                    "description": "只读拉取指定 DISP-xxx 任务单的目标、绑定决策、基线版本与主库现行长期记忆铁律",
+                    "mimeType": "text/markdown"
+                }]
+            }),
+        ),
+        "resources/read" => {
+            let uri = params
+                .get("uri")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            match read_mcp_resource(uri, backend) {
+                Ok(contents) => rpc_result(id.clone(), json!({ "contents": contents })),
+                Err((code, msg)) => rpc_error(id.clone(), code, msg),
             }
         }
         other => rpc_error(id.clone(), -32601, format!("未知方法「{other}」")),
@@ -940,6 +1030,77 @@ fn tool_definitions() -> Vec<Value> {
                     "limit": { "type": "integer", "description": "返回文件数上限（1..=50，默认 20）" },
                 },
                 "required": ["q"],
+            },
+        }),
+        json!({
+            "name": "guanlan.get_resume_context",
+            "description": "获取工作区或指定专项的恢复上下文（最近 SUCCESS checkpoint、主库非噪音演进文件、近期已拍板决定、现行长期记忆铁律与活跃 DISP-xxx 列表）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "initiative_id": { "type": "string", "description": "可选专项 id（缺省返回工作区级恢复上下文）" },
+                    "max_changed_files": { "type": "integer", "description": "最多返回演进文件条数（默认 25，上限 100）" },
+                },
+            },
+        }),
+        json!({
+            "name": "guanlan.list_pending_decisions",
+            "description": "按 P0→P1→P2 优先级返回当前未决卡点清单与候选项，P0/P1 项附带 blocks_execution=true 标记。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "initiative_id": { "type": "string", "description": "可选专项 id 过滤" },
+                    "priority_filter": { "type": "string", "description": "P0_ONLY | P0_P1 | ALL（默认 ALL）" },
+                },
+            },
+        }),
+        json!({
+            "name": "guanlan.get_dispatch_brief",
+            "description": "拉取指定 DISP-xxx 任务单摘要、绑定决策全文、主库实时现行长期记忆铁律（自动剔除 ~~已废止~~ 项）与基线哈希；非 readonly 模式默认认领任务进入 in_progress 并写入当前 worktree/branch。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dispatch_id": { "type": "string", "description": "任务单编号，如 DISP-001" },
+                    "claim_execution": { "type": "boolean", "description": "是否同时认领执行（默认 true）" },
+                },
+                "required": ["dispatch_id"],
+            },
+        }),
+        json!({
+            "name": "guanlan.report_dispatch_result",
+            "description": "向观澜上报任务单阶段进展、挂起卡点（suspended_hitl）或完成交卷（ready_for_review），附带变更文件列表与所读上下文哈希以便检查过期跑偏（stale_read vs concurrent_update）及自动写入 SUSPENDED_HITL 检查点。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dispatch_id": { "type": "string", "description": "任务单编号，如 DISP-001" },
+                    "status": { "type": "string", "description": "in_progress | suspended_hitl | ready_for_review" },
+                    "changed_paths": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": { "type": "string" },
+                                "change_kind": { "type": "string", "description": "added | modified | deleted" },
+                                "reported_sha256": { "type": "string" },
+                            },
+                            "required": ["path"],
+                        },
+                    },
+                    "input_context_hashes": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "路径 → 本次执行所依据规范的 revision_id 或 sha256",
+                    },
+                    "delivery_summary": { "type": "string", "description": "交付结论摘要" },
+                    "blocker_note": { "type": "string", "description": "挂起阻塞说明" },
+                    "ai_recommendation": { "type": "object", "description": "结构化预审建议 {recommended_option, rationale, candidates}" },
+                    "agent_platform": { "type": "string" },
+                    "agent_name": { "type": "string" },
+                    "worktree_path": { "type": "string" },
+                    "branch": { "type": "string" },
+                    "session_id": { "type": "string" },
+                },
+                "required": ["dispatch_id", "status"],
             },
         }),
     ]
@@ -1347,20 +1508,46 @@ fn tool_commit_checkpoint(args: &Value, backend: &dyn McpBackend) -> Result<Valu
             .map(|v| json!(v))
             .unwrap_or(Value::Null)
     };
+    let mut payload = json!({
+        "node_id": args.get("node_id").and_then(Value::as_str).map(str::to_owned),
+        "initiative_id": args.get("initiative_id").and_then(Value::as_str).unwrap_or_default(),
+        "stage": args.get("stage").and_then(Value::as_str).unwrap_or_default(),
+        "status": args.get("status").and_then(Value::as_str).unwrap_or_default(),
+        "input_context_hash": args.get("input_context_hash").and_then(Value::as_str).unwrap_or_default(),
+        "output_revision_id": args.get("output_revision_id").and_then(Value::as_str).map(str::to_owned),
+        "token_usage": int_field("token_usage"),
+        "elapsed_ms": int_field("elapsed_ms"),
+        "note": args.get("note").and_then(Value::as_str).map(str::to_owned),
+    });
+    for key in [
+        "agent_platform",
+        "agent_name",
+        "dispatch_id",
+        "worktree_path",
+        "branch",
+        "session_id",
+    ] {
+        if let Some(val) = args
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            payload[key] = json!(val);
+        }
+    }
+    if let Some(ai_rec) = args.get("ai_recommendation").filter(|v| !v.is_null()) {
+        payload["ai_recommendation"] = ai_rec.clone();
+    }
+    if payload.get("worktree_path").is_none() {
+        if let Some(target) = backend.workspace_target() {
+            attach_worktree_fields(target, &mut payload);
+        }
+    }
     let response = backend.call(McpHttpRequest {
         method: "POST",
         path: "/api/v1/checkpoints".to_owned(),
-        body: Some(json!({
-            "node_id": args.get("node_id").and_then(Value::as_str).map(str::to_owned),
-            "initiative_id": args.get("initiative_id").and_then(Value::as_str).unwrap_or_default(),
-            "stage": args.get("stage").and_then(Value::as_str).unwrap_or_default(),
-            "status": args.get("status").and_then(Value::as_str).unwrap_or_default(),
-            "input_context_hash": args.get("input_context_hash").and_then(Value::as_str).unwrap_or_default(),
-            "output_revision_id": args.get("output_revision_id").and_then(Value::as_str).map(str::to_owned),
-            "token_usage": int_field("token_usage"),
-            "elapsed_ms": int_field("elapsed_ms"),
-            "note": args.get("note").and_then(Value::as_str).map(str::to_owned),
-        })),
+        body: Some(payload),
     })?;
     if !response.is_success() {
         return Err(response.error_text());
@@ -1516,6 +1703,467 @@ fn tool_search_workspace(args: &Value, backend: &dyn McpBackend) -> Result<Value
         });
     }
     Ok(body)
+}
+
+fn attach_worktree_fields(target: &worktree::ResolvedWorkspaceTarget, obj: &mut Value) {
+    let wt_root = target
+        .worktree_meta
+        .as_ref()
+        .map(|m| &m.worktree_root)
+        .unwrap_or(&target.main_repo_root);
+    if obj.get("worktree_path").is_none() {
+        obj["worktree_path"] = json!(wt_root.to_string_lossy().into_owned());
+    }
+    if obj.get("branch").is_none() {
+        if let Some(branch) = target
+            .worktree_meta
+            .as_ref()
+            .and_then(|m| m.branch.as_ref())
+        {
+            obj["branch"] = json!(branch);
+        }
+    }
+}
+
+fn sanitize_dual_root_rel_path(raw: &str, backend: &dyn McpBackend) -> Result<String, String> {
+    match backend.workspace_target() {
+        Some(target) => worktree::remap_dual_root_path(raw, target).map_err(|e| e.to_string()),
+        None => {
+            guanlan_core::storage::sandbox::validate_mcp_rel_path(raw).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn tool_get_resume_context(args: &Value, backend: &dyn McpBackend) -> Result<Value, String> {
+    let mut query_parts: Vec<String> = Vec::new();
+    if let Some(init_id) = args
+        .get("initiative_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let clean = validate_identifier_segment("initiative_id", init_id)?;
+        query_parts.push(format!("initiative_id={}", urlencode(&clean)));
+    }
+    if let Some(limit) = args.get("max_changed_files").and_then(Value::as_u64) {
+        query_parts.push(format!("max_changed_files={}", limit.clamp(1, 100)));
+    }
+    let path = if query_parts.is_empty() {
+        "/api/v1/workspace/resume-context".to_owned()
+    } else {
+        format!("/api/v1/workspace/resume-context?{}", query_parts.join("&"))
+    };
+    let response = backend.call(McpHttpRequest {
+        method: "GET",
+        path,
+        body: None,
+    })?;
+    if !response.is_success() {
+        return Err(response.error_text());
+    }
+    Ok(response.body)
+}
+
+fn tool_list_pending_decisions(args: &Value, backend: &dyn McpBackend) -> Result<Value, String> {
+    let mut query_parts: Vec<String> = Vec::new();
+    if let Some(init_id) = args
+        .get("initiative_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let clean = validate_identifier_segment("initiative_id", init_id)?;
+        query_parts.push(format!("initiative_id={}", urlencode(&clean)));
+    }
+    if let Some(filter) = args
+        .get("priority_filter")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let upper = filter.to_ascii_uppercase();
+        if !matches!(upper.as_str(), "ALL" | "P0_ONLY" | "P0_P1") {
+            return Err(format!(
+                "未知 priority_filter「{filter}」（支持 P0_ONLY | P0_P1 | ALL）"
+            ));
+        }
+        query_parts.push(format!("priority_filter={}", urlencode(&upper)));
+    }
+    let path = if query_parts.is_empty() {
+        "/api/v1/workspace/pending-decisions".to_owned()
+    } else {
+        format!(
+            "/api/v1/workspace/pending-decisions?{}",
+            query_parts.join("&")
+        )
+    };
+    let response = backend.call(McpHttpRequest {
+        method: "GET",
+        path,
+        body: None,
+    })?;
+    if !response.is_success() {
+        return Err(response.error_text());
+    }
+    Ok(response.body)
+}
+
+fn tool_get_dispatch_brief(
+    args: &Value,
+    backend: &dyn McpBackend,
+    mode: McpPermissionMode,
+) -> Result<Value, String> {
+    let raw_id = args
+        .get("dispatch_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "dispatch_id 为必填".to_owned())?;
+    let dispatch_id = validate_identifier_segment("dispatch_id", raw_id)?;
+    let claim_execution = args
+        .get("claim_execution")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    let mut detail = backend.call(McpHttpRequest {
+        method: "GET",
+        path: format!("/api/v1/dispatches/{}", urlencode(&dispatch_id)),
+        body: None,
+    })?;
+    if !detail.is_success() {
+        return Err(detail.error_text());
+    }
+
+    let cur_status = detail
+        .body
+        .get("dispatch")
+        .and_then(|d| d.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if claim_execution && mode != McpPermissionMode::Readonly && cur_status == "issued" {
+        let mut trans_body = json!({ "status": "in_progress" });
+        if let Some(target) = backend.workspace_target() {
+            attach_worktree_fields(target, &mut trans_body);
+        }
+        let trans = backend.call(McpHttpRequest {
+            method: "POST",
+            path: format!("/api/v1/dispatches/{}/transition", urlencode(&dispatch_id)),
+            body: Some(trans_body),
+        })?;
+        if !trans.is_success() {
+            return Err(trans.error_text());
+        }
+        if let Some(updated_dispatch) = trans.body.get("dispatch").cloned() {
+            detail.body["dispatch"] = updated_dispatch;
+        }
+    }
+    Ok(detail.body)
+}
+
+fn tool_report_dispatch_result(args: &Value, backend: &dyn McpBackend) -> Result<Value, String> {
+    let raw_id = args
+        .get("dispatch_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "dispatch_id 为必填".to_owned())?;
+    let dispatch_id = validate_identifier_segment("dispatch_id", raw_id)?;
+    let status = args
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "status 为必填".to_owned())?;
+    if !matches!(
+        status,
+        "in_progress" | "suspended_hitl" | "ready_for_review"
+    ) {
+        return Err(format!(
+            "report_dispatch_result 的 status 仅允许 in_progress | suspended_hitl | ready_for_review（实得 {status}）"
+        ));
+    }
+
+    let mut clean_changed: Vec<Value> = Vec::new();
+    if let Some(arr) = args.get("changed_paths").and_then(Value::as_array) {
+        for item in arr {
+            let raw_path = item
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "changed_paths 每项必须包含 path".to_owned())?;
+            let rel = sanitize_dual_root_rel_path(raw_path, backend)?;
+            let mut obj = json!({
+                "path": rel,
+                "change_kind": item.get("change_kind").and_then(Value::as_str).unwrap_or("modified"),
+            });
+            if let Some(sha) = item.get("reported_sha256").and_then(Value::as_str) {
+                obj["reported_sha256"] = json!(sha);
+            }
+            clean_changed.push(obj);
+        }
+    }
+
+    let mut clean_hashes = serde_json::Map::new();
+    if let Some(map) = args.get("input_context_hashes").and_then(Value::as_object) {
+        for (raw_path, val) in map {
+            let rel = sanitize_dual_root_rel_path(raw_path, backend)?;
+            let hash_str = val
+                .as_str()
+                .ok_or_else(|| "input_context_hashes 的值必须为字符串".to_owned())?;
+            clean_hashes.insert(rel, json!(hash_str));
+        }
+    }
+
+    let mut body = json!({
+        "status": status,
+        "changed_paths": clean_changed,
+        "input_context_hashes": clean_hashes,
+    });
+    for key in [
+        "delivery_summary",
+        "blocker_note",
+        "agent_platform",
+        "agent_name",
+        "worktree_path",
+        "branch",
+        "session_id",
+    ] {
+        if let Some(val) = args
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            body[key] = json!(val);
+        }
+    }
+    if let Some(rec) = args.get("ai_recommendation").filter(|v| !v.is_null()) {
+        body["ai_recommendation"] = rec.clone();
+    }
+    if let Some(target) = backend.workspace_target() {
+        attach_worktree_fields(target, &mut body);
+    }
+
+    let response = backend.call(McpHttpRequest {
+        method: "POST",
+        path: format!("/api/v1/dispatches/{}/report", urlencode(&dispatch_id)),
+        body: Some(body),
+    })?;
+    if !response.is_success() {
+        return Err(response.error_text());
+    }
+    Ok(response.body)
+}
+
+fn resource_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "uri": "guanlan://workspace/resume-context",
+            "name": "观澜工作区恢复上下文",
+            "description": "最近 SUCCESS 检查点、近期非噪音变更文件、近期已拍板决定与现行长期记忆摘要",
+            "mimeType": "text/markdown",
+        }),
+        json!({
+            "uri": "guanlan://workspace/pending-decisions",
+            "name": "观澜未决卡点清单",
+            "description": "按 P0→P1→P2 排序的当前工作区全部待拍板与来源冲突项",
+            "mimeType": "text/markdown",
+        }),
+        json!({
+            "uri": "guanlan://workspace/constitution",
+            "name": "观澜主库现行长期记忆铁律",
+            "description": "主库 AGENTS.md / CLAUDE.md 中当前生效的工程决策与规则（自动剔除 ~~已废止~~ 条目）",
+            "mimeType": "text/markdown",
+        }),
+        json!({
+            "uri": "guanlan://dispatches/active",
+            "name": "观澜活跃协同任务单",
+            "description": "处于 issued / in_progress / suspended_hitl / ready_for_review 状态的任务单总览",
+            "mimeType": "text/markdown",
+        }),
+    ]
+}
+
+fn read_mcp_resource(uri: &str, backend: &dyn McpBackend) -> Result<Vec<Value>, (i64, String)> {
+    match uri {
+        "guanlan://workspace/resume-context" => {
+            let resp = backend
+                .call(McpHttpRequest {
+                    method: "GET",
+                    path: "/api/v1/workspace/resume-context".to_owned(),
+                    body: None,
+                })
+                .map_err(|e| (-32603, e))?;
+            if !resp.is_success() {
+                return Err((-32603, resp.error_text()));
+            }
+            let text = resp
+                .body
+                .get("markdown")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            Ok(vec![json!({
+                "uri": uri,
+                "mimeType": "text/markdown",
+                "text": text,
+            })])
+        }
+        "guanlan://workspace/pending-decisions" => {
+            let resp = backend
+                .call(McpHttpRequest {
+                    method: "GET",
+                    path: "/api/v1/workspace/pending-decisions".to_owned(),
+                    body: None,
+                })
+                .map_err(|e| (-32603, e))?;
+            if !resp.is_success() {
+                return Err((-32603, resp.error_text()));
+            }
+            let mut md = String::from("# 当前未决卡点清单\n\n");
+            if let Some(items) = resp.body.get("items").and_then(Value::as_array) {
+                if items.is_empty() {
+                    md.push_str("当前无未决卡点。\n");
+                } else {
+                    for item in items {
+                        let prio = item.get("priority").and_then(Value::as_str).unwrap_or("P2");
+                        let code = item.get("code").and_then(Value::as_str).unwrap_or("");
+                        let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+                        let doc = item
+                            .get("doc_rel_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let line = item.get("line_anchor").and_then(Value::as_i64).unwrap_or(1);
+                        let sid = item
+                            .get("statement_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        md.push_str(&format!(
+                            "- [{prio}] {code} {title}（`{doc}#L{line}`，id=`{sid}`）\n"
+                        ));
+                    }
+                }
+            }
+            Ok(vec![json!({
+                "uri": uri,
+                "mimeType": "text/markdown",
+                "text": md,
+            })])
+        }
+        "guanlan://workspace/constitution" => {
+            let resp = backend
+                .call(McpHttpRequest {
+                    method: "GET",
+                    path: "/api/v1/workspace/constitution".to_owned(),
+                    body: None,
+                })
+                .map_err(|e| (-32603, e))?;
+            if !resp.is_success() {
+                return Err((-32603, resp.error_text()));
+            }
+            let text = resp
+                .body
+                .get("markdown")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            Ok(vec![json!({
+                "uri": uri,
+                "mimeType": "text/markdown",
+                "text": text,
+            })])
+        }
+        "guanlan://dispatches/active" => {
+            let resp = backend
+                .call(McpHttpRequest {
+                    method: "GET",
+                    path: "/api/v1/dispatches?limit=50".to_owned(),
+                    body: None,
+                })
+                .map_err(|e| (-32603, e))?;
+            if !resp.is_success() {
+                return Err((-32603, resp.error_text()));
+            }
+            let mut md = String::from("# 观澜活跃任务单\n\n");
+            let mut count = 0usize;
+            if let Some(items) = resp.body.get("items").and_then(Value::as_array) {
+                for item in items {
+                    let st = item.get("status").and_then(Value::as_str).unwrap_or("");
+                    if matches!(
+                        st,
+                        "issued" | "in_progress" | "suspended_hitl" | "ready_for_review"
+                    ) {
+                        count += 1;
+                        let did = item
+                            .get("dispatch_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+                        let branch = item.get("branch").and_then(Value::as_str).unwrap_or("主干");
+                        md.push_str(&format!("- `{did}` [{st}] {title}（branch: {branch}）\n"));
+                    }
+                }
+            }
+            if count == 0 {
+                md.push_str("当前无活跃任务单。\n");
+            }
+            Ok(vec![json!({
+                "uri": uri,
+                "mimeType": "text/markdown",
+                "text": md,
+            })])
+        }
+        other => {
+            if let Some(rest) = other.strip_prefix("guanlan://dispatches/") {
+                if let Some(raw_id) = rest.strip_suffix("/brief") {
+                    let clean_id = validate_identifier_segment("dispatch_id", raw_id)
+                        .map_err(|e| (-32602, e))?;
+                    let resp = backend
+                        .call(McpHttpRequest {
+                            method: "GET",
+                            path: format!("/api/v1/dispatches/{}", urlencode(&clean_id)),
+                            body: None,
+                        })
+                        .map_err(|e| (-32603, e))?;
+                    if !resp.is_success() {
+                        return Err((-32603, resp.error_text()));
+                    }
+                    let title = resp
+                        .body
+                        .get("dispatch")
+                        .and_then(|d| d.get("title"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let goal = resp
+                        .body
+                        .get("dispatch")
+                        .and_then(|d| d.get("goal_summary"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let status = resp
+                        .body
+                        .get("dispatch")
+                        .and_then(|d| d.get("status"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let constitution_md = resp
+                        .body
+                        .get("constitution")
+                        .and_then(|c| c.get("markdown"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let md = format!(
+                        "# 任务单 `{clean_id}` · {title}\n\n- 状态：{status}\n- 目标：{goal}\n\n## 主库现行铁律\n\n{constitution_md}\n"
+                    );
+                    return Ok(vec![json!({
+                        "uri": uri,
+                        "mimeType": "text/markdown",
+                        "text": md,
+                    })]);
+                }
+            }
+            Err((-32602, format!("未知资源 URI：{uri}")))
+        }
+    }
 }
 
 fn urlencode(text: &str) -> String {

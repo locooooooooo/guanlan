@@ -1126,6 +1126,8 @@ impl ProjectHub {
             new_revisions: 0,
             at: now_iso_utc(),
             kinds: vec![kind.to_owned()],
+            event_name: None,
+            dispatch: None,
         });
     }
 }
