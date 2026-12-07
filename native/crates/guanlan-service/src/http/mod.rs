@@ -79,6 +79,7 @@ pub struct RuntimeControl {
     pub started_at_ms: u64,
     pub last_activity_ms: std::sync::atomic::AtomicU64,
     pub yield_tx: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    pub deep_link_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::deep_link::GuanlanDeepLink>>,
 }
 
 tokio::task_local! {
@@ -369,6 +370,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/dispatches/{dispatch_id}/launch",
             post(dispatches_launch),
         )
+        .route(
+            "/api/v1/dispatches/{dispatch_id}/wake",
+            post(dispatches_wake),
+        )
         .route("/api/v1/dispatch/adapters", get(dispatch_adapters_list))
         .route(
             "/api/v1/workspace/resume-context",
@@ -415,6 +420,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/runtime/yield-headless",
             post(runtime_yield_headless),
         )
+        .route("/api/v1/runtime/deep-link", post(runtime_deep_link))
         .merge(projects_api::projects_routes());
 
     let dist = state.dist.clone();
@@ -465,8 +471,9 @@ async fn scope_root_key_middleware(
         );
     }
     let path = req.uri().path();
-    let is_control_route =
-        path == "/api/v1/workspaces/ensure-mounted" || path == "/api/v1/runtime/yield-headless";
+    let is_control_route = path == "/api/v1/workspaces/ensure-mounted"
+        || path == "/api/v1/runtime/yield-headless"
+        || path == "/api/v1/runtime/deep-link";
     if is_control_route {
         return next.run(req).await;
     }
@@ -779,6 +786,49 @@ async fn runtime_yield_headless(
         "ok": true,
         "yielding": true,
         "instance_id": state.instance_id,
+    })))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DeepLinkForwardBody {
+    url: String,
+}
+
+async fn runtime_deep_link(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<DeepLinkForwardBody>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let secret = headers
+        .get("x-guanlan-runtime-secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !crate::runtime::registry::verify_runtime_secret(secret) {
+        return Err(ApiError::from(GuanlanError::CrossWorkspaceForbidden(
+            "RUNTIME_SECRET_INVALID: 缺少或无效的 X-Guanlan-Runtime-Secret".to_owned(),
+        )));
+    }
+    let Json(req) = body.map_err(|rejection| {
+        ApiError::from(GuanlanError::BadRequest(format!(
+            "请求体不是合法 JSON：{rejection}"
+        )))
+    })?;
+    let parsed = crate::deep_link::parse_guanlan_deep_link(&req.url)?;
+    let Some(ctl) = &state.runtime_ctl else {
+        return Err(ApiError::from(GuanlanError::Conflict(
+            "当前服务实例未开启深链控制".to_owned(),
+        )));
+    };
+    let Some(tx) = &ctl.deep_link_tx else {
+        return Err(ApiError::from(GuanlanError::Conflict(
+            "当前实例不是带桌面窗口的运行模式".to_owned(),
+        )));
+    };
+    tx.send(parsed.clone())
+        .map_err(|_| ApiError::from(GuanlanError::Internal("桌面窗口深链通道已关闭".to_owned())))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "deep_link": parsed,
     })))
 }
 
@@ -2701,6 +2751,10 @@ struct McpHostConfigRequest {
     dry_run: bool,
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    include_hooks: bool,
+    #[serde(default)]
+    uninstall_hooks: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -2713,6 +2767,10 @@ struct McpHostConfigResponse {
     merged_existing: bool,
     written: bool,
     config_json: String,
+    hooks_target_relative_path: Option<String>,
+    hooks_written: bool,
+    hooks_removed: bool,
+    hooks_config_json: Option<String>,
 }
 
 fn validate_loopback_mcp_endpoint(raw: Option<&str>) -> Result<Option<String>, GuanlanError> {
@@ -2880,6 +2938,154 @@ fn merge_codex_mcp_config_toml(
     Ok((out, merged_existing))
 }
 
+fn host_hooks_relative_path(host: &str) -> &'static str {
+    if host == "cursor" {
+        ".cursor/hooks.json"
+    } else {
+        ".claude/settings.local.json"
+    }
+}
+
+fn is_guanlan_hook_entry(entry: &serde_json::Value) -> bool {
+    if let Some(cmd) = entry.get("command").and_then(|v| v.as_str()) {
+        if cmd.contains("agent hook")
+            && (cmd.contains("guanlan") || cmd.contains("guanlan-service"))
+        {
+            return true;
+        }
+    }
+    if let Some(arr) = entry.get("hooks").and_then(|v| v.as_array()) {
+        for sub in arr {
+            if let Some(cmd) = sub.get("command").and_then(|v| v.as_str()) {
+                if cmd.contains("agent hook")
+                    && (cmd.contains("guanlan") || cmd.contains("guanlan-service"))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn format_hook_command(command: &str, event: &str) -> String {
+    if command.contains(' ') {
+        format!(
+            "\"{command}\" agent hook {event} --workspace auto --no-auto-spawn --timeout-ms 1000"
+        )
+    } else {
+        format!("{command} agent hook {event} --workspace auto --no-auto-spawn --timeout-ms 1000")
+    }
+}
+
+fn merge_host_hooks_config_json(
+    existing_raw: Option<&str>,
+    command: &str,
+    remove_only: bool,
+) -> Result<(String, bool), GuanlanError> {
+    let mut root_map = match existing_raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Object(map)) => map,
+            Ok(_) => {
+                return Err(GuanlanError::Conflict(
+                    "现有宿主 Hook 配置文件根节点不是 JSON 对象，已安全中止以避免覆写损坏"
+                        .to_owned(),
+                ));
+            }
+            Err(err) => {
+                return Err(GuanlanError::Conflict(format!(
+                    "现有宿主 Hook 配置文件 JSON 解析失败（{err}），已安全中止"
+                )));
+            }
+        },
+        None => serde_json::Map::new(),
+    };
+
+    let mut hooks_map = match root_map.remove("hooks") {
+        Some(serde_json::Value::Object(m)) => m,
+        Some(_) => {
+            return Err(GuanlanError::Conflict(
+                "现有宿主 Hook 配置中的 hooks 不是对象，已安全中止".to_owned(),
+            ));
+        }
+        None => serde_json::Map::new(),
+    };
+
+    let specs = [
+        ("SessionStart", "session-start"),
+        ("Notification", "notification-idle"),
+        ("Stop", "stop"),
+    ];
+    let mut changed = false;
+
+    for (key, subcmd) in specs {
+        let existing_entries = match hooks_map.remove(key) {
+            Some(serde_json::Value::Array(arr)) => arr,
+            Some(other) => {
+                hooks_map.insert(key.to_owned(), other);
+                continue;
+            }
+            None => Vec::new(),
+        };
+        let mut kept: Vec<serde_json::Value> = Vec::with_capacity(existing_entries.len() + 1);
+        for item in existing_entries {
+            if is_guanlan_hook_entry(&item) {
+                changed = true;
+            } else {
+                kept.push(item);
+            }
+        }
+        if !remove_only {
+            kept.push(serde_json::json!({
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": format_hook_command(command, subcmd),
+                    }
+                ]
+            }));
+            changed = true;
+        }
+        if !kept.is_empty() {
+            hooks_map.insert(key.to_owned(), serde_json::Value::Array(kept));
+        }
+    }
+
+    if !hooks_map.is_empty() {
+        root_map.insert("hooks".to_owned(), serde_json::Value::Object(hooks_map));
+    }
+
+    let formatted = serde_json::to_string_pretty(&serde_json::Value::Object(root_map))
+        .map_err(|e| GuanlanError::Internal(format!("序列化宿主 Hook 配置失败：{e}")))?;
+    Ok((format!("{formatted}\n"), changed))
+}
+
+fn atomic_write_config_file(
+    target_abs: &std::path::Path,
+    existing_raw: Option<&str>,
+    new_content: &str,
+    label: &str,
+) -> Result<(), GuanlanError> {
+    if let Some(parent) = target_abs.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| GuanlanError::Internal(format!("创建{label}目录失败：{e}")))?;
+    }
+    if let Some(old_bytes) = existing_raw {
+        let bak_path = PathBuf::from(format!("{}.bak", target_abs.display()));
+        std::fs::write(&bak_path, old_bytes.as_bytes())
+            .map_err(|e| GuanlanError::Internal(format!("写入{label}备份失败：{e}")))?;
+    }
+    let tmp_path = PathBuf::from(format!("{}.guanlan.tmp", target_abs.display()));
+    std::fs::write(&tmp_path, new_content.as_bytes())
+        .map_err(|e| GuanlanError::Internal(format!("写入{label}临时文件失败：{e}")))?;
+    std::fs::rename(&tmp_path, target_abs).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        GuanlanError::Internal(format!("原子替换{label}失败：{e}"))
+    })?;
+    Ok(())
+}
+
 async fn mcp_host_config(
     State(state): State<AppState>,
     body: Result<Json<McpHostConfigRequest>, JsonRejection>,
@@ -2889,6 +3095,11 @@ async fn mcp_host_config(
             "请求体不是合法 JSON：{rejection}"
         )))
     })?;
+    if request.include_hooks && request.uninstall_hooks {
+        return Err(ApiError::from(GuanlanError::BadRequest(
+            "include_hooks 与 uninstall_hooks 不可同时为 true".to_owned(),
+        )));
+    }
     let host = request.host.trim().to_ascii_lowercase();
     let rel_path = host_target_relative_path(&host)?;
     let endpoint = validate_loopback_mcp_endpoint(request.endpoint.as_deref())?;
@@ -2914,28 +3125,59 @@ async fn mcp_host_config(
     } else {
         merge_host_mcp_config_json(existing_raw.as_deref(), &host, endpoint.as_deref())?
     };
-    if !request.dry_run {
-        if let Some(parent) = target_abs.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                ApiError::from(GuanlanError::Internal(format!("创建宿主配置目录失败：{e}")))
-            })?;
+
+    let mut hooks_target_relative_path = None;
+    let mut hooks_written = false;
+    let mut hooks_removed = false;
+    let mut hooks_config_json = None;
+
+    if request.include_hooks || request.uninstall_hooks {
+        let hooks_rel = host_hooks_relative_path(&host);
+        let hooks_abs = PathBuf::from(&root_path).join(hooks_rel);
+        let hooks_existing = if hooks_abs.exists() {
+            Some(std::fs::read_to_string(&hooks_abs).map_err(|e| {
+                ApiError::from(GuanlanError::Internal(format!(
+                    "读取现有宿主 Hook 配置失败：{e}"
+                )))
+            })?)
+        } else {
+            None
+        };
+        let command = resolve_host_command(None);
+        if request.uninstall_hooks && hooks_existing.is_none() {
+            hooks_target_relative_path = Some(hooks_rel.to_owned());
+            hooks_config_json = Some("{}\n".to_owned());
+        } else {
+            let (merged_hooks_json, changed) = merge_host_hooks_config_json(
+                hooks_existing.as_deref(),
+                &command,
+                request.uninstall_hooks,
+            )?;
+            if !request.dry_run && changed {
+                atomic_write_config_file(
+                    &hooks_abs,
+                    hooks_existing.as_deref(),
+                    &merged_hooks_json,
+                    "宿主 Hook 配置",
+                )?;
+                if request.uninstall_hooks {
+                    hooks_removed = true;
+                } else {
+                    hooks_written = true;
+                }
+            }
+            hooks_target_relative_path = Some(hooks_rel.to_owned());
+            hooks_config_json = Some(merged_hooks_json);
         }
-        if let Some(old_bytes) = existing_raw.as_ref() {
-            let bak_path = PathBuf::from(format!("{}.bak", target_abs.display()));
-            std::fs::write(&bak_path, old_bytes.as_bytes()).map_err(|e| {
-                ApiError::from(GuanlanError::Internal(format!("写入宿主配置备份失败：{e}")))
-            })?;
-        }
-        let tmp_path = PathBuf::from(format!("{}.guanlan.tmp", target_abs.display()));
-        std::fs::write(&tmp_path, config_json.as_bytes()).map_err(|e| {
-            ApiError::from(GuanlanError::Internal(format!(
-                "写入宿主配置临时文件失败：{e}"
-            )))
-        })?;
-        std::fs::rename(&tmp_path, &target_abs).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp_path);
-            ApiError::from(GuanlanError::Internal(format!("原子替换宿主配置失败：{e}")))
-        })?;
+    }
+
+    if !request.dry_run && !request.uninstall_hooks {
+        atomic_write_config_file(
+            &target_abs,
+            existing_raw.as_deref(),
+            &config_json,
+            "宿主配置",
+        )?;
     }
     Ok(Json(McpHostConfigResponse {
         ok: true,
@@ -2944,8 +3186,12 @@ async fn mcp_host_config(
         target_absolute_path: target_abs.to_string_lossy().into_owned(),
         endpoint: endpoint.unwrap_or_else(|| "auto".to_owned()),
         merged_existing,
-        written: !request.dry_run,
+        written: !request.dry_run && !request.uninstall_hooks,
         config_json,
+        hooks_target_relative_path,
+        hooks_written,
+        hooks_removed,
+        hooks_config_json,
     }))
 }
 
@@ -3322,6 +3568,102 @@ async fn dispatches_launch(
         "brief_file": brief_str,
         "stdout": exec_out.stdout,
         "fallback_command": short_command,
+        "dispatch": updated_dispatch,
+    })))
+}
+
+async fn dispatches_wake(
+    State(state): State<AppState>,
+    Path(dispatch_id): Path<String>,
+    body: Option<Json<crate::dispatch_adapters::WakeDispatchRequest>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let did_lookup = dispatch_id.clone();
+    let detail = run_query(&state, move |store| {
+        query::get_dispatch_detail(store, &did_lookup, None, None)
+    })
+    .await?;
+
+    let platform = detail.dispatch.target_platform.trim().to_ascii_lowercase();
+    if platform != "orca" {
+        return Err(ApiError::with_generation(
+            GuanlanError::BadRequest(format!(
+                "任务单 {dispatch_id} 的目标平台为「{}」，当前仅支持自动唤醒 orca 终端",
+                detail.dispatch.target_platform
+            )),
+            &state,
+        ));
+    }
+
+    if !req.dry_run {
+        state.require_active_writable()?;
+    }
+
+    let did_for_wake = dispatch_id.clone();
+    let worktree = detail.dispatch.worktree_path.clone();
+    let session = detail.dispatch.session_id.clone();
+    let dry_run = req.dry_run;
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::dispatch_adapters::wake_orca_session(
+            &did_for_wake,
+            worktree.as_deref(),
+            session.as_deref(),
+            dry_run,
+        )
+    })
+    .await
+    .map_err(|e| {
+        ApiError::with_generation(
+            GuanlanError::Internal(format!("执行 Orca 唤醒任务异常：{e}")),
+            &state,
+        )
+    })?;
+
+    let updated_dispatch =
+        if outcome.delivered && !req.dry_run && detail.dispatch.status == "suspended_hitl" {
+            let trans_req = guanlan_core::dto::TransitionDispatchRequest {
+                status: "in_progress".to_owned(),
+                agent_platform: Some("orca".to_owned()),
+                agent_name: detail.dispatch.agent_name.clone(),
+                worktree_path: detail.dispatch.worktree_path.clone(),
+                branch: detail.dispatch.branch.clone(),
+                session_id: detail.dispatch.session_id.clone(),
+                delivery_summary: Some("人工拍板清零阻塞，已唤醒 Orca 终端恢复执行".to_owned()),
+            };
+            let reply_rx = state
+                .active_jobs()
+                .transition_dispatch(dispatch_id.clone(), trans_req)
+                .map_err(|err| ApiError::with_generation(err, &state))?;
+            let trans_out = tokio::task::spawn_blocking(move || {
+                reply_rx.recv_timeout(std::time::Duration::from_secs(5))
+            })
+            .await
+            .map_err(|e| {
+                ApiError::with_generation(
+                    GuanlanError::Internal(format!("唤醒后切回执行中失败：{e}")),
+                    &state,
+                )
+            })?;
+            match trans_out {
+                Ok(Ok(d)) => d,
+                Ok(Err(err)) => return Err(ApiError::with_generation(err, &state)),
+                Err(_timeout) => {
+                    return Err(ApiError::with_generation(GuanlanError::IndexBusy, &state))
+                }
+            }
+        } else {
+            detail.dispatch
+        };
+
+    Ok(Json(serde_json::json!({
+        "ok": outcome.ok,
+        "delivered": outcome.delivered,
+        "idempotent_skipped": outcome.idempotent_skipped,
+        "dry_run": outcome.dry_run,
+        "adapter": outcome.adapter,
+        "dispatch_id": outcome.dispatch_id,
+        "detail": outcome.detail,
+        "fallback_prompt": outcome.fallback_prompt,
         "dispatch": updated_dispatch,
     })))
 }

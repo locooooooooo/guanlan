@@ -37,6 +37,8 @@ import {
   CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY,
   extractDirectoryRulesFromConstitution,
   parseCustomLaunchTemplateJson,
+  readAutoWakeBridgeEnabled,
+  writeAutoWakeBridgeEnabled,
 } from "../../utils/dispatchBrief";
 import { copyTextWithDesktopFallback } from "../../services/desktopBridge";
 import { basenameOf } from "../../utils/documentIdentity";
@@ -187,6 +189,8 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   const [presetNotice, setPresetNotice] = useState<string | null>(null);
   const [hostConfigBusy, setHostConfigBusy] = useState(false);
   const [skillInstallBusy, setSkillInstallBusy] = useState(false);
+  const [includeHooksOnConfig, setIncludeHooksOnConfig] = useState(false);
+  const [autoWakeOrca, setAutoWakeOrca] = useState<boolean>(() => readAutoWakeBridgeEnabled());
   const [hostConfigNotice, setHostConfigNotice] = useState<{
     ok: boolean;
     message: string;
@@ -483,17 +487,47 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
       endpoint: activeLoopbackEndpoint,
       dry_run: false,
       confirm: true,
+      include_hooks: includeHooksOnConfig,
     });
     setHostConfigBusy(false);
     if (res.ok) {
+      const hookSuffix = res.data.hooks_written && res.data.hooks_target_relative_path
+        ? ` + Hook（${res.data.hooks_target_relative_path}）`
+        : '';
       setHostConfigNotice({
         ok: true,
-        message: `${selectedHostMeta.label} 已${res.data.merged_existing ? '无损合并更新' : '写入'} ${res.data.target_relative_path}（端点 ${res.data.endpoint}）`,
+        message: `${selectedHostMeta.label} 已${res.data.merged_existing ? '无损合并更新' : '写入'} ${res.data.target_relative_path}${hookSuffix}（端点 ${res.data.endpoint}）`,
       });
     } else {
       setHostConfigNotice({
         ok: false,
         message: res.error || '本地服务未就绪，请先点击左侧复制按钮手动粘贴配置',
+      });
+    }
+  };
+
+  const handleUninstallHooks = async () => {
+    setHostConfigBusy(true);
+    setHostConfigNotice(null);
+    const res = await postMcpHostConfig({
+      host: selectedHost,
+      endpoint: activeLoopbackEndpoint,
+      dry_run: false,
+      confirm: true,
+      uninstall_hooks: true,
+    });
+    setHostConfigBusy(false);
+    if (res.ok) {
+      setHostConfigNotice({
+        ok: true,
+        message: res.data.hooks_removed && res.data.hooks_target_relative_path
+          ? `已从 ${res.data.hooks_target_relative_path} 精准卸载观澜 Hook（其他自定义 Hook 已完整保留）`
+          : '当前宿主配置中未检测到观澜 Hook 条目',
+      });
+    } else {
+      setHostConfigNotice({
+        ok: false,
+        message: res.error || '卸载 Hook 失败',
       });
     }
   };
@@ -830,6 +864,27 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                     {host.label} ({host.targetPath})
                   </button>
                 ))}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/50">
+                <label className="flex items-center gap-1.5 text-[length:var(--text-micro)] text-[color:var(--ink-soft)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-mcp-include-hooks=""
+                    checked={includeHooksOnConfig}
+                    onChange={(e) => setIncludeHooksOnConfig(e.target.checked)}
+                    className="cursor-pointer"
+                  />
+                  <span>同步配置生命周期自动记忆 Hook（SessionStart / Notification / Stop）</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={hostConfigBusy}
+                  onClick={() => void handleUninstallHooks()}
+                  data-mcp-uninstall-hooks=""
+                  className="cursor-pointer text-[length:var(--text-micro)] text-[color:var(--ink-soft)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
+                >
+                  卸载 Hook
+                </button>
               </div>
               {hostConfigNotice && (
                 <div
@@ -1479,6 +1534,20 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
               )}
             </div>
           )}
+          <label className="flex items-center gap-2 text-[11px] text-[color:var(--ink-soft)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              data-dispatch-auto-wake-toggle=""
+              checked={autoWakeOrca}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoWakeOrca(next);
+                writeAutoWakeBridgeEnabled(next);
+              }}
+              className="cursor-pointer"
+            />
+            <span>拍板解锁后自动唤醒 Orca 挂起终端（默认关闭）</span>
+          </label>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-0.5">
             <button
               type="button"

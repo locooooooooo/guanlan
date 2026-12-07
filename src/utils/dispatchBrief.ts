@@ -110,3 +110,33 @@ export function expandCustomLaunchTemplate(
       .replaceAll('{{brief_file}}', vars.briefFile)
   );
 }
+
+/** 拍板解锁后自动唤醒 Orca 挂起终端开关键（严格默认关闭，用户显式勾选后生效）。 */
+export const AUTO_WAKE_BRIDGE_STORAGE_KEY = 'guanlan.autoWakeOrcaBridge.v1';
+
+/** 读取用户是否开启了 Orca 自动唤醒桥（默认 false）。 */
+export function readAutoWakeBridgeEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(AUTO_WAKE_BRIDGE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** 持久化用户的 Orca 自动唤醒桥开关设置。 */
+export function writeAutoWakeBridgeEnabled(enabled: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(AUTO_WAKE_BRIDGE_STORAGE_KEY, enabled ? 'true' : 'false');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 构造拍板清零阻塞后的恢复短令（供自动唤醒失败时诚实回退复制）。 */
+export function buildDispatchRecoveryPrompt(dispatchId: string): string {
+  const clean = dispatchId.trim();
+  return `观澜人工拍板阻塞项已清零解锁。请调用 \`guanlan.get_dispatch_brief(dispatch_id="${clean}")\`（或 \`guanlan agent resume --dispatch ${clean} --json\`）获取最新裁决结论与入宪铁律后继续执行。`;
+}

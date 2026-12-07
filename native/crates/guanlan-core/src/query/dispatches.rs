@@ -991,3 +991,129 @@ pub fn list_pending_decisions(
         })
     })
 }
+
+/// 统计指定任务单关联域（归属专项 + 显式绑定陈述/决策；若均为空则取全工作区）的未决 P0/P1 阻塞数量
+pub fn count_pending_blockers_for_dispatch_conn(
+    conn: &rusqlite::Connection,
+    workspace_id: &str,
+    initiative_id: Option<&str>,
+    decision_ids: &[String],
+) -> Result<i64, GuanlanError> {
+    let has_artifact_states = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'artifact_states' LIMIT 1",
+            [],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(internal_sql)?
+        .unwrap_or(false);
+
+    let mut init_map: HashMap<String, String> = HashMap::new();
+    if has_artifact_states {
+        let mut init_stmt = conn
+            .prepare("SELECT file_id, initiative_id FROM artifact_states WHERE workspace_id = ?")
+            .map_err(internal_sql)?;
+        let rows = init_stmt
+            .query_map([workspace_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        for (fid, iid) in rows {
+            if let Some(iid) = iid {
+                init_map.insert(fid, iid);
+            }
+        }
+    }
+
+    let mut bound_ids: HashSet<String> = decision_ids
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if !bound_ids.is_empty() {
+        let mut expanded: Vec<String> = Vec::new();
+        for bid in &bound_ids {
+            if let Ok(Some(did)) = conn
+                .query_row(
+                    "SELECT decision_id FROM statements
+                     WHERE workspace_id = ? AND statement_id = ? AND decision_id IS NOT NULL
+                     LIMIT 1",
+                    params![workspace_id, bid],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+            {
+                expanded.push(did);
+            }
+        }
+        bound_ids.extend(expanded);
+    }
+    let scope_all = initiative_id.is_none() && bound_ids.is_empty();
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT s.statement_id, s.decision_id, s.code, s.file_id, s.detail_json
+             FROM statements s
+             JOIN files f ON f.file_id = s.file_id AND f.workspace_id = s.workspace_id
+             WHERE s.workspace_id = ? AND f.status = 'active'
+               AND s.revision_id = f.last_revision_id
+               AND s.status IN ('来源不一致', '待确认')",
+        )
+        .map_err(internal_sql)?;
+    let rows = stmt
+        .query_map([workspace_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(internal_sql)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(internal_sql)?;
+
+    let mut count = 0i64;
+    for (stmt_id, dec_id, code, file_id, detail_json) in rows {
+        let priority = statement_priority(&detail_json);
+        if !matches!(priority.as_str(), "P0" | "P1") {
+            continue;
+        }
+        if scope_all {
+            count += 1;
+            continue;
+        }
+        let matches_initiative = initiative_id
+            .is_some_and(|target| init_map.get(&file_id).map(String::as_str) == Some(target));
+        let matches_bound = bound_ids.contains(stmt_id.as_str())
+            || dec_id.as_deref().is_some_and(|did| bound_ids.contains(did))
+            || (!code.is_empty() && bound_ids.contains(code.as_str()));
+        if matches_initiative || matches_bound {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+/// 通过只读存储统计指定任务单关联的未决 P0/P1 阻塞数量（防抖到期二次复核用）
+pub fn count_pending_blockers_for_dispatch(
+    store: &ReadonlyStore,
+    initiative_id: Option<&str>,
+    decision_ids: &[String],
+) -> Result<i64, GuanlanError> {
+    let ws = store.workspace()?;
+    store.read_txn(|conn| {
+        count_pending_blockers_for_dispatch_conn(
+            conn,
+            &ws.workspace_id,
+            initiative_id,
+            decision_ids,
+        )
+    })
+}

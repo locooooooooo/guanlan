@@ -7,6 +7,7 @@
 //! [`GuanlanError`]（CLI 端转统一错误包络退出；桌面壳弹启动失败提示）。
 
 pub mod agent;
+pub mod deep_link;
 pub mod dispatch_adapters;
 pub mod folders;
 pub mod http;
@@ -15,6 +16,7 @@ pub mod mcp;
 pub mod mounts;
 pub mod projects;
 pub mod runtime;
+pub mod unblock_engine;
 pub mod watcher;
 
 use std::net::SocketAddr;
@@ -54,6 +56,7 @@ pub struct ServeOptions {
     pub runtime_mode: runtime::registry::RuntimeMode,
     pub idle_timeout_secs: Option<u64>,
     pub projects_file: Option<PathBuf>,
+    pub deep_link_tx: Option<tokio::sync::mpsc::UnboundedSender<deep_link::GuanlanDeepLink>>,
 }
 
 /// 运行中的服务实例。句柄被 drop 或调用 [`Self::shutdown`] 前服务持续运行；
@@ -166,6 +169,15 @@ pub async fn start_service_with_projects_file(
     cfg: ServeConfig,
     projects_file: Option<PathBuf>,
 ) -> Result<RunningService, GuanlanError> {
+    start_service_with_deep_link(cfg, projects_file, None).await
+}
+
+/// 同 [`start_service_with_projects_file`]，但额外附带桌面单实例 `guanlan://` 深链转发通道。
+pub async fn start_service_with_deep_link(
+    cfg: ServeConfig,
+    projects_file: Option<PathBuf>,
+    deep_link_tx: Option<tokio::sync::mpsc::UnboundedSender<deep_link::GuanlanDeepLink>>,
+) -> Result<RunningService, GuanlanError> {
     let runtime_mode = if cfg.cors_desktop {
         runtime::registry::RuntimeMode::Desktop
     } else {
@@ -177,6 +189,7 @@ pub async fn start_service_with_projects_file(
             runtime_mode,
             idle_timeout_secs: None,
             projects_file,
+            deep_link_tx,
         },
     )
     .await
@@ -313,6 +326,7 @@ pub async fn start_service_with_options(
         started_at_ms,
         last_activity_ms: std::sync::atomic::AtomicU64::new(started_at_ms),
         yield_tx: std::sync::Mutex::new(Some(yield_tx)),
+        deep_link_tx: opts.deep_link_tx,
     });
     let _ = runtime::registry::ensure_runtime_secret();
     let _ =

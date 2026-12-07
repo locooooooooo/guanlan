@@ -59,10 +59,22 @@ struct DesktopRuntime {
     active_root_sync: RwLock<Option<String>>,
     active_hub_sync: RwLock<Option<std::sync::Arc<guanlan_service::projects::ProjectHub>>>,
     last_state: RwLock<DesktopSessionState>,
+    deep_link_tx:
+        Option<tokio::sync::mpsc::UnboundedSender<guanlan_service::deep_link::GuanlanDeepLink>>,
 }
 
 impl DesktopRuntime {
+    #[cfg(test)]
     fn new(config_path: Option<PathBuf>) -> Self {
+        Self::new_with_deep_link(config_path, None)
+    }
+
+    fn new_with_deep_link(
+        config_path: Option<PathBuf>,
+        deep_link_tx: Option<
+            tokio::sync::mpsc::UnboundedSender<guanlan_service::deep_link::GuanlanDeepLink>,
+        >,
+    ) -> Self {
         let recent = recent_statuses(&read_config_at(config_path.as_deref()));
         let initial = DesktopSessionState {
             status: "unconfigured".to_owned(),
@@ -79,6 +91,7 @@ impl DesktopRuntime {
             active_root_sync: RwLock::new(None),
             active_hub_sync: RwLock::new(None),
             last_state: RwLock::new(initial),
+            deep_link_tx,
         }
     }
 
@@ -170,7 +183,7 @@ impl DesktopRuntime {
             prev.service.shutdown().await;
         }
 
-        let mut start_result = guanlan_service::start_service_with_projects_file(
+        let mut start_result = guanlan_service::start_service_with_deep_link(
             guanlan_service::ServeConfig {
                 root: root.clone(),
                 port: 0,
@@ -178,12 +191,13 @@ impl DesktopRuntime {
                 background_index: true,
             },
             self.projects_file_path(),
+            self.deep_link_tx.clone(),
         )
         .await;
         if matches!(start_result, Err(guanlan_service::GuanlanError::RootInUse))
             && guanlan_service::runtime::registry::try_yield_headless_for_root(&target_key)
         {
-            start_result = guanlan_service::start_service_with_projects_file(
+            start_result = guanlan_service::start_service_with_deep_link(
                 guanlan_service::ServeConfig {
                     root: root.clone(),
                     port: 0,
@@ -191,6 +205,7 @@ impl DesktopRuntime {
                     background_index: true,
                 },
                 self.projects_file_path(),
+                self.deep_link_tx.clone(),
             )
             .await;
         }
@@ -332,14 +347,202 @@ fn now_utc_rfc3339_approx() -> String {
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
-fn build_init_script(initial_state: &DesktopSessionState) -> String {
+fn build_init_script(
+    initial_state: &DesktopSessionState,
+    initial_deep_link: Option<&guanlan_service::deep_link::GuanlanDeepLink>,
+) -> String {
     let boot_json = serde_json::to_string(initial_state)
         .unwrap_or_else(|_| "{}".to_owned())
         .replace('<', "\\u003c");
     let api_json = serde_json::to_string(&initial_state.endpoint)
         .unwrap_or_else(|_| "\"\"".to_owned())
         .replace('<', "\\u003c");
-    format!("window.__GUANLAN_API__ = {api_json};\nwindow.__GUANLAN_BOOT__ = {boot_json};\n{SAVE_BRIDGE_JS}")
+    let dl_json = serde_json::to_string(&initial_deep_link)
+        .unwrap_or_else(|_| "null".to_owned())
+        .replace('<', "\\u003c");
+    format!(
+        "window.__GUANLAN_API__ = {api_json};\nwindow.__GUANLAN_BOOT__ = {boot_json};\nwindow.__GUANLAN_INITIAL_DEEP_LINK__ = {dl_json};\n{SAVE_BRIDGE_JS}"
+    )
+}
+
+fn dispatch_deep_link_event(
+    window: &tauri::WebviewWindow,
+    link: &guanlan_service::deep_link::GuanlanDeepLink,
+) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let json = serde_json::to_string(link)
+        .unwrap_or_else(|_| "null".to_owned())
+        .replace('<', "\\u003c");
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('guanlan:deep-link', {{ detail: {json} }}));"
+    );
+    let _ = window.eval(&script);
+}
+
+fn parse_deep_link_arg(
+    args: &[String],
+) -> Option<(
+    String,
+    Result<guanlan_service::deep_link::GuanlanDeepLink, String>,
+)> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--deep-link" {
+            let raw = args.get(i + 1).cloned().unwrap_or_default();
+            return Some((
+                raw.clone(),
+                guanlan_service::deep_link::parse_guanlan_deep_link(&raw)
+                    .map_err(|e| e.to_string()),
+            ));
+        }
+        if let Some(raw) = arg.strip_prefix("--deep-link=") {
+            return Some((
+                raw.to_owned(),
+                guanlan_service::deep_link::parse_guanlan_deep_link(raw).map_err(|e| e.to_string()),
+            ));
+        }
+        if arg.to_ascii_lowercase().starts_with("guanlan://") {
+            return Some((
+                arg.to_owned(),
+                guanlan_service::deep_link::parse_guanlan_deep_link(arg).map_err(|e| e.to_string()),
+            ));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn try_forward_deep_link_to_running_desktop(raw_url: &str) -> bool {
+    let Ok(reg) = guanlan_service::runtime::registry::read_registry() else {
+        return false;
+    };
+    let Ok(secret) = guanlan_service::runtime::registry::ensure_runtime_secret() else {
+        return false;
+    };
+    let body = serde_json::json!({ "url": raw_url });
+    let timeout = std::time::Duration::from_millis(800);
+    for inst in reg.instances {
+        if inst.mode != guanlan_service::runtime::registry::RuntimeMode::Desktop {
+            continue;
+        }
+        if guanlan_service::runtime::registry::probe_instance_status(
+            &inst.endpoint,
+            &inst.instance_id,
+            inst.pid,
+            timeout,
+        )
+        .is_err()
+        {
+            continue;
+        }
+        if let Ok(resp) = guanlan_service::runtime::registry::post_runtime_control(
+            &inst.endpoint,
+            "/api/v1/runtime/deep-link",
+            &secret,
+            Some(&body),
+            timeout,
+        ) {
+            if (200..300).contains(&resp.status) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn resolve_managed_root_by_key(config_path: Option<&Path>, root_key: &str) -> Option<String> {
+    let target = root_key.trim().to_ascii_lowercase();
+    let cfg = read_config_at(config_path);
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(last) = cfg.last_root {
+        candidates.push(last);
+    }
+    for r in cfg.recent_workspaces {
+        candidates.push(r.root);
+    }
+    if let Some(projects_path) = config_path
+        .and_then(|p| p.parent())
+        .map(|d| d.join("projects.json"))
+    {
+        if let Ok(text) = std::fs::read_to_string(projects_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(arr) = val.get("projects").and_then(|v| v.as_array()) {
+                    for entry in arr {
+                        if let Some(p) = entry
+                            .get("root_path")
+                            .or_else(|| entry.get("rootPath"))
+                            .and_then(|v| v.as_str())
+                        {
+                            candidates.push(p.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for root in candidates {
+        if !Path::new(&root).is_dir() {
+            continue;
+        }
+        if let Ok(rk) = guanlan_service::runtime::workspace_root_key(&root) {
+            if rk.eq_ignore_ascii_case(&target) {
+                return Some(root);
+            }
+        }
+    }
+    None
+}
+
+fn build_windows_deep_link_reg_args(exe_path: &str) -> Vec<Vec<String>> {
+    let icon_val = format!("{exe_path},0");
+    let open_cmd = format!("\"{exe_path}\" --deep-link \"%1\"");
+    let base = r"HKCU\Software\Classes\guanlan";
+    vec![
+        vec![
+            "add".to_owned(),
+            base.to_owned(),
+            "/ve".to_owned(),
+            "/t".to_owned(),
+            "REG_SZ".to_owned(),
+            "/d".to_owned(),
+            "URL:Guanlan Protocol".to_owned(),
+            "/f".to_owned(),
+        ],
+        vec![
+            "add".to_owned(),
+            base.to_owned(),
+            "/v".to_owned(),
+            "URL Protocol".to_owned(),
+            "/t".to_owned(),
+            "REG_SZ".to_owned(),
+            "/d".to_owned(),
+            String::new(),
+            "/f".to_owned(),
+        ],
+        vec![
+            "add".to_owned(),
+            format!(r"{base}\DefaultIcon"),
+            "/ve".to_owned(),
+            "/t".to_owned(),
+            "REG_SZ".to_owned(),
+            "/d".to_owned(),
+            icon_val,
+            "/f".to_owned(),
+        ],
+        vec![
+            "add".to_owned(),
+            format!(r"{base}\shell\open\command"),
+            "/ve".to_owned(),
+            "/t".to_owned(),
+            "REG_SZ".to_owned(),
+            "/d".to_owned(),
+            open_cmd,
+            "/f".to_owned(),
+        ],
+    ]
 }
 
 fn dispatch_native_drag_drop(window: &tauri::WebviewWindow, drop_event: &DragDropEvent) {
@@ -489,7 +692,10 @@ fn set_windows_context_menu_impl(enabled: bool) -> Result<bool, String> {
             .map_err(|e| format!("无法获取当前可执行文件路径：{e}"))?
             .to_string_lossy()
             .into_owned();
-        for args in build_windows_context_menu_reg_args(&exe) {
+        for args in build_windows_context_menu_reg_args(&exe)
+            .into_iter()
+            .chain(build_windows_deep_link_reg_args(&exe))
+        {
             let status = std::process::Command::new("reg.exe")
                 .args(&args)
                 .status()
@@ -503,6 +709,7 @@ fn set_windows_context_menu_impl(enabled: bool) -> Result<bool, String> {
         for key in [
             r"HKCU\Software\Classes\Directory\shell\GuanlanOpen",
             r"HKCU\Software\Classes\Directory\Background\shell\GuanlanOpen",
+            r"HKCU\Software\Classes\guanlan",
         ] {
             let _ = std::process::Command::new("reg.exe")
                 .args(["delete", key, "/f"])
@@ -665,13 +872,33 @@ fn main() {
         return;
     }
 
+    let parsed_deep_link = match parse_deep_link_arg(&cli_args) {
+        Some((raw_url, Ok(link))) => {
+            if try_forward_deep_link_to_running_desktop(&raw_url) {
+                return;
+            }
+            Some(link)
+        }
+        Some((_, Err(err))) => {
+            eprintln!("警告: 拒绝非法 guanlan:// 深链参数：{err}");
+            return;
+        }
+        None => None,
+    };
+
     let context = tauri::generate_context!();
     let cli_workspace = match config::parse_open_target(&cli_args) {
         Some(OpenTarget::File(path)) => return file_viewer::run(path, context),
         Some(OpenTarget::Workspace(root)) => Some(root),
-        None => None,
+        None => parsed_deep_link
+            .as_ref()
+            .and_then(|dl| dl.root_key.as_deref())
+            .and_then(|rk| resolve_managed_root_by_key(default_config_path().as_deref(), rk)),
     };
-    let runtime = DesktopRuntime::new(default_config_path());
+    let (deep_link_tx, mut deep_link_rx) =
+        tokio::sync::mpsc::unbounded_channel::<guanlan_service::deep_link::GuanlanDeepLink>();
+    let runtime = DesktopRuntime::new_with_deep_link(default_config_path(), Some(deep_link_tx));
+    let initial_deep_link = parsed_deep_link.clone();
     if let Err(err) = guanlan_service::runtime::registry::ensure_stable_cli_shim(None) {
         eprintln!("guanlan-desktop shim 初始化提示：{err}");
     }
@@ -739,7 +966,7 @@ fn main() {
                     },
                     None => rt.current_state(),
                 };
-            let script = build_init_script(&initial_state);
+            let script = build_init_script(&initial_state, initial_deep_link.as_ref());
 
             let main_window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -748,6 +975,12 @@ fn main() {
                     .min_inner_size(960.0, 600.0)
                     .initialization_script(&script)
                     .build()?;
+            let win_for_deep_link = main_window.clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(link) = deep_link_rx.recv().await {
+                    dispatch_deep_link_event(&win_for_deep_link, &link);
+                }
+            });
             let win_for_drop = main_window.clone();
             main_window.on_window_event(move |event| {
                 if let WindowEvent::DragDrop(drop_ev) = event {
@@ -1632,5 +1865,32 @@ mod hotkey_tests {
         assert!(joined.contains("--open \"%V\""));
 
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn ma12_deep_link_cli_parser_and_protocol_registry_commands() {
+        let valid = super::parse_deep_link_arg(&[
+            "--deep-link".to_owned(),
+            "guanlan://open?root_key=0123456789abcdef&dispatch=DISP-042".to_owned(),
+        ])
+        .expect("应识别 --deep-link 参数");
+        let parsed = valid.1.expect("合法深链解析成功");
+        assert_eq!(parsed.root_key.as_deref(), Some("0123456789abcdef"));
+        assert_eq!(parsed.dispatch.as_deref(), Some("DISP-042"));
+
+        let evil = super::parse_deep_link_arg(&[
+            "guanlan://open?path=../../Windows/System32/drivers/etc/hosts".to_owned(),
+        ])
+        .expect("应识别裸协议参数");
+        assert!(evil.1.is_err(), "包含 .. 路径穿越的深链必须拒绝");
+
+        let dl_regs = super::build_windows_deep_link_reg_args(r"C:\Guanlan\guanlan-desktop.exe")
+            .into_iter()
+            .map(|c| c.join(" "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(dl_regs.contains(r"HKCU\Software\Classes\guanlan"));
+        assert!(dl_regs.contains("URL Protocol"));
+        assert!(dl_regs.contains("--deep-link \"%1\""));
     }
 }

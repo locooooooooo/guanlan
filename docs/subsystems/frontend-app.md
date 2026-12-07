@@ -7,7 +7,8 @@
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
 | 入口 | 导入 `index.css`，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
-| 派发任务单中心 | 抽屉支持「派发新任务 / 活跃任务单」切换、主库目录规矩提取、三档派发底栏、6 宿主 MCP 配置与一键安装 `SKILL.md`；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
+| 派发任务单中心 | 抽屉支持「派发新任务 / 活跃任务单」切换、主库目录规矩提取、三档派发底栏、6 宿主 MCP 配置（含 `include_hooks` / `uninstall_hooks` 生命周期 Hook 挂载清理）、一键安装 `SKILL.md` 与「拍板解锁后自动唤醒 Orca 挂起终端（默认关闭）」开关；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
+| 安全深链与 Orca 只读插件 | `deepLink.ts` 解析与白名单校验 `guanlan://open?...` 并由 `useWorkspaceStore.tsx` 执行只读跳转高亮；独立轻包 `packages/orca-plugin-guanlan/`（<400 行零写接口）读取 `runtime.json` 展示「待拍板 N / DISP-xxx · 进行中」角标并唤起深链。 | [`deepLink.ts`](../../src/utils/deepLink.ts)、[`packages/orca-plugin-guanlan`](../../packages/orca-plugin-guanlan/src/index.ts) |
 | 跨目录任务单验看台 | 4 段式只读验看抽屉（摘要与上下文漂移分级警告、暂停态 `ai_recommendation` 与原位拍板、散落新建文件顺手归位/回收站清理、五类语义角色分组与工具噪音折叠）；对 `!in_main_worktree` 变更诚实标示未合并状态，绝不伪造版本对比。 | [`DispatchReviewDrawer.tsx`](../../src/components/modals/DispatchReviewDrawer.tsx)、[`dispatchReview.ts`](../../src/utils/dispatchReview.ts) |
 | 装配层 | `App` 是**唯一**调用 `useWorkspaceStore()` 的地方。它只做装配：顶栏、工作区门禁、五个分节、弹窗栈。 | [`src/App.tsx`](../../src/App.tsx) |
 | 状态 | `useWorkspaceStore` 是一个自定义 Hook，不是状态库。全部状态、副作用与处理器都在里面，返回一个 `ctx` 对象。 | [`src/stores/useWorkspaceStore.tsx`](../../src/stores/useWorkspaceStore.tsx) |
@@ -101,7 +102,7 @@
 
 有后续游标时，`fetchAllFileSummaries` 每页最多读取 500 条，直接并入 `fileCacheRef`。续页复用首批筛选统计。游标失效时从新首页读取统计，工作区切换或启动请求被替换时取消在途分页。只有同一代际收齐全部文件 ID 才清理缓存和阅读进度。随后读取关联与服务状态，发现更新的代际就重新取数。[文件分页契约](../../native/docs/contract-query-api.md#13-get-apiv1files)
 
-实时更新靠 `subscribeWorkspaceStream` 订阅 `GET /api/v1/stream`。它为 `hello`、`workspace-change` 与 `dispatch.updated` **显式注册命名事件监听器**，因为 `EventSource.onmessage` 只收未命名事件。
+实时更新靠 `subscribeWorkspaceStream` 订阅 `GET /api/v1/stream`。它为 `hello`、`workspace-change`、`dispatch.updated`、`decision.resolved` 与 `dispatch.unblocked` **显式注册命名事件监听器**，因为 `EventSource.onmessage` 只收未命名事件；收到 `dispatch.unblocked` 时仅在用户显式勾选自动唤醒开关且目标平台为 `orca` 时调用 `postWakeDispatch`。
 
 ### 状态如何流动
 

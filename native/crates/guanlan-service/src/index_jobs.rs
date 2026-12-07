@@ -587,12 +587,14 @@ impl IndexJobManager {
         let running: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let queued: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let shutting_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let unblock = Arc::new(crate::unblock_engine::UnblockCoordinator::from_env());
 
         let thread_jobs = Arc::clone(&jobs);
         let thread_running = Arc::clone(&running);
         let thread_queued = Arc::clone(&queued);
         let thread_shutting_down = Arc::clone(&shutting_down);
         let thread_notices = notices.clone();
+        let thread_unblock = Arc::clone(&unblock);
         let join = std::thread::Builder::new()
             .name("guanlan-index-writer".to_owned())
             .spawn(move || {
@@ -606,6 +608,7 @@ impl IndexJobManager {
                     thread_notices,
                     trash_driver,
                     auto_drain_l4a_on_startup,
+                    thread_unblock,
                 )
             })
             .expect("启动索引写线程失败");
@@ -1099,6 +1102,7 @@ fn writer_loop(
     notices: Option<Sender<SseNotice>>,
     trash_driver: Arc<dyn TrashDriver + Send + Sync>,
     auto_drain_l4a_on_startup: bool,
+    unblock: Arc<crate::unblock_engine::UnblockCoordinator>,
 ) {
     let mut l4a_pending = auto_drain_l4a_on_startup && has_pending_l4a(&mut writer);
 
@@ -1153,6 +1157,7 @@ fn writer_loop(
                     &queued,
                     &shutting_down,
                     &notices,
+                    &unblock,
                     &job_id,
                 );
                 if ran_scan
@@ -1390,6 +1395,7 @@ fn writer_loop(
                 let outcome =
                     guanlan_core::index::transition_dispatch(&mut writer, &dispatch_id, &request);
                 if let Ok(summary) = &outcome {
+                    unblock.cancel_pending(&summary.dispatch_id);
                     publish_dispatch_notice(&notices, summary);
                 }
                 let _ = reply.send(outcome);
@@ -1411,6 +1417,7 @@ fn writer_loop(
                     &request,
                 );
                 if let Ok(summary) = &outcome {
+                    unblock.cancel_pending(&summary.dispatch_id);
                     publish_dispatch_notice(&notices, summary);
                 }
                 let _ = reply.send(outcome);
@@ -1420,7 +1427,7 @@ fn writer_loop(
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn run_job(
     writer: &mut Writer,
     jobs: &Arc<Mutex<HashMap<String, IndexJob>>>,
@@ -1428,6 +1435,7 @@ fn run_job(
     queued: &Arc<Mutex<Vec<String>>>,
     shutting_down: &Arc<std::sync::atomic::AtomicBool>,
     notices: &Option<Sender<SseNotice>>,
+    unblock: &Arc<crate::unblock_engine::UnblockCoordinator>,
     job_id: &str,
 ) {
     let (kind, cancel_flag) = {
@@ -1472,6 +1480,7 @@ fn run_job(
                 .workspace()
                 .ok()
                 .and_then(|workspace| workspace.last_scan_at);
+            let writeback_result = result.clone();
             update(jobs, job_id, |job| {
                 job.state = JobState::Completed;
                 job.phase = "done".to_owned();
@@ -1487,6 +1496,100 @@ fn run_job(
             });
             publish_notice(notices, jobs, Some(job_id.to_owned()), sse_kinds);
             persist_job_run(writer, jobs, job_id, "completed", None);
+            if let JobKind::DecisionWriteback { statement_id, .. } = &kind {
+                if let Some(wb) = writeback_result.as_ref().and_then(|v| v.get("writeback")) {
+                    if wb.get("cas_ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        let decision_id = wb
+                            .get("decision_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_owned();
+                        let initiative_id = wb
+                            .get("initiative_id")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        let remaining_pending =
+                            wb.get("remaining_pending_p0_p1").and_then(|v| v.as_i64());
+                        let unlocked_downstream = wb
+                            .get("unlocked_downstream")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let candidates =
+                            guanlan_core::index::list_suspended_dispatches_with_blockers(writer)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter(|(d, _)| {
+                                    d.decision_ids
+                                        .iter()
+                                        .any(|id| id == statement_id || id == &decision_id)
+                                        || match (&initiative_id, &d.initiative_id) {
+                                            (Some(a), Some(b)) => a == b,
+                                            (_, None) => true,
+                                            _ => false,
+                                        }
+                                })
+                                .map(|(d, remaining)| crate::unblock_engine::UnblockCandidate {
+                                    dispatch_id: d.dispatch_id,
+                                    status: d.status,
+                                    initiative_id: d.initiative_id,
+                                    target_platform: Some(d.target_platform),
+                                    session_id: d.session_id,
+                                    worktree_path: d.worktree_path,
+                                    branch: d.branch,
+                                    decision_ids: d.decision_ids,
+                                    remaining_pending_p0_p1: remaining,
+                                })
+                                .collect();
+                        let data_dir = writer.data_dir().to_path_buf();
+                        let root_path = writer
+                            .workspace()
+                            .map(|ws| ws.root_path)
+                            .unwrap_or_default();
+                        let recheck_ready = Arc::new(
+                            move |cand: &crate::unblock_engine::UnblockCandidate| -> bool {
+                                let Ok(store) = guanlan_core::storage::ReadonlyStore::open_at(
+                                    &data_dir, &root_path,
+                                ) else {
+                                    return false;
+                                };
+                                let Ok(detail) = guanlan_core::query::get_dispatch_detail(
+                                    &store,
+                                    &cand.dispatch_id,
+                                    None,
+                                    None,
+                                ) else {
+                                    return false;
+                                };
+                                let Ok(rem) =
+                                    guanlan_core::query::count_pending_blockers_for_dispatch(
+                                        &store,
+                                        detail.dispatch.initiative_id.as_deref(),
+                                        &detail.dispatch.decision_ids,
+                                    )
+                                else {
+                                    return false;
+                                };
+                                crate::unblock_engine::can_schedule_unblock(
+                                    rem,
+                                    &detail.dispatch.status,
+                                )
+                            },
+                        );
+                        unblock.on_decision_resolved(
+                            notices.as_ref(),
+                            crate::unblock_engine::ResolvedDecisionContext {
+                                statement_id,
+                                decision_id: &decision_id,
+                                initiative_id: initiative_id.as_deref(),
+                                remaining_pending_p0_p1: remaining_pending,
+                                unlocked_downstream,
+                            },
+                            candidates,
+                            recheck_ready,
+                        );
+                    }
+                }
+            }
         }
         Err(GuanlanError::Cancelled(reason)) => {
             update(jobs, job_id, |job| {

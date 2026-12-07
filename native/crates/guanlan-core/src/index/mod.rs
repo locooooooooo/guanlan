@@ -51,8 +51,8 @@ use crate::storage::{FileRow, RevisionRow, StatementRow};
 use collector::CollectedFile;
 use derive::{derive_document_time, derive_edges, derive_statements, DeriveInput};
 pub use dispatches::{
-    create_dispatch, report_dispatch_result, sync_dispatch_from_suspended_checkpoint,
-    transition_dispatch,
+    create_dispatch, list_suspended_dispatches_with_blockers, report_dispatch_result,
+    sync_dispatch_from_suspended_checkpoint, transition_dispatch,
 };
 pub use file_format::{FileFormat, FormatClass, SnapshotPolicy, SnapshotTier};
 pub use file_ops::{

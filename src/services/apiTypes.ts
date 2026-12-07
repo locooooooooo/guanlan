@@ -656,6 +656,8 @@ export interface McpHostConfigRequest {
   endpoint?: string;
   dry_run?: boolean;
   confirm?: boolean;
+  include_hooks?: boolean;
+  uninstall_hooks?: boolean;
 }
 
 export interface McpHostConfigResponse {
@@ -667,6 +669,22 @@ export interface McpHostConfigResponse {
   merged_existing: boolean;
   written: boolean;
   config_json: string;
+  hooks_target_relative_path?: string | null;
+  hooks_written?: boolean;
+  hooks_removed?: boolean;
+  hooks_config_json?: string | null;
+}
+
+export interface WakeDispatchResponse {
+  ok: boolean;
+  delivered: boolean;
+  idempotent_skipped: boolean;
+  dry_run: boolean;
+  adapter: string;
+  dispatch_id: string;
+  detail: string;
+  fallback_prompt: string;
+  dispatch?: DispatchSummaryDto;
 }
 
 

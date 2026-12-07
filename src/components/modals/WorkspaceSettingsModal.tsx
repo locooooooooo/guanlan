@@ -22,6 +22,8 @@ import { copyTextWithDesktopFallback } from '../../services/desktopBridge';
 import {
   CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY,
   parseCustomLaunchTemplateJson,
+  readAutoWakeBridgeEnabled,
+  writeAutoWakeBridgeEnabled,
 } from '../../utils/dispatchBrief';
 import { BRAND_NAME, BRAND_NAME_EN, BRAND_SLOGAN, BRAND_SLOGAN_NOTE } from '../../utils/brandIdentity';
 import { BrandMark } from '../BrandMark';
@@ -113,6 +115,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [autoWakeEnabled, setAutoWakeEnabled] = useState<boolean>(() =>
+    readAutoWakeBridgeEnabled()
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -480,6 +485,27 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                           {customTemplateNotice.message}
                         </span>
                       )}
+                    </div>
+                    <div className="pt-2 border-t border-border/60">
+                      <label className="flex items-start gap-2 cursor-pointer text-[11.5px] text-foreground">
+                        <input
+                          type="checkbox"
+                          data-settings-auto-wake-toggle=""
+                          checked={autoWakeEnabled}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setAutoWakeEnabled(next);
+                            writeAutoWakeBridgeEnabled(next);
+                          }}
+                          className="mt-0.5 cursor-pointer"
+                        />
+                        <span>
+                          拍板解锁后自动唤醒 Orca 挂起终端（默认关闭）
+                          <span className="block text-[11px] text-muted-foreground">
+                            仅当该任务单全部 P0/P1 阻塞项清零且经过 3 秒静默窗后触发，绝不半途误唤醒
+                          </span>
+                        </span>
+                      </label>
                     </div>
                   </FramePanel>
                 </Frame>

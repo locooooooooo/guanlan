@@ -37,6 +37,7 @@ pub use cursor::{
 };
 pub use decisions::{decisions, decisions_tx, relations, relations_tx};
 pub use dispatches::{
+    count_pending_blockers_for_dispatch, count_pending_blockers_for_dispatch_conn,
     dispatch_summary_from_row, extract_constitution_rules, get_dispatch_detail, list_dispatches,
     list_pending_decisions, now_epoch_ms, validate_dispatch_transition, workspace_constitution,
     workspace_resume_context,

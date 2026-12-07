@@ -16,7 +16,7 @@
 use guanlan_core::error::GuanlanError;
 use guanlan_service::{RunningService, ServeConfig, ServeOptions};
 
-const USAGE: &str = "用法:\n  guanlan serve --root <目录> [--port N] [--watch] [--headless] [--idle-timeout-secs N]\n  guanlan scan --root <目录> [--initiative-dir <名>...]\n  guanlan audit --root <目录> [--json]\n  guanlan capsule inspect <胶囊目录> [--json]\n  guanlan storage <verify|export|diag|backups> --root <目录> [--out <路径>] [--json]\n  guanlan mcp [--endpoint <url> | --workspace <auto|目录>] [--exact-root] [--no-auto-spawn] [--mode <readonly|collaborate|privileged>]\n  guanlan agent <status|resume|context|decisions|checkpoint|propose|dispatch-report> [--workspace <auto|目录>] [--endpoint <url>] [--exact-root] [--no-auto-spawn] [--timeout-ms N] [--json]";
+const USAGE: &str = "用法:\n  guanlan serve --root <目录> [--port N] [--watch] [--headless] [--idle-timeout-secs N]\n  guanlan scan --root <目录> [--initiative-dir <名>...]\n  guanlan audit --root <目录> [--json]\n  guanlan capsule inspect <胶囊目录> [--json]\n  guanlan storage <verify|export|diag|backups> --root <目录> [--out <路径>] [--json]\n  guanlan mcp [--endpoint <url> | --workspace <auto|目录>] [--exact-root] [--no-auto-spawn] [--mode <readonly|collaborate|privileged>]\n  guanlan agent <status|resume|context|decisions|checkpoint|propose|dispatch-report|watch-bridge|hook> [--workspace <auto|目录>] [--endpoint <url>] [--exact-root] [--no-auto-spawn] [--timeout-ms N] [--json]";
 
 #[tokio::main]
 async fn main() {
@@ -499,6 +499,7 @@ async fn run_serve(args: &[String]) {
             runtime_mode,
             idle_timeout_secs,
             projects_file: guanlan_service::projects::default_projects_file_path(),
+            deep_link_tx: None,
         },
     )
     .await

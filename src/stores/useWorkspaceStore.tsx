@@ -27,6 +27,11 @@ import {
   SearchHit,
 } from '../utils/guanlanEngine';
 import {
+  buildDispatchRecoveryPrompt,
+  readAutoWakeBridgeEnabled,
+} from '../utils/dispatchBrief';
+import type { GuanlanDeepLink } from '../utils/deepLink';
+import {
   fetchBootstrap,
   fetchEventDays,
   fetchEventPage,
@@ -54,6 +59,7 @@ import {
   postInitiativeArchive,
   postInitiativeReopen,
   postRepairOrphan,
+  postWakeDispatch,
   extractJobBranch,
   getApiBaseUrl,
   pollJobUntilSettled,
@@ -659,6 +665,16 @@ export function useWorkspaceStore() {
     goalSummary?: string;
   } | null>(null);
   const [activeReviewDispatchId, setActiveReviewDispatchId] = useState<string | null>(null);
+  const filesRef = useRef<FileRecord[]>(files);
+  filesRef.current = files;
+  const decisionsRef = useRef<DecisionAssertion[]>(decisions);
+  decisionsRef.current = decisions;
+  const pendingDeepLinkRef = useRef<GuanlanDeepLink | null>(
+    typeof window !== 'undefined'
+      ? ((window as unknown as { __GUANLAN_INITIAL_DEEP_LINK__?: GuanlanDeepLink | null })
+          .__GUANLAN_INITIAL_DEEP_LINK__ ?? null)
+      : null
+  );
   const [handbackRecord, setHandbackRecord] = useState<HandbackRecord | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
@@ -1787,6 +1803,37 @@ export function useWorkspaceStore() {
     return subscribeWorkspaceStream((notice) => {
       if (notice.type === 'dispatch.updated') {
         void refreshDispatches();
+        return;
+      }
+      if (notice.type === 'decision.resolved') {
+        void refreshDispatches();
+        return;
+      }
+      if (notice.type === 'dispatch.unblocked') {
+        void refreshDispatches();
+        const dispatchId = notice.dispatch_id;
+        const platform = (notice.target_platform ?? '').trim().toLowerCase();
+        if (dispatchId && platform === 'orca' && readAutoWakeBridgeEnabled()) {
+          void (async () => {
+            const wakeRes = await postWakeDispatch(dispatchId);
+            if (wakeRes.ok && wakeRes.data.delivered) {
+              showSystemToast('ok', `已自动唤醒 Orca 挂起终端（${dispatchId}）`);
+              void refreshDispatches();
+            } else if (wakeRes.ok && wakeRes.data.idempotent_skipped) {
+              showSystemToast('ok', `已跳过冷却期内的重复唤醒（${dispatchId}）`);
+            } else {
+              const prompt =
+                (wakeRes.ok ? wakeRes.data.fallback_prompt : notice.recovery_prompt) ||
+                buildDispatchRecoveryPrompt(dispatchId);
+              showSystemToast(
+                'warn',
+                `Orca 终端不可注入（${dispatchId}），请在任务单验看台复制恢复短令：${prompt.slice(0, 60)}…`
+              );
+            }
+          })();
+        } else if (dispatchId) {
+          showSystemToast('ok', `任务单 ${dispatchId} 阻塞项已全部拍板解锁，可点击恢复执行`);
+        }
         return;
       }
       if (notice.type !== 'workspace-change') return;
@@ -4328,6 +4375,91 @@ export function useWorkspaceStore() {
       void multiProjects.refreshAll({ reloadExpandedTrees: true });
     };
   }, [multiProjects.refreshAll]);
+
+  const applyDeepLinkIntent = useCallback(
+    (rawLink: GuanlanDeepLink | null) => {
+      if (!rawLink || rawLink.action !== 'open') return;
+      if (rawLink.root_key) {
+        const expected = rawLink.root_key.toLowerCase();
+        const currentKey = multiProjects.activeProjectId?.toLowerCase();
+        if (currentKey && currentKey !== expected) {
+          const matched = multiProjects.projects.find(
+            (p) => p.project_id.toLowerCase() === expected
+          );
+          if (!matched) {
+            pendingDeepLinkRef.current = null;
+            showSystemToast(
+              'warn',
+              `深链指向的工作区（${expected}）尚未在观澜托管，请先在项目切换器中打开该目录`
+            );
+            return;
+          }
+          pendingDeepLinkRef.current = rawLink;
+          void multiProjects.handleActivateProject(matched.project_id);
+          return;
+        }
+      }
+      pendingDeepLinkRef.current = null;
+      if (rawLink.dispatch) {
+        setActiveReviewDispatchId(rawLink.dispatch);
+        return;
+      }
+      if (rawLink.path) {
+        const normTarget = rawLink.path.replace(/\\/g, '/').toLowerCase();
+        const found = filesRef.current.find(
+          (f) => f.relative_path.replace(/\\/g, '/').toLowerCase() === normTarget
+        );
+        if (found) {
+          if (typeof rawLink.line === 'number') {
+            handleJumpToSourceEvidence(found.file_id, found.current_revision_id, rawLink.line);
+            showSystemToast('ok', `已定位 ${found.relative_path}:${rawLink.line}`);
+          } else {
+            handleOpenFileFromTimelineOrGraph(
+              found.file_id,
+              found.current_revision_id,
+              'read'
+            );
+          }
+        } else {
+          showSystemToast('warn', `当前工作区未找到文件：${rawLink.path}`);
+        }
+        return;
+      }
+      if (rawLink.decision) {
+        const dec = decisionsRef.current.find(
+          (d) => d.decision_id === rawLink.decision || d.code === rawLink.decision
+        );
+        const ev = dec?.evidences[0];
+        if (dec && ev) {
+          handleOpenDecisionReference(dec.decision_id, ev);
+        } else {
+          showSystemToast('warn', `当前工作区未找到待定位决定：${rawLink.decision}`);
+        }
+      }
+    },
+    [
+      multiProjects.activeProjectId,
+      multiProjects.projects,
+      multiProjects.handleActivateProject,
+      showSystemToast,
+    ]
+  );
+
+  useEffect(() => {
+    if (dataSource !== 'loading' && pendingDeepLinkRef.current) {
+      applyDeepLinkIntent(pendingDeepLinkRef.current);
+    }
+  }, [dataSource, multiProjects.activeProjectId, applyDeepLinkIntent]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<GuanlanDeepLink | null>).detail ?? null;
+      applyDeepLinkIntent(detail);
+    };
+    window.addEventListener('guanlan:deep-link', handler);
+    return () => window.removeEventListener('guanlan:deep-link', handler);
+  }, [applyDeepLinkIntent]);
 
   useEffect(() => {
     const pending = pendingCrossProjectRef.current;

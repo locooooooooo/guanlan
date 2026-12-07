@@ -7,8 +7,10 @@
 //! - 退出码确定性分级：`0` 成功、`2` 参数错误、`3` 服务不可达/超时、
 //!   `4` 路径越界或凭据/权限拒绝、`5` `--assert-no-p0` 命中 P0 卡点、`6` 任务单不存在或状态非法。
 
+pub mod hook;
+
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -35,22 +37,22 @@ const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 12_000;
 const MIN_CONTEXT_BUDGET_CHARS: usize = 500;
 
-struct GlobalOptions {
-    workspace: Option<String>,
-    endpoint: Option<String>,
-    exact_root: bool,
-    allow_auto_spawn: bool,
-    timeout_ms: u64,
-    subcommand: Option<String>,
-    sub_args: Vec<String>,
+pub(super) struct GlobalOptions {
+    pub(super) workspace: Option<String>,
+    pub(super) endpoint: Option<String>,
+    pub(super) exact_root: bool,
+    pub(super) allow_auto_spawn: bool,
+    pub(super) timeout_ms: u64,
+    pub(super) subcommand: Option<String>,
+    pub(super) sub_args: Vec<String>,
 }
 
-struct AgentOutcomeError {
-    exit_code: i32,
-    code: &'static str,
-    message: String,
-    retryable: bool,
-    extra_data: Option<Value>,
+pub(super) struct AgentOutcomeError {
+    pub(super) exit_code: i32,
+    pub(super) code: &'static str,
+    pub(super) message: String,
+    pub(super) retryable: bool,
+    pub(super) extra_data: Option<Value>,
 }
 
 impl AgentOutcomeError {
@@ -95,7 +97,7 @@ impl AgentOutcomeError {
     }
 }
 
-enum ResolvedBackend {
+pub(super) enum ResolvedBackend {
     Dynamic(DynamicHttpBackend),
     Explicit { endpoint: String, timeout: Duration },
 }
@@ -161,7 +163,9 @@ impl ResolvedBackend {
 
 /// CLI 子入口：执行 `guanlan agent <subcommand>`，向 stdout 打印单行 JSON 并以确定性退出码退出。
 pub fn run(args: &[String]) -> ! {
-    let stdin_buf = if wants_stdin(args) {
+    let stdin_buf = if args.iter().any(|a| a == "hook") {
+        read_stdin_bounded_nonblocking(Duration::from_millis(120))
+    } else if wants_stdin(args) {
         let mut buf = Vec::new();
         match std::io::stdin().read_to_end(&mut buf) {
             Ok(_) => Some(buf),
@@ -182,19 +186,43 @@ pub fn run(args: &[String]) -> ! {
     std::process::exit(code);
 }
 
+fn read_stdin_bounded_nonblocking(wait: Duration) -> Option<Vec<u8>> {
+    if std::io::stdin().is_terminal() {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("guanlan-hook-stdin".to_owned())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = std::io::stdin().take(64 * 1024).read_to_end(&mut buf);
+            let _ = tx.send(buf);
+        });
+    rx.recv_timeout(wait).ok().filter(|v| !v.is_empty())
+}
+
 /// 纯函数执行器（供单元与集成测试复用，不触发进程退出）。
 pub fn run_to_outcome(args: &[String], stdin_bytes: Option<&[u8]>) -> (i32, Value) {
     let opts = match parse_global_options(args) {
         Ok(parsed) => parsed,
-        Err(err) => return (err.exit_code, error_envelope(&err)),
+        Err(err) => {
+            if args.iter().any(|a| a == "hook") {
+                return (hook::fail_open_exit_code(), json!({}));
+            }
+            return (err.exit_code, error_envelope(&err));
+        }
     };
 
     let Some(subcmd) = opts.subcommand.as_deref() else {
         let err = AgentOutcomeError::bad_args(
-            "缺少子命令（支持 status | resume | context | decisions | checkpoint | propose | dispatch-report）",
+            "缺少子命令（支持 status | resume | context | decisions | checkpoint | propose | dispatch-report | watch-bridge | hook）",
         );
         return (err.exit_code, error_envelope(&err));
     };
+
+    if subcmd == "hook" {
+        return hook::run_hook(&opts, stdin_bytes);
+    }
 
     if !matches!(
         subcmd,
@@ -205,6 +233,7 @@ pub fn run_to_outcome(args: &[String], stdin_bytes: Option<&[u8]>) -> (i32, Valu
             | "checkpoint"
             | "propose"
             | "dispatch-report"
+            | "watch-bridge"
     ) {
         let err = AgentOutcomeError::bad_args(format!("未知子命令「{subcmd}」"));
         return (err.exit_code, error_envelope(&err));
@@ -223,6 +252,7 @@ pub fn run_to_outcome(args: &[String], stdin_bytes: Option<&[u8]>) -> (i32, Valu
         "checkpoint" => cmd_checkpoint(&opts.sub_args, &backend),
         "propose" => cmd_propose(&opts.sub_args, &backend, stdin_bytes),
         "dispatch-report" => cmd_dispatch_report(&opts.sub_args, &backend),
+        "watch-bridge" => cmd_watch_bridge(&opts.sub_args, &backend, opts.timeout_ms),
         _ => Err(AgentOutcomeError::bad_args("未知子命令")),
     };
 
@@ -343,7 +373,7 @@ fn parse_global_options(args: &[String]) -> Result<GlobalOptions, AgentOutcomeEr
     })
 }
 
-fn connect_backend(opts: &GlobalOptions) -> Result<ResolvedBackend, AgentOutcomeError> {
+pub(super) fn connect_backend(opts: &GlobalOptions) -> Result<ResolvedBackend, AgentOutcomeError> {
     let timeout = Duration::from_millis(opts.timeout_ms);
     if let Some(ep_raw) = opts
         .endpoint
@@ -1305,4 +1335,165 @@ fn next_arg(args: &[String], idx: &mut usize, flag: &str) -> Result<String, Agen
         .clone();
     *idx += 2;
     Ok(val)
+}
+
+fn cmd_watch_bridge(
+    args: &[String],
+    backend: &ResolvedBackend,
+    timeout_ms: u64,
+) -> Result<Value, AgentOutcomeError> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+
+    let mut platform = "orca".to_owned();
+    let mut once = false;
+    let mut dry_run = false;
+    let mut max_events: usize = 10;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--platform" => platform = next_arg(args, &mut i, "--platform")?.to_ascii_lowercase(),
+            "--once" => {
+                once = true;
+                max_events = 1;
+                i += 1;
+            }
+            "--dry-run" => {
+                dry_run = true;
+                i += 1;
+            }
+            "--max-events" => {
+                let raw = next_arg(args, &mut i, "--max-events")?;
+                max_events = raw
+                    .parse::<usize>()
+                    .map_err(|_| AgentOutcomeError::bad_args("--max-events 必须为正整数"))?
+                    .max(1);
+            }
+            other => {
+                return Err(AgentOutcomeError::bad_args(format!(
+                    "watch-bridge 未知参数：{other}"
+                )));
+            }
+        }
+    }
+
+    let ep = backend.endpoint_str();
+    let addr = ep
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .to_owned();
+    if addr.is_empty() {
+        return Err(AgentOutcomeError::unavailable("服务端点地址无效"));
+    }
+
+    let mut stream = TcpStream::connect(&addr)
+        .map_err(|e| AgentOutcomeError::unavailable(format!("连接 SSE 流失败：{e}")))?;
+    let read_timeout = Duration::from_millis(timeout_ms.max(500));
+    let _ = stream.set_read_timeout(Some(read_timeout));
+    let root_header = backend
+        .workspace_target()
+        .map(|t| format!("X-Guanlan-Root-Key: {}\r\n", t.root_key))
+        .unwrap_or_default();
+    let req_text = format!(
+        "GET /api/v1/stream HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\n{root_header}Connection: close\r\n\r\n"
+    );
+    stream
+        .write_all(req_text.as_bytes())
+        .map_err(|e| AgentOutcomeError::unavailable(format!("发送 SSE 订阅请求失败：{e}")))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut header_line = String::new();
+    let mut in_body = false;
+    while !in_body {
+        header_line.clear();
+        let n = reader
+            .read_line(&mut header_line)
+            .map_err(|e| AgentOutcomeError::unavailable(format!("读取 SSE 响应头失败：{e}")))?;
+        if n == 0 {
+            return Err(AgentOutcomeError::unavailable("SSE 连接提前关闭"));
+        }
+        if header_line == "\r\n" || header_line == "\n" {
+            in_body = true;
+        }
+    }
+
+    let mut cur_event = String::new();
+    let mut cur_data = String::new();
+    let mut processed: Vec<Value> = Vec::new();
+    let mut recent_ids: std::collections::HashMap<String, std::time::Instant> =
+        std::collections::HashMap::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        let _ = n;
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            if cur_event == "dispatch.unblocked" && !cur_data.is_empty() {
+                if let Ok(payload) = serde_json::from_str::<Value>(&cur_data) {
+                    let evt_platform = payload
+                        .get("target_platform")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let dispatch_id = payload
+                        .get("dispatch_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let cooldown_ok = recent_ids
+                        .get(&dispatch_id)
+                        .map(|t| t.elapsed() >= Duration::from_secs(10))
+                        .unwrap_or(true);
+                    if !dispatch_id.is_empty() && evt_platform == platform && cooldown_ok {
+                        recent_ids.insert(dispatch_id.clone(), std::time::Instant::now());
+                        let clean_id = validate_identifier_segment("dispatch_id", &dispatch_id)
+                            .map_err(AgentOutcomeError::bad_args)?;
+                        let wake_resp = backend
+                            .call(McpHttpRequest {
+                                method: "POST",
+                                path: format!("/api/v1/dispatches/{clean_id}/wake"),
+                                body: Some(json!({ "dry_run": dry_run })),
+                            })
+                            .map_err(AgentOutcomeError::unavailable)?;
+                        processed.push(json!({
+                            "dispatch_id": clean_id,
+                            "target_platform": evt_platform,
+                            "wake_status": wake_resp.status,
+                            "wake": wake_resp.body,
+                        }));
+                        if once || processed.len() >= max_events {
+                            break;
+                        }
+                    }
+                }
+            }
+            cur_event.clear();
+            cur_data.clear();
+            continue;
+        }
+        if let Some(ev) = trimmed.strip_prefix("event:") {
+            cur_event = ev.trim().to_owned();
+        } else if let Some(dt) = trimmed.strip_prefix("data:") {
+            if !cur_data.is_empty() {
+                cur_data.push('\n');
+            }
+            cur_data.push_str(dt.trim_start());
+        }
+    }
+
+    Ok(json!({
+        "platform": platform,
+        "dry_run": dry_run,
+        "handled_count": processed.len(),
+        "events": processed,
+    }))
 }

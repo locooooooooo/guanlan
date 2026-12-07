@@ -6,10 +6,11 @@
 
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
-| 启动与窗口 | `main` 解析命令行、注册全局热键、装配 Tauri 命令、创建主窗口。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
-| 工作区运行时 | `DesktopRuntime::switch_to` 校验目录、复用或重启内嵌服务、处理 `ROOT_IN_USE`。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
+| 启动与窗口 | `main` 解析命令行与 `guanlan://open?...` 安全深链、单实例转发至存活桌面端、注册全局热键、装配 Tauri 命令、创建主窗口。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
+| 安全深链路由 | `parse_deep_link_arg` 校验 `guanlan://open` 白名单参数并经 `try_forward_deep_link_to_running_desktop` 转发至 `/api/v1/runtime/deep-link`。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs)、[`deep_link.rs`](../../native/crates/guanlan-service/src/deep_link.rs) |
+| 工作区运行时 | `DesktopRuntime::switch_to` 校验目录、复用或重启内嵌服务（附带 `deep_link_tx` 通道）、处理 `ROOT_IN_USE`。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
 | 配置 | `desktop.json`：最近工作区列表与呼出热键。 | [`guanlan-desktop/src/config.rs`](../../native/crates/guanlan-desktop/src/config.rs) |
-| 注入桥 | `build_init_script` 在页面脚本之前注入 `window.__GUANLAN_API__`、`window.__GUANLAN_BOOT__` 与 `SAVE_BRIDGE_JS`。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
+| 注入桥 | `build_init_script` 在页面脚本之前注入 `window.__GUANLAN_API__`、`window.__GUANLAN_BOOT__`、`window.__GUANLAN_INITIAL_DEEP_LINK__` 与 `SAVE_BRIDGE_JS`。 | [`guanlan-desktop/src/main.rs`](../../native/crates/guanlan-desktop/src/main.rs) |
 | 原生系统操作 | 资源管理器定位、默认程序打开、剪贴板、外部文件导入。 | [`guanlan-desktop/src/system_bridge.rs`](../../native/crates/guanlan-desktop/src/system_bridge.rs) |
 | 原生对话框 | Windows 上直接调 COM `IFileOpenDialog` 选文件夹与文件。 | [`guanlan-desktop/src/folder_picker.rs`](../../native/crates/guanlan-desktop/src/folder_picker.rs) |
 | 资源管理器 | 两种安装包都提供文件的「打开方式」候选项与「使用观澜打开」菜单。NSIS 还注册文件夹菜单。 | [NSIS 钩子](../../native/crates/guanlan-desktop/installer/windows-context-menu.nsh)、[MSI 注册项](../../native/crates/guanlan-desktop/installer/windows-file-associations.wxs) |
@@ -20,7 +21,7 @@
 
 ### 启动
 
-1. 单独传入 `--register-context-menu` 或 `--unregister-context-menu` 时注册或移除当前用户的文件夹菜单并退出。传入文件时转入单文件阅读窗口。
+1. 单独传入 `--register-context-menu` 或 `--unregister-context-menu` 时注册或移除当前用户的文件夹菜单与 `HKCU\Software\Classes\guanlan` 深链协议并退出；传入 `--deep-link <url>` 或裸 `guanlan://...` 时先过白名单解析与路径穿越拦截，合法时若已有存活桌面实例则携 `X-Guanlan-Runtime-Secret` 转发至 `/api/v1/runtime/deep-link` 并直接退出，冷启动时仅在 `desktop.json` / `projects.json` 已托管列表中匹配 `root_key`（绝不扫描陌生盘符）；传入文件时转入单文件阅读窗口。
 2. `default_config_path` 定位 `desktop.json`：`GUANLAN_DESKTOP_CONFIG` 显式指定，否则 `%LOCALAPPDATA%\Guanlan\desktop.json`。
 3. 解析启动工作区，优先级是：命令行目录（`--open`、`--workspace`、`--root` 或位置参数）> `GUANLAN_WORKSPACE_ROOT` > `desktop.json` 里仍然存在的 `lastRoot`。都没有就是**零配置首启**，由前端渲染引导，没有任何硬编码的默认目录。
 4. 注册全局热键，默认 `alt+k`（`DEFAULT_HOTKEY`），`desktop.json` 的 `hotkey` 可覆盖。配置非法时回退默认并告警；注册失败只告警，不阻断启动。
@@ -54,12 +55,13 @@
 | --- | --- |
 | `window.__GUANLAN_API__` | API 基址，前端据此把请求发到内嵌服务的随机端口 |
 | `window.__GUANLAN_BOOT__` | 初始的 `DesktopSessionState` |
+| `window.__GUANLAN_INITIAL_DEEP_LINK__` | 经白名单校验后的冷启动 `GuanlanDeepLink` 只读导航意图（无时为 `null`） |
 | `window.__GUANLAN_SAVE_FILE__` | 保存回写，转 `save_workspace_file` 命令 |
 | `window.__GUANLAN_WORKSPACE_BRIDGE__` | `getState`、`pickFolder`、`switchWorkspace`、`removeRecentWorkspace` |
 | `window.__GUANLAN_SYSTEM_BRIDGE__` | `pickExternalFiles`、`revealInExplorer`、`openWithDefaultApp`、`writeClipboardText`、`resolveWorkspacePath`、`importExternalFiles` |
 | `window.__GUANLAN_UPDATE_BRIDGE__` | `check`、`install`，对应下面的检查与安装更新命令 |
 
-壳还通过 `window.eval` 向页面派发三个自定义事件：`guanlan:native-drag-drop`（原生拖放）、`guanlan:global-shortcut`（全局热键）与 `guanlan:update-progress`（下载进度：`phase`、`downloaded`、`total`）。
+壳还通过 `window.eval` 向页面派发四个自定义事件：`guanlan:native-drag-drop`（原生拖放）、`guanlan:global-shortcut`（全局热键）、`guanlan:update-progress`（下载进度：`phase`、`downloaded`、`total`）与 `guanlan:deep-link`（单实例转发到达的安全只读深链）。
 
 ### Tauri 命令
 
@@ -85,6 +87,8 @@ cd native
 cargo test --locked -p guanlan-desktop
 cargo test --locked -p guanlan-desktop -- save_workspace_file_tests
 cargo test --locked -p guanlan-desktop -- desktop_runtime_switches desktop_import_external_files
+cargo test --locked -p guanlan-desktop -- ma12_deep_link_cli_parser_and_protocol_registry_commands
+cargo test --locked -p guanlan-service --test ma12_deep_link
 cd .. && node scripts/build-windows-installer.mjs --check-only
 ```
 

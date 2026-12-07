@@ -22,12 +22,16 @@ use guanlan_core::error::GuanlanError;
 const ADAPTER_CACHE_TTL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
+const WAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const WAKE_COOLDOWN: Duration = Duration::from_secs(10);
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 const MAX_SLUG_TOTAL_LEN: usize = 48;
 
 type AdapterCacheEntry = (Instant, Vec<DispatchAdapterInfo>);
 
 static ADAPTER_CACHE: OnceLock<Mutex<Option<AdapterCacheEntry>>> = OnceLock::new();
+static WAKE_COOLDOWN_LOCK: OnceLock<Mutex<std::collections::HashMap<String, Instant>>> =
+    OnceLock::new();
 
 /// 单个本地分发展开适配器探测信息（`GET /api/v1/dispatch/adapters` 列表项）。
 #[derive(Debug, Clone, Serialize)]
@@ -609,6 +613,195 @@ fn resolve_executable(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// `POST /api/v1/dispatches/{dispatch_id}/wake` 请求体。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WakeDispatchRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// 唤醒挂起终端的执行回执。
+#[derive(Debug, Clone, Serialize)]
+pub struct WakeDispatchOutcome {
+    pub ok: bool,
+    pub delivered: bool,
+    pub idempotent_skipped: bool,
+    pub dry_run: bool,
+    pub adapter: String,
+    pub dispatch_id: String,
+    pub detail: String,
+    pub fallback_prompt: String,
+}
+
+/// 尝试获取同一 `dispatch_id` 在 10 秒窗口内的外部唤醒幂等令牌。
+pub fn try_acquire_wake_cooldown(dispatch_id: &str) -> bool {
+    let lock = WAKE_COOLDOWN_LOCK.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let Ok(mut guard) = lock.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    if let Some(prev) = guard.get(dispatch_id) {
+        if now.saturating_duration_since(*prev) < WAKE_COOLDOWN {
+            return false;
+        }
+    }
+    guard.insert(dispatch_id.to_owned(), now);
+    true
+}
+
+/// 经参数化 `orca` CLI（无 shell、5 秒硬超时）向已解锁挂起终端发送恢复短令；离线或不可用时诚实返回回退短令。
+pub fn wake_orca_session(
+    dispatch_id: &str,
+    worktree_path: Option<&str>,
+    session_id: Option<&str>,
+    dry_run: bool,
+) -> WakeDispatchOutcome {
+    let fallback_prompt = crate::unblock_engine::build_recovery_prompt(dispatch_id);
+    if !dry_run && !try_acquire_wake_cooldown(dispatch_id) {
+        return WakeDispatchOutcome {
+            ok: true,
+            delivered: false,
+            idempotent_skipped: true,
+            dry_run,
+            adapter: "orca".to_owned(),
+            dispatch_id: dispatch_id.to_owned(),
+            detail: "同一任务单在 10 秒冷却期内已投递过唤醒指令，本次幂等跳过".to_owned(),
+            fallback_prompt,
+        };
+    }
+
+    let mut args = vec!["session".to_owned(), "send".to_owned()];
+    if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--session".to_owned());
+        args.push(sid.to_owned());
+    }
+    if let Some(wt) = worktree_path.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--worktree".to_owned());
+        args.push(wt.to_owned());
+    }
+    args.push("--prompt".to_owned());
+    args.push(fallback_prompt.clone());
+
+    if dry_run {
+        return WakeDispatchOutcome {
+            ok: true,
+            delivered: false,
+            idempotent_skipped: false,
+            dry_run: true,
+            adapter: "orca".to_owned(),
+            dispatch_id: dispatch_id.to_owned(),
+            detail: format!("dry_run 预览将调用 orca {}", args.join(" ")),
+            fallback_prompt,
+        };
+    }
+
+    let Some(orca_exe) = resolve_executable("orca") else {
+        return WakeDispatchOutcome {
+            ok: false,
+            delivered: false,
+            idempotent_skipped: false,
+            dry_run: false,
+            adapter: "orca".to_owned(),
+            dispatch_id: dispatch_id.to_owned(),
+            detail: "本机未检测到 orca CLI，请复制恢复短令手动注入对应终端".to_owned(),
+            fallback_prompt,
+        };
+    };
+
+    let mut cmd = Command::new(&orca_exe);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(wt) = worktree_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+    {
+        cmd.current_dir(wt);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => {
+            return WakeDispatchOutcome {
+                ok: false,
+                delivered: false,
+                idempotent_skipped: false,
+                dry_run: false,
+                adapter: "orca".to_owned(),
+                dispatch_id: dispatch_id.to_owned(),
+                detail: format!("启动 orca 唤醒进程失败：{err}"),
+                fallback_prompt,
+            };
+        }
+    };
+
+    let deadline = Instant::now() + WAKE_TIMEOUT;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => break None,
+        }
+    };
+
+    let stdout_raw = read_capped(child.stdout.take());
+    let stderr_raw = read_capped(child.stderr.take());
+    let stdout = String::from_utf8_lossy(&stdout_raw).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&stderr_raw).trim().to_owned();
+
+    if timed_out {
+        return WakeDispatchOutcome {
+            ok: false,
+            delivered: false,
+            idempotent_skipped: false,
+            dry_run: false,
+            adapter: "orca".to_owned(),
+            dispatch_id: dispatch_id.to_owned(),
+            detail: "orca 唤醒命令执行超过 5 秒超时".to_owned(),
+            fallback_prompt,
+        };
+    }
+
+    let ok = status.is_some_and(|s| s.success());
+    let detail = if ok {
+        if stdout.is_empty() {
+            format!("已向 Orca 终端投递 {dispatch_id} 恢复短令")
+        } else {
+            stdout
+        }
+    } else if stderr.is_empty() {
+        "Orca 终端当前不可注入（离线或会话已关闭），请复制恢复短令".to_owned()
+    } else {
+        format!("Orca 唤醒返回错误：{stderr}")
+    };
+
+    WakeDispatchOutcome {
+        ok,
+        delivered: ok,
+        idempotent_skipped: false,
+        dry_run: false,
+        adapter: "orca".to_owned(),
+        dispatch_id: dispatch_id.to_owned(),
+        detail,
+        fallback_prompt,
+    }
 }
 
 fn read_capped<R: Read>(reader: Option<R>) -> Vec<u8> {

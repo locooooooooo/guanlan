@@ -70,7 +70,7 @@
 
 ### 协同任务单状态机（`dispatches`）
 
-任务单状态流转为：`issued` → `in_progress | suspended_hitl | ready_for_review | cancelled`；`in_progress` → `suspended_hitl | ready_for_review | cancelled`；`suspended_hitl` → `in_progress | ready_for_review | cancelled`；`ready_for_review` → `accepted | in_progress | cancelled`；`accepted` 与 `cancelled` 为终态。绑定了 `initiative_id` 时进入 `in_progress` 同步把专项 `Generate` 槽位推为 `running`，上报 `suspended_hitl` 自动写入 `SUSPENDED_HITL` checkpoint。失联态 `is_stalled` 按纯查询从 `last_heartbeat_at_ms` 与 `DEFAULT_ORPHAN_STALL_SECS`（1800s）派生，不写库；`report_dispatch_result` 通过主库只读对账标记 `in_main_worktree` 与双重上下文漂移（`stale_read` / `concurrent_update`）。
+任务单状态流转为：`issued` → `in_progress | suspended_hitl | ready_for_review | cancelled`；`in_progress` → `in_progress（心跳续期）| suspended_hitl | ready_for_review | cancelled`；`suspended_hitl` → `in_progress | ready_for_review | cancelled`；`ready_for_review` → `accepted | in_progress | cancelled`；`accepted` 与 `cancelled` 为终态。绑定了 `initiative_id` 时进入 `in_progress` 同步把专项 `Generate` 槽位推为 `running`，上报 `suspended_hitl` 自动写入 `SUSPENDED_HITL` checkpoint。失联态 `is_stalled` 按纯查询从 `last_heartbeat_at_ms` 与 `DEFAULT_ORPHAN_STALL_SECS`（1800s）派生，不写库；`report_dispatch_result` 通过主库只读对账标记 `in_main_worktree` 与双重上下文漂移（`stale_read` / `concurrent_update`）。每次拍板写回成功后，写线程调用 `count_pending_blockers_for_dispatch_conn`（兼容 `statement_id` 跨版本自动映射稳定 `decision_id`）并在关联 P0/P1 清零（`can_schedule_unblock`）且过防抖静默窗后触发唯一 `dispatch.unblocked` 通知。
 
 ### 恢复上下文
 
@@ -105,6 +105,7 @@ cargo test --locked -p guanlan-core --lib -- state_machine_first_scan state_mach
 cargo test --locked -p guanlan-service --lib -- http::longtask_tests
 cargo test --locked -p guanlan-service --test v03_l4a_and_decisions_ssot
 cargo test --locked -p guanlan-service --test ma09_stray_cleanup
+cargo test --locked -p guanlan-service --test ma10_unblock_and_bridge
 ```
 
 `stage_from_path` 的关键词表与前端并非逐字镜像，两边有意保留的分歧登记在 `stage-vectors.json` 里；`stage_from_path_keeps_registered_divergences` 守着这些分歧不被无意抹平。

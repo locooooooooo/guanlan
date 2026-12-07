@@ -51,6 +51,12 @@
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\GuanlanOpen" "" "用观澜打开此文件夹"
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\GuanlanOpen" "Icon" "$INSTDIR\guanlan-desktop.exe,0"
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\GuanlanOpen\command" "" '"$INSTDIR\guanlan-desktop.exe" --open "%V"'
+
+  ; 3) guanlan:// 安全深链协议注册
+  WriteRegStr HKCU "Software\Classes\guanlan" "" "URL:Guanlan Protocol"
+  WriteRegStr HKCU "Software\Classes\guanlan" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\guanlan\DefaultIcon" "" '${GuanlanFileIcon}'
+  WriteRegStr HKCU "Software\Classes\guanlan\shell\open\command" "" '"$INSTDIR\guanlan-desktop.exe" --deep-link "%1"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
@@ -59,5 +65,6 @@
   DeleteRegKey HKCU "Software\Classes\Guanlan.Document"
   DeleteRegKey HKCU "Software\Classes\Directory\shell\GuanlanOpen"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\GuanlanOpen"
+  DeleteRegKey HKCU "Software\Classes\guanlan"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

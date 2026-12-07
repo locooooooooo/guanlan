@@ -662,3 +662,51 @@ pub fn sync_dispatch_from_suspended_checkpoint(
         .map_err(internal_sql)?;
     Ok(())
 }
+
+/// 列出当前工作区全部处于 `suspended_hitl` 状态的任务单及其当前关联未决 P0/P1 阻塞计数
+pub fn list_suspended_dispatches_with_blockers(
+    writer: &Writer,
+) -> Result<Vec<(DispatchSummary, i64)>, GuanlanError> {
+    let has_dispatches = writer
+        .conn()
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dispatches' LIMIT 1",
+            [],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(internal_sql)?
+        .unwrap_or(false);
+    if !has_dispatches {
+        return Ok(Vec::new());
+    }
+    let workspace_id = writer.workspace()?.workspace_id;
+    let now_ms = now_epoch_ms();
+    let mut stmt = writer
+        .conn()
+        .prepare(
+            "SELECT * FROM dispatches
+             WHERE workspace_id = ? AND status = 'suspended_hitl'
+             ORDER BY updated_at_ms DESC",
+        )
+        .map_err(internal_sql)?;
+    let rows = stmt
+        .query_map([workspace_id.as_str()], |row| {
+            dispatch_summary_from_row(row, now_ms)
+        })
+        .map_err(internal_sql)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(internal_sql)?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for d in rows {
+        let blockers = crate::query::count_pending_blockers_for_dispatch_conn(
+            writer.conn(),
+            &workspace_id,
+            d.initiative_id.as_deref(),
+            &d.decision_ids,
+        )?;
+        out.push((d, blockers));
+    }
+    Ok(out)
+}

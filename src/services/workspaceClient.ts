@@ -68,6 +68,7 @@ import type {
   TrashFileRequest,
   UpdateStoragePolicyResponse,
   WorkspaceStatusResponse,
+  WakeDispatchResponse,
 } from './apiTypes';
 import type {
   ContentRole,
@@ -1017,7 +1018,12 @@ export interface WorkspaceSummary {
 export type WorkspaceSource = 'real' | 'error';
 
 export interface WorkspaceChangeNotice {
-  type: 'hello' | 'workspace-change' | 'dispatch.updated';
+  type:
+    | 'hello'
+    | 'workspace-change'
+    | 'dispatch.updated'
+    | 'decision.resolved'
+    | 'dispatch.unblocked';
   generation?: number;
   index_generation?: number;
   newEvents?: number;
@@ -1028,6 +1034,15 @@ export interface WorkspaceChangeNotice {
   watching?: boolean;
   paths?: string[];
   kinds?: string[];
+  dispatch_id?: string;
+  statement_id?: string;
+  decision_id?: string;
+  initiative_id?: string | null;
+  target_platform?: string | null;
+  session_id?: string | null;
+  worktree_path?: string | null;
+  branch?: string | null;
+  recovery_prompt?: string | null;
 }
 
 /**
@@ -1065,6 +1080,8 @@ export function subscribeWorkspaceStream(
   source.addEventListener('hello', handleMessage as EventListener);
   source.addEventListener('workspace-change', handleMessage as EventListener);
   source.addEventListener('dispatch.updated', handleMessage as EventListener);
+  source.addEventListener('decision.resolved', handleMessage as EventListener);
+  source.addEventListener('dispatch.unblocked', handleMessage as EventListener);
   source.onmessage = handleMessage;
   return () => {
     source.removeEventListener('open', handleOpen);
@@ -1072,6 +1089,8 @@ export function subscribeWorkspaceStream(
     source.removeEventListener('hello', handleMessage as EventListener);
     source.removeEventListener('workspace-change', handleMessage as EventListener);
     source.removeEventListener('dispatch.updated', handleMessage as EventListener);
+    source.removeEventListener('decision.resolved', handleMessage as EventListener);
+    source.removeEventListener('dispatch.unblocked', handleMessage as EventListener);
     source.close();
   };
 }
@@ -1190,6 +1209,16 @@ export async function postMcpHostConfig(
   body: McpHostConfigRequest
 ): Promise<ApiResult<McpHostConfigResponse>> {
   return toResult<McpHostConfigResponse>(await requestJsonPost('/api/v1/mcp/host-config', body));
+}
+
+/** 触发 Orca 挂起终端唤醒桥（离线时诚实返回 fallback_prompt） */
+export async function postWakeDispatch(
+  dispatchId: string,
+  body: { dry_run?: boolean } = {}
+): Promise<ApiResult<WakeDispatchResponse>> {
+  return toResult<WakeDispatchResponse>(
+    await requestJsonPost(`/api/v1/dispatches/${encodeURIComponent(dispatchId)}/wake`, body)
+  );
 }
 
 /** 拉取批阅看板（五态精简版 + 失联/无回执 unknown 诚实诊断） */

@@ -1,0 +1,12 @@
+{
+  "name": "@guanlan/orca-plugin",
+  "version": "1.2.4",
+  "private": true,
+  "type": "module",
+  "description": "观澜极简只读 Orca 状态栏角标与 guanlan:// 安全深链跳转插件（MA-12）",
+  "main": "./src/index.ts",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
+}
