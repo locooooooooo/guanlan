@@ -82,6 +82,14 @@ pub struct CachedPdfRow {
     pub plain_text: String,
 }
 
+/// 文件最新版本里身份识别与版本规划用得到的字段，见 [`Writer::latest_revision_heads`]。
+#[derive(Debug, Clone)]
+pub struct LatestRevisionHead {
+    pub revision_id: String,
+    pub seq: i64,
+    pub content_hash: String,
+}
+
 /// 抽取规则版本（`WorkspaceStore.ts:131`）：规则升级时重建派生索引并记录。
 ///
 /// 本次落地**沿用既有版本号**：升版本会触发全量重派生（删边 + 重抽），
@@ -1007,6 +1015,73 @@ impl Writer {
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
         Ok(rows)
+    }
+
+    /// 全部文件行，按 `file_id` 取。整表读一次，替代逐个 [`Writer::get_file`]。
+    pub fn all_file_rows(&self) -> Result<HashMap<String, FileRow>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM files")
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map([], |row| -> rusqlite::Result<(String, FileRow)> {
+                Ok((row.get("file_id")?, file_row(row)?))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        Ok(HashMap::from_iter(rows))
+    }
+
+    /// 每个文件的最新版本头，按 `file_id` 取。单条 GROUP BY 替代逐个
+    /// [`Writer::latest_revision`]，取的是同一行（`seq` 非空，最大的就是最新的）。
+    pub fn latest_revision_heads(
+        &self,
+    ) -> Result<HashMap<String, LatestRevisionHead>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.file_id, r.revision_id, r.seq, r.content_hash
+                 FROM revisions r
+                 JOIN (SELECT file_id, MAX(seq) AS max_seq FROM revisions GROUP BY file_id) m
+                   ON m.file_id = r.file_id AND m.max_seq = r.seq",
+            )
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    LatestRevisionHead {
+                        revision_id: row.get(1)?,
+                        seq: row.get(2)?,
+                        content_hash: row.get(3)?,
+                    },
+                ))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        Ok(HashMap::from_iter(rows))
+    }
+
+    /// 工作区的路径别名，`path` → `file_id`。整表读一次，替代逐个
+    /// [`Writer::resolve_file_by_alias`] 里的别名查询。
+    pub fn path_aliases_of(
+        &self,
+        workspace_id: &str,
+    ) -> Result<HashMap<String, String>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, file_id FROM path_aliases WHERE workspace_id = ?")
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map(params![workspace_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        Ok(HashMap::from_iter(rows))
     }
 
     /// 身份恢复候选（missing / trashed 行；由 SQL 侧过滤替代全表 FileRow 反序列化）
