@@ -103,7 +103,10 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
 
       <AgentContextDrawer
         isOpen={isContextDrawerOpen}
-        onClose={() => setIsContextDrawerOpen(false)}
+        onClose={() => {
+          setIsContextDrawerOpen(false);
+          ctx.setDispatchDraft(null);
+        }}
         pointers={contextPointers}
         onRemovePointer={(idx) =>
           setContextPointers((prev) => prev.filter((_, i) => i !== idx))
@@ -126,6 +129,9 @@ export function AppModalsStack({ ctx }: { ctx: WorkspaceStoreCtx }) {
         decisionChangeNote={decisionChangeNote}
         onCopyHandoff={ctx.handleCopyHandoff}
         onApplyPreset={ctx.handleApplyContextPreset}
+        initialDispatchDraft={ctx.dispatchDraft}
+        activeDispatches={ctx.dispatches}
+        onDispatchesChanged={() => void ctx.refreshDispatches()}
       />
 
       <ReviewBoardDrawer

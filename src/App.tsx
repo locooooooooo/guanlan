@@ -94,7 +94,9 @@ function AppContent() {
         searchHits={searchHits}
         searchHitsTruncated={searchHitsTruncated}
         onSelectSearchHit={handleSelectSearchHit}
-        unreadFilesCount={unreadFilesCount}        contextBasketCount={contextPointers.length}
+        unreadFilesCount={unreadFilesCount}
+        contextBasketCount={contextPointers.length}
+        activeDispatchCount={ctx.activeDispatchesCount}
         eventCount={workspaceSummary?.counts.events || 0}
         decisions={decisions}
         decisionsUnresolvedTotal={ctx.decisionsUnresolvedTotal}

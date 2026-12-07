@@ -41,6 +41,7 @@ import {
   extractSvgTextNodes,
   folderOfRelativePath,
   startIndexJob,
+  fetchDispatches,
   fetchRevisionProposals,
   fetchRevisionProposalContent,
   fetchReviewBoard,
@@ -77,6 +78,7 @@ import {
   type WorkspaceStatusResponse,
 } from '../services/workspaceClient';
 import type {
+  DispatchSummaryDto,
   OrphanRepairAction,
   ReviewBoardDraftBrief,
   ReviewBoardPendingStatement,
@@ -649,6 +651,13 @@ export function useWorkspaceStore() {
   const [silentMergingEvents, setSilentMergingEvents] = useState<boolean>(false);
   const [decisionRadarSignal, setDecisionRadarSignal] = useState<number>(0);
   const [contextPointers, setContextPointers] = useState<EvidencePointer[]>([]);
+  const [dispatches, setDispatches] = useState<DispatchSummaryDto[]>([]);
+  const [dispatchDraft, setDispatchDraft] = useState<{
+    title?: string;
+    decisionId?: string;
+    initiativeId?: string;
+    goalSummary?: string;
+  } | null>(null);
   const [handbackRecord, setHandbackRecord] = useState<HandbackRecord | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
@@ -951,7 +960,10 @@ export function useWorkspaceStore() {
       ]);
       if (cancelled) return;
       void (async () => {
-        const proposals = await fetchRevisionProposals({ status: 'proposed', limit: 100 });
+        const [proposals, dispRes] = await Promise.all([
+          fetchRevisionProposals({ status: 'proposed', limit: 100 }),
+          fetchDispatches({ limit: 50 }),
+        ]);
         if (cancelled) return;
         setAgentDraftFileIds(
           proposals.ok
@@ -961,6 +973,7 @@ export function useWorkspaceStore() {
         setAgentDraftAtByFileId(
           proposals.ok ? draftTimestampIndex(proposals.data.items) : new Map()
         );
+        setDispatches(dispRes.ok ? dispRes.data.items : []);
       })();
       if (!boot.ok || !boot.data) {
         if (switchingWorkspaceRef.current) return;
@@ -1674,6 +1687,20 @@ export function useWorkspaceStore() {
     });
   }, []);
 
+  const refreshDispatches = useCallback(async () => {
+    if (!hasActiveBackend) return;
+    const res = await fetchDispatches({ limit: 50 });
+    if (res.ok) setDispatches(res.data.items);
+  }, [hasActiveBackend]);
+
+  const activeDispatchesCount = useMemo(
+    () =>
+      dispatches.filter((d) =>
+        ['issued', 'in_progress', 'suspended_hitl', 'ready_for_review'].includes(d.status)
+      ).length,
+    [dispatches]
+  );
+
   const openContextDrawer = useCallback(() => {
     if (presetPointers.length > 0) handleMountPointers(presetPointers);
     setIsContextDrawerOpen(true);
@@ -1757,8 +1784,15 @@ export function useWorkspaceStore() {
   useEffect(() => {
     if (!hasActiveBackend || switchingWorkspace) return;
     return subscribeWorkspaceStream((notice) => {
+      if (notice.type === 'dispatch.updated') {
+        void refreshDispatches();
+        return;
+      }
       if (notice.type !== 'workspace-change') return;
       const kinds = notice.kinds ?? [];
+      if (kinds.includes('dispatch')) {
+        void refreshDispatches();
+      }
       if (
         kinds.includes('watcher') &&
         ((notice.newEvents ?? 0) > 0 || (notice.newRevisions ?? 0) > 0)
@@ -3503,6 +3537,8 @@ export function useWorkspaceStore() {
     setIsMobileRightOpen(false);
     setLibraryInspectorOpen(false);
     setContextPointers([]);
+    setDispatches([]);
+    setDispatchDraft(null);
     setProposalToast(null);
     setProposalAdopting(false);
     setProposalRejecting(false);
@@ -4929,6 +4965,7 @@ export function useWorkspaceStore() {
     palette, isPaletteOpen, closePalette,
     handlePaletteOpenFile, handlePaletteLocate, handlePaletteAddToBasket, handlePaletteAction,
     unreadFilesCount, contextPointers, setContextPointers,
+    dispatches, activeDispatchesCount, refreshDispatches, dispatchDraft, setDispatchDraft,
     searchHits, searchHitsTruncated: searchResult.truncated, recentItems, activeFile, packageList, activePackage,
     stateOverviewIndex, activeInitiative, agentContextPreset, presetPointers, recommendedMounts,
     focusedContextFileId: focusedContextTarget.fileId,

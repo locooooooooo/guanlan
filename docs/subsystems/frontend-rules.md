@@ -14,6 +14,7 @@
 | 密钥脱敏 | `isSensitiveSecretPath`、`sanitizeContextText`，[`contextSanitizer.ts`](../../src/utils/contextSanitizer.ts) | `is_sensitive_secret_path`、`sanitize_context_text`，[`context.rs`](../../native/crates/guanlan-core/src/application/context.rs) | 没有对拍。两套独立实现的敏感路径清单与密钥片段规则。新增一种密钥形态要两侧都加。 |
 | 全文检索 | `searchWorkspace`，[`guanlanEngine.ts`](../../src/utils/guanlanEngine.ts) | `search_index.rs` 与 `search_tokens.rs` | 独立实现，口径本就不同：前端是本地二元分词，服务端是混合倒排索引。 |
 | 响应 DTO | `apiTypes.ts` | `dto.rs` | 手工镜像，见[查询接口](query-api.md)。 |
+| 分支清洗与模板护栏 | `sanitizeBranchSlug`、`parseCustomLaunchTemplateJson`，[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) | `sanitize_branch_slug`、`expand_launch_args`，[`dispatch_adapters.rs`](../../native/crates/guanlan-service/src/dispatch_adapters.rs) | 双边各自单测覆盖（`dispatchBrief.test.ts` 与 `ma07_dispatch_launch.rs`），均限制 ASCII `[a-z0-9/-]` 上限 48 字符并拒绝壳解释器。 |
 | 身份公式 | 旧 Node 的 `rootKeyOf`（[`server/WorkspaceStore.ts`](../../server/WorkspaceStore.ts)）与 `stableFileId`、`revisionIdOf`（[`server/reconcile.ts`](../../server/reconcile.ts)） | `root_key_of`、`stable_file_id`、`revision_id_of`，[`domain/mod.rs`](../../native/crates/guanlan-core/src/domain/mod.rs) | `scripts/parity-reconcile.ts` 逐表对拍，加 `identity-vectors.json`，见[旧 Node 管线与对拍](legacy-node-pipeline.md)。 |
 
 ## 各条规则的要点
@@ -93,7 +94,7 @@
 
 ## 约束
 
-- **纯函数模块不得导入 `.css` 或 React。** `stateProjection.ts`、`decisionBlocks.ts`、`multimodalDiff.ts`、`chronosDigest.ts`、`contextBudget.ts` 都要在 node 测试里直接可导入。
+- **纯函数模块不得导入 `.css` 或 React。** `stateProjection.ts`、`decisionBlocks.ts`、`multimodalDiff.ts`、`chronosDigest.ts`、`contextBudget.ts`、`dispatchBrief.ts` 都要在 node 测试里直接可导入。
 - **对 `apiTypes.ts` 只做类型导入**，编译期擦除，避免与 services 层形成运行时回环。
 - **`contextSanitizer.ts` 绝不读取 `process.env` 或任何宿主环境变量**，只做确定性的文本与路径检测。
 - **改镜像规则时，同一改动里两侧一起改**，并在提交说明里写明另一侧改了什么。

@@ -1017,7 +1017,7 @@ export interface WorkspaceSummary {
 export type WorkspaceSource = 'real' | 'error';
 
 export interface WorkspaceChangeNotice {
-  type: 'hello' | 'workspace-change';
+  type: 'hello' | 'workspace-change' | 'dispatch.updated';
   generation?: number;
   index_generation?: number;
   newEvents?: number;
@@ -1064,12 +1064,14 @@ export function subscribeWorkspaceStream(
   source.addEventListener('error', handleError);
   source.addEventListener('hello', handleMessage as EventListener);
   source.addEventListener('workspace-change', handleMessage as EventListener);
+  source.addEventListener('dispatch.updated', handleMessage as EventListener);
   source.onmessage = handleMessage;
   return () => {
     source.removeEventListener('open', handleOpen);
     source.removeEventListener('error', handleError);
     source.removeEventListener('hello', handleMessage as EventListener);
     source.removeEventListener('workspace-change', handleMessage as EventListener);
+    source.removeEventListener('dispatch.updated', handleMessage as EventListener);
     source.close();
   };
 }
@@ -1965,6 +1967,94 @@ export async function postBatchReadingState(
 ): Promise<ApiResult<import('./apiTypes').ReadingStateBatchResponseDto>> {
   return toResult<import('./apiTypes').ReadingStateBatchResponseDto>(
     await requestJsonPost('/api/v1/reading-state/batch', req)
+  );
+}
+
+export async function fetchDispatches(
+  opts: {
+    status?: import('./apiTypes').DispatchStatus | string;
+    initiativeId?: string;
+    limit?: number;
+  } = {},
+  signal?: AbortSignal
+): Promise<ApiResult<import('./apiTypes').DispatchesListResponse>> {
+  const qs = new URLSearchParams();
+  if (opts.status) qs.set('status', opts.status);
+  if (opts.initiativeId) qs.set('initiative_id', opts.initiativeId);
+  if (opts.limit && opts.limit > 0) qs.set('limit', String(Math.floor(opts.limit)));
+  const suffix = qs.toString();
+  return toResult<import('./apiTypes').DispatchesListResponse>(
+    await requestJson(`/api/v1/dispatches${suffix ? `?${suffix}` : ''}`, signal)
+  );
+}
+
+export async function fetchDispatchDetail(
+  dispatchId: string,
+  signal?: AbortSignal
+): Promise<ApiResult<import('./apiTypes').DispatchDetailResponse>> {
+  return toResult<import('./apiTypes').DispatchDetailResponse>(
+    await requestJson(`/api/v1/dispatches/${encodeURIComponent(dispatchId)}`, signal)
+  );
+}
+
+export async function postCreateDispatch(
+  req: import('./apiTypes').CreateDispatchRequest
+): Promise<ApiResult<import('./apiTypes').DispatchMutationResponse>> {
+  return toResult<import('./apiTypes').DispatchMutationResponse>(
+    await requestJsonPost('/api/v1/dispatches', req)
+  );
+}
+
+export async function postTransitionDispatch(
+  dispatchId: string,
+  req: import('./apiTypes').TransitionDispatchRequest
+): Promise<ApiResult<import('./apiTypes').DispatchMutationResponse>> {
+  return toResult<import('./apiTypes').DispatchMutationResponse>(
+    await requestJsonPost(`/api/v1/dispatches/${encodeURIComponent(dispatchId)}/transition`, req)
+  );
+}
+
+export async function postReportDispatch(
+  dispatchId: string,
+  req: import('./apiTypes').ReportDispatchRequest
+): Promise<ApiResult<import('./apiTypes').DispatchMutationResponse>> {
+  return toResult<import('./apiTypes').DispatchMutationResponse>(
+    await requestJsonPost(`/api/v1/dispatches/${encodeURIComponent(dispatchId)}/report`, req)
+  );
+}
+
+export async function fetchDispatchAdapters(
+  refresh = false,
+  signal?: AbortSignal
+): Promise<ApiResult<import('./apiTypes').DispatchAdaptersResponse>> {
+  const suffix = refresh ? '?refresh=1' : '';
+  return toResult<import('./apiTypes').DispatchAdaptersResponse>(
+    await requestJson(`/api/v1/dispatch/adapters${suffix}`, signal)
+  );
+}
+
+export async function postLaunchDispatch(
+  dispatchId: string,
+  req: import('./apiTypes').LaunchDispatchRequest
+): Promise<ApiResult<import('./apiTypes').LaunchDispatchResponse>> {
+  return toResult<import('./apiTypes').LaunchDispatchResponse>(
+    await requestJsonPost(`/api/v1/dispatches/${encodeURIComponent(dispatchId)}/launch`, req)
+  );
+}
+
+export async function fetchWorkspaceConstitution(
+  signal?: AbortSignal
+): Promise<ApiResult<import('./apiTypes').WorkspaceConstitutionResponse>> {
+  return toResult<import('./apiTypes').WorkspaceConstitutionResponse>(
+    await requestJson('/api/v1/workspace/constitution', signal)
+  );
+}
+
+export async function postInstallSkill(
+  req: import('./apiTypes').InstallSkillRequest
+): Promise<ApiResult<import('./apiTypes').InstallSkillResponse>> {
+  return toResult<import('./apiTypes').InstallSkillResponse>(
+    await requestJsonPost('/api/v1/mcp/install-skill', req)
   );
 }
 

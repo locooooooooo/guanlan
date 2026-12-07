@@ -19,6 +19,10 @@ import type { WorkspaceConfig } from '../../types/guanlan';
 import { APP_BUILD_INFO, formatBuildTimestamp } from '../../utils/appBuildInfo';
 import { compactHomePath } from '../../utils/displayPath';
 import { copyTextWithDesktopFallback } from '../../services/desktopBridge';
+import {
+  CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY,
+  parseCustomLaunchTemplateJson,
+} from '../../utils/dispatchBrief';
 import { BRAND_NAME, BRAND_NAME_EN, BRAND_SLOGAN, BRAND_SLOGAN_NOTE } from '../../utils/brandIdentity';
 import { BrandMark } from '../BrandMark';
 import {
@@ -97,6 +101,18 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const [rootPathCopied, setRootPathCopied] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const updateBridgeAvailable = isDesktopUpdateBridgeAvailable();
+  const [customTemplateDraft, setCustomTemplateDraft] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return window.localStorage.getItem(CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [customTemplateNotice, setCustomTemplateNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -376,6 +392,94 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                       <span className="font-semibold text-foreground">
                         {config.enumSnapshot.indexedSuccessCount} / {config.enumSnapshot.parseFailedCount}
                       </span>
+                    </div>
+                  </FramePanel>
+                </Frame>
+
+                <Frame className="border border-border/75" data-settings-custom-dispatch="">
+                  <div className="px-3.5 py-2 text-[12px] font-semibold text-foreground">
+                    自定义派发命令模板（Tier-3 · 仅本机保存）
+                  </div>
+                  <FramePanel className="space-y-2.5">
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      配置后将在「派发任务单中心」底栏出现直达按钮。必须填写 JSON 参数数组（禁止 sh/bash/cmd 壳包装），可用占位符：
+                      <span className="font-mono"> {'{{dispatch_id}}'} {'{{root}}'} {'{{branch_slug}}'} {'{{brief_file}}'}</span>
+                    </p>
+                    <textarea
+                      rows={2}
+                      data-settings-custom-dispatch-input=""
+                      value={customTemplateDraft}
+                      onChange={(e) => {
+                        setCustomTemplateDraft(e.target.value);
+                        setCustomTemplateNotice(null);
+                      }}
+                      placeholder='["orca", "worktree", "create", "--branch", "{{branch_slug}}", "--prompt-file", "{{brief_file}}"]'
+                      className="w-full rounded-lg border border-border/80 bg-background/70 px-2.5 py-1.5 font-mono text-[11px] text-foreground outline-none focus:border-[color:var(--accent-iris)]"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-settings-custom-dispatch-save=""
+                        onClick={() => {
+                          const trimmed = customTemplateDraft.trim();
+                          if (!trimmed) {
+                            try {
+                              window.localStorage.removeItem(CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY);
+                            } catch {
+                            }
+                            setCustomTemplateNotice({ ok: true, message: '已清空自定义派发模板' });
+                            return;
+                          }
+                          const parsed = parseCustomLaunchTemplateJson(trimmed);
+                          if (!parsed.ok) {
+                            setCustomTemplateNotice({ ok: false, message: parsed.error });
+                            return;
+                          }
+                          try {
+                            window.localStorage.setItem(
+                              CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY,
+                              JSON.stringify(parsed.args)
+                            );
+                            setCustomTemplateDraft(JSON.stringify(parsed.args));
+                            setCustomTemplateNotice({
+                              ok: true,
+                              message: `已保存模板（${parsed.args.length} 项参数）`,
+                            });
+                          } catch {
+                            setCustomTemplateNotice({ ok: false, message: '无法写入本机 localStorage' });
+                          }
+                        }}
+                        className="cursor-pointer"
+                      >
+                        保存模板
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setCustomTemplateDraft('');
+                          try {
+                            window.localStorage.removeItem(CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY);
+                          } catch {
+                          }
+                          setCustomTemplateNotice({ ok: true, message: '已重置为空' });
+                        }}
+                        className="cursor-pointer"
+                      >
+                        重置
+                      </Button>
+                      {customTemplateNotice && (
+                        <span
+                          className={`text-[11px] ${
+                            customTemplateNotice.ok
+                              ? 'text-[color:var(--stage-ink-deliver-text)]'
+                              : 'text-[color:var(--stage-ink-decision-text)]'
+                          }`}
+                        >
+                          {customTemplateNotice.message}
+                        </span>
+                      )}
                     </div>
                   </FramePanel>
                 </Frame>

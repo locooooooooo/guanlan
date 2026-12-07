@@ -77,7 +77,15 @@ interface HomeViewProps {
   onOpenDailyReview?: () => void;
   onOpenDailyCalendar?: (date?: string) => void;
   onOpenDecision?: (decisionId: string) => void;
-  onDispatchToAgent?: (pointers: EvidencePointer[]) => void;
+  onDispatchToAgent?: (
+    pointers: EvidencePointer[],
+    draft?: {
+      title?: string;
+      decisionId?: string;
+      initiativeId?: string;
+      goalSummary?: string;
+    }
+  ) => void;
   onQuickResolved?: (p: {
     decisionId: string;
     fileId: string;
@@ -768,7 +776,27 @@ const HomeView: React.FC<HomeViewProps> = ({
     ? (decisionId: string) => {
         const target = decisionList.find((d) => d.decision_id === decisionId);
         onDispatchToAgent(
-          target ? buildDecisionDispatchPointers(target, files, indexGeneration) : []
+          target ? buildDecisionDispatchPointers(target, files, indexGeneration) : [],
+          target
+            ? {
+                title: `分析待决卡点：${target.question}`,
+                decisionId: target.decision_id,
+                goalSummary: target.question,
+              }
+            : undefined
+        );
+      }
+    : undefined;
+  const handleDispatchAfterResolve = onDispatchToAgent
+    ? (p: { decisionId: string; fileId: string; decisionText: string }) => {
+        const target = decisionList.find((d) => d.decision_id === p.decisionId);
+        onDispatchToAgent(
+          target ? buildDecisionDispatchPointers(target, files, indexGeneration) : [],
+          {
+            title: `落实已拍板决策：${p.decisionText}`,
+            decisionId: p.decisionId,
+            goalSummary: p.decisionText,
+          }
         );
       }
     : undefined;
@@ -1006,6 +1034,7 @@ const HomeView: React.FC<HomeViewProps> = ({
               onOpenDailyReview={onOpenDailyReview ?? onOpenPanorama}
               onDismissHandback={onDismissHandback}
               onDispatchDecision={handleDispatchDecision}
+              onDispatchAfterResolve={handleDispatchAfterResolve}
               onDispatchBurst={handleDispatchBurst}
               onQuickResolved={onQuickResolved}
               onToggleOverview={() => setSurfaceMode('overview')}

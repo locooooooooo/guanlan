@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   ClipboardCopy,
+  GitBranch,
+  Play,
+  Send,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -9,17 +13,31 @@ import {
   EvidencePointer,
 } from "../../types/guanlan";
 import {
+  fetchDispatchAdapters,
   fetchRevisionContentsBatch,
+  fetchWorkspaceConstitution,
   fetchWorkspaceStatus,
   getActiveLoopbackEndpoint,
   postContext,
+  postCreateDispatch,
+  postInstallSkill,
+  postLaunchDispatch,
   postMcpHostConfig,
+  postTransitionDispatch,
 } from "../../services/workspaceClient";
 import type {
   ContextGranularity,
   ContextResponse,
+  DispatchAdapterInfoDto,
+  DispatchSummaryDto,
   McpHostTarget,
 } from "../../services/apiTypes";
+import {
+  buildDispatchShortCommand,
+  CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY,
+  extractDirectoryRulesFromConstitution,
+  parseCustomLaunchTemplateJson,
+} from "../../utils/dispatchBrief";
 import { copyTextWithDesktopFallback } from "../../services/desktopBridge";
 import { basenameOf } from "../../utils/documentIdentity";
 import { cleanDisplayText } from "../../utils/displayText";
@@ -103,6 +121,15 @@ export interface AgentContextDrawerProps {
   initialServerContext?: ContextResponse | null;
   onCopyHandoff?: () => void;
   onApplyPreset?: (kind: 'todo' | 'doc' | 'memory') => number;
+  initialDispatchDraft?: {
+    title?: string;
+    decisionId?: string;
+    initiativeId?: string;
+    goalSummary?: string;
+  } | null;
+  activeDispatches?: DispatchSummaryDto[];
+  onDispatchesChanged?: () => void;
+  onSelectDispatch?: (dispatchId: string) => void;
 }
 
 const GRANULARITY_CHIPS: ReadonlyArray<{
@@ -148,17 +175,33 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   initialServerContext = null,
   onCopyHandoff,
   onApplyPreset,
+  initialDispatchDraft = null,
+  activeDispatches = [],
+  onDispatchesChanged,
+  onSelectDispatch,
 }) => {
   const [copied, setCopied] = useState(false);
   const [mcpJsonCopied, setMcpJsonCopied] = useState(false);
   const [viewFormat, setViewFormat] = useState<'markdown' | 'json'>('markdown');
-  const [selectedHost, setSelectedHost] = useState<McpHostTarget>('zcode');
+  const [selectedHost, setSelectedHost] = useState<McpHostTarget>('orca');
   const [presetNotice, setPresetNotice] = useState<string | null>(null);
   const [hostConfigBusy, setHostConfigBusy] = useState(false);
+  const [skillInstallBusy, setSkillInstallBusy] = useState(false);
   const [hostConfigNotice, setHostConfigNotice] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'new' | 'active'>('new');
+  const [dispatchTitle, setDispatchTitle] = useState('');
+  const [directoryRulesText, setDirectoryRulesText] = useState('');
+  const [constitutionRules, setConstitutionRules] = useState<string[]>([]);
+  const [adapters, setAdapters] = useState<DispatchAdapterInfoDto[]>([]);
+  const [dispatchBusy, setDispatchBusy] = useState(false);
+  const [dispatchNotice, setDispatchNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [copiedDispatchId, setCopiedDispatchId] = useState<string | null>(null);
   const [serverContext, setServerContext] = useState<ContextResponse | null>(
     initialServerContext
   );
@@ -194,13 +237,51 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     let cancelled = false;
     setMcpStatus('checking');
     void (async () => {
-      const status = await fetchWorkspaceStatus();
-      if (!cancelled) setMcpStatus(status.ok ? 'ok' : 'down');
+      const [status, constitutionRes, adaptersRes] = await Promise.all([
+        fetchWorkspaceStatus(),
+        fetchWorkspaceConstitution(),
+        fetchDispatchAdapters(),
+      ]);
+      if (cancelled) return;
+      setMcpStatus(status.ok ? 'ok' : 'down');
+      if (constitutionRes.ok) {
+        const extracted = extractDirectoryRulesFromConstitution(
+          constitutionRes.data.markdown
+        );
+        const mergedRules = extracted.length > 0 ? extracted : constitutionRes.data.rules.slice(0, 3);
+        setConstitutionRules(mergedRules);
+        setDirectoryRulesText((prev) => prev || mergedRules.join('；'));
+      }
+      if (adaptersRes.ok) {
+        setAdapters(adaptersRes.data.adapters);
+      }
     })();
     return () => {
       cancelled = true;
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDispatchNotice(null);
+      return;
+    }
+    if (initialDispatchDraft?.title) {
+      setDispatchTitle(initialDispatchDraft.title);
+      setDrawerTab('new');
+      return;
+    }
+    setDispatchTitle((prev) => {
+      if (prev.trim()) return prev;
+      if (pointers.length > 0) {
+        return `围绕 ${basenameOf(pointers[0].relative_path)} 推进实施`;
+      }
+      if (initiative?.name) {
+        return `推进专项「${initiative.name}」`;
+      }
+      return '';
+    });
+  }, [isOpen, initialDispatchDraft, pointers, initiative?.name]);
 
   const serverRequestKey = JSON.stringify({
     intent,
@@ -417,6 +498,143 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     }
   };
 
+  const handleInstallSkill = async () => {
+    setSkillInstallBusy(true);
+    setHostConfigNotice(null);
+    const [claudeRes, agentsRes] = await Promise.all([
+      postInstallSkill({ target: 'claude', confirm: true }),
+      postInstallSkill({ target: 'agents', confirm: true }),
+    ]);
+    setSkillInstallBusy(false);
+    if (claudeRes.ok && agentsRes.ok) {
+      setHostConfigNotice({
+        ok: true,
+        message: `已安装观澜协作 SKILL.md（${claudeRes.data.target_relative_path} 与 ${agentsRes.data.target_relative_path}）`,
+      });
+    } else {
+      const errMsg = (!claudeRes.ok && claudeRes.error) || (!agentsRes.ok && agentsRes.error) || '安装失败';
+      setHostConfigNotice({ ok: false, message: errMsg });
+    }
+  };
+
+  const customLaunchTemplate = (() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = parseCustomLaunchTemplateJson(raw);
+      return parsed.ok ? parsed.args : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const effectiveRules = directoryRulesText
+    .split(/[；;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const createTrackedDispatch = async (platformHint?: string) => {
+    const cleanTitle =
+      dispatchTitle.trim() ||
+      initialDispatchDraft?.title?.trim() ||
+      (pointers[0] ? `围绕 ${basenameOf(pointers[0].relative_path)} 推进` : '协同任务单');
+    const created = await postCreateDispatch({
+      title: cleanTitle,
+      goal_summary: initialDispatchDraft?.goalSummary?.trim() || intentTemplate,
+      initiative_id: initialDispatchDraft?.initiativeId ?? initiative?.id ?? null,
+      target_platform: platformHint ?? null,
+      decision_ids: initialDispatchDraft?.decisionId ? [initialDispatchDraft.decisionId] : [],
+      file_ids: pointers.map((p) => p.file_id).filter(Boolean),
+      file_paths: pointers.map((p) => p.relative_path).filter(Boolean),
+      directory_rules: effectiveRules.length > 0 ? effectiveRules : constitutionRules,
+    });
+    return created;
+  };
+
+  const handleIssueAndCopyShortCommand = async () => {
+    setDispatchBusy(true);
+    setDispatchNotice(null);
+    const res = await createTrackedDispatch();
+    setDispatchBusy(false);
+    if (!res.ok) {
+      setDispatchNotice({ ok: false, message: res.error || '签发任务单失败' });
+      return;
+    }
+    const created = res.data.dispatch;
+    const shortCmd = buildDispatchShortCommand({
+      dispatchId: created.dispatch_id,
+      title: created.title,
+      directoryRules: created.directory_rules,
+    });
+    await copyTextWithDesktopFallback(shortCmd);
+    onDispatchesChanged?.();
+    setDispatchNotice({
+      ok: true,
+      message: `${created.dispatch_id} 已签发 · 3 行短令已复制到剪贴板`,
+    });
+  };
+
+  const handleLaunchWithAdapter = async (
+    adapter: 'orca' | 'claude' | 'codex' | 'custom',
+    customCommand?: string[]
+  ) => {
+    setDispatchBusy(true);
+    setDispatchNotice(null);
+    const createdRes = await createTrackedDispatch(adapter);
+    if (!createdRes.ok) {
+      setDispatchBusy(false);
+      setDispatchNotice({ ok: false, message: createdRes.error || '创建任务单失败' });
+      return;
+    }
+    const dispatch = createdRes.data.dispatch;
+    const shortCmd = buildDispatchShortCommand({
+      dispatchId: dispatch.dispatch_id,
+      title: dispatch.title,
+      directoryRules: dispatch.directory_rules,
+    });
+    const launchedRes = await postLaunchDispatch(dispatch.dispatch_id, {
+      adapter,
+      custom_command: customCommand,
+      prompt_override: shortCmd,
+    });
+    setDispatchBusy(false);
+    onDispatchesChanged?.();
+    if (launchedRes.ok && launchedRes.data.launched) {
+      setDispatchNotice({
+        ok: true,
+        message: `${dispatch.dispatch_id} 已直达派给 ${adapter}（分支 ${launchedRes.data.branch_slug ?? '主干'}）`,
+      });
+    } else {
+      const fallbackText = launchedRes.ok ? launchedRes.data.fallback_command : shortCmd;
+      await copyTextWithDesktopFallback(fallbackText);
+      const reason = launchedRes.ok
+        ? launchedRes.data.message || '适配器未返回成功'
+        : launchedRes.error || '调用失败';
+      setDispatchNotice({
+        ok: false,
+        message: `${dispatch.dispatch_id} 已保留为待领取，直达拉起未成功（${reason}），已自动复制 3 行短令作降级`,
+      });
+    }
+  };
+
+  const handleCancelActiveDispatch = async (dispatchId: string) => {
+    setDispatchBusy(true);
+    const res = await postTransitionDispatch(dispatchId, { status: 'cancelled' });
+    setDispatchBusy(false);
+    if (res.ok) {
+      onDispatchesChanged?.();
+      setDispatchNotice({ ok: true, message: `任务单 ${dispatchId} 已取消` });
+    } else {
+      setDispatchNotice({ ok: false, message: res.error || `取消 ${dispatchId} 失败` });
+    }
+  };
+
+  const trackedActiveDispatches = activeDispatches.filter((d) =>
+    ['issued', 'in_progress', 'suspended_hitl', 'ready_for_review'].includes(d.status)
+  );
+  const availableAdapters = adapters.filter((a) => a.available);
+
   const tokenRatio = Math.min(
     100,
     Math.max(0, Math.round((budgetView.estTokens / Math.max(1, budgetView.threshold)) * 100))
@@ -438,14 +656,45 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
         className="glx-drawer-in bg-popover/95 dark:bg-popover/95 backdrop-blur-2xl w-full max-w-xl h-full flex flex-col overflow-hidden rounded-2xl border border-border/85 text-foreground"
         style={{ boxShadow: 'var(--glass-shadow-pop)' }}
       >
-        <div className="relative px-6 py-4 bg-card/85 backdrop-blur-md border-b border-border/80 flex items-center justify-between">
-          <div>
-            <h2 className="font-serif-claude text-[17px] leading-[1.35] font-semibold tracking-[-0.01em] text-foreground">
-              交棒给智能体
-            </h2>
-            <p className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-muted-foreground mt-0.5">
-              按当前路由自动组装上下文包，复制或经 MCP 直连回写。
-            </p>
+        <div className="relative px-6 py-4 bg-card/85 backdrop-blur-md border-b border-border/80 flex items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1.5">
+            <div>
+              <h2 className="font-serif-claude text-[17px] leading-[1.35] font-semibold tracking-[-0.01em] text-foreground">
+                派发任务单中心
+              </h2>
+              <p className="text-[length:var(--text-ui)] leading-[var(--lh-ui)] text-muted-foreground mt-0.5">
+                冻结基线签发任务单，跨 Worktree 回收草案与回执，或一键直连 MCP。
+              </p>
+            </div>
+            <div
+              className="inline-flex items-center gap-1 rounded-full bg-muted/65 p-0.5"
+              data-dispatch-drawer-tabs=""
+            >
+              <button
+                type="button"
+                data-dispatch-tab="new"
+                onClick={() => setDrawerTab('new')}
+                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] leading-none font-medium transition-colors ${
+                  drawerTab === 'new'
+                    ? 'bg-card text-[color:var(--ink-strong)] shadow-xs'
+                    : 'text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
+                }`}
+              >
+                派发新任务
+              </button>
+              <button
+                type="button"
+                data-dispatch-tab="active"
+                onClick={() => setDrawerTab('active')}
+                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] leading-none font-medium tabular-nums transition-colors ${
+                  drawerTab === 'active'
+                    ? 'bg-card text-[color:var(--ink-strong)] shadow-xs'
+                    : 'text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]'
+                }`}
+              >
+                活跃任务单 ({trackedActiveDispatches.length})
+              </button>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <button
@@ -535,13 +784,25 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                     onClick={() => void handleWriteHostMcpConfig()}
                     data-mcp-host-write={selectedHost}
                     className="cursor-pointer"
-                    title={`无损合并写入 ${selectedHostMeta.targetPath}（仅含本地回环 GUANLAN_ENDPOINT，绝不写入本机密钥）`}
+                    title={`无损合并写入 ${selectedHostMeta.targetPath}（仅含本地回环配置，绝不写入本机密钥）`}
                   >
                     <span>
                       {hostConfigBusy
                         ? '配置中…'
                         : `自动配置 ${selectedHostMeta.label}`}
                     </span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={skillInstallBusy}
+                    onClick={() => void handleInstallSkill()}
+                    data-mcp-install-skill=""
+                    className="cursor-pointer"
+                    title="写入官方观澜协作 SKILL.md 到工作区 .claude/skills 与 .agents/skills"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{skillInstallBusy ? '安装中…' : '一键安装观澜协作 Skill'}</span>
                   </Button>
                 </div>
               </div>
@@ -588,6 +849,152 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
 
         <ScrollArea scrollFade className="flex-1 min-h-0">
         <div className="p-6 space-y-4">
+          {drawerTab === 'active' ? (
+            <div className="space-y-2.5" data-dispatch-active-list="">
+              {trackedActiveDispatches.length === 0 ? (
+                <Empty className="rounded-2xl border border-dashed border-border/80 bg-card/65 py-8">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Send className="size-4" />
+                    </EmptyMedia>
+                    <EmptyTitle>当前没有进行中的协同任务单</EmptyTitle>
+                    <EmptyDescription>
+                      切换到「派发新任务」页签，可立即签发带冻结基线的 DISP-xxx 任务单
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                trackedActiveDispatches.map((d) => {
+                  const statusLabel =
+                    d.status === 'ready_for_review'
+                      ? '待验看'
+                      : d.status === 'suspended_hitl'
+                        ? '卡点等待拍板'
+                        : d.status === 'in_progress'
+                          ? '执行中'
+                          : '待领取';
+                  const shortCmd = buildDispatchShortCommand({
+                    dispatchId: d.dispatch_id,
+                    title: d.title,
+                    directoryRules: d.directory_rules,
+                  });
+                  return (
+                    <div
+                      key={d.dispatch_id}
+                      data-dispatch-card={d.dispatch_id}
+                      className="rounded-xl border border-border/80 bg-card/85 p-3.5 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-semibold text-[color:var(--accent-iris-deep)]">
+                              {d.dispatch_id}
+                            </span>
+                            <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10.5px] font-medium text-[color:var(--ink-strong)]">
+                              {statusLabel}
+                            </span>
+                            {d.is_stalled && (
+                              <span className="rounded-full bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_14%,transparent)] px-2 py-0.5 text-[10.5px] font-medium text-[color:var(--stage-ink-decision-text)]">
+                                疑似失联停滞
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[13px] font-medium text-[color:var(--ink-strong)]">
+                            {d.title}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[color:var(--ink-soft)]">
+                            <span>平台：{d.target_platform || '通用 MCP'}</span>
+                            {d.branch && (
+                              <span className="inline-flex items-center gap-1">
+                                <GitBranch className="size-3" />
+                                {d.branch}
+                              </span>
+                            )}
+                            <span>改动：{d.changed_paths.length} 项</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            void copyTextWithDesktopFallback(shortCmd).then((r) => {
+                              if (!r.ok) return;
+                              setCopiedDispatchId(d.dispatch_id);
+                              setTimeout(() => setCopiedDispatchId(null), 1800);
+                            });
+                          }}
+                          className="cursor-pointer"
+                        >
+                          {copiedDispatchId === d.dispatch_id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>已复制短令</span>
+                            </>
+                          ) : (
+                            <>
+                              <ClipboardCopy className="w-3.5 h-3.5" />
+                              <span>复制 3 行短令</span>
+                            </>
+                          )}
+                        </Button>
+                        {onSelectDispatch && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onSelectDispatch(d.dispatch_id)}
+                            className="cursor-pointer"
+                          >
+                            查看回执详情
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={dispatchBusy}
+                          onClick={() => void handleCancelActiveDispatch(d.dispatch_id)}
+                          className="ml-auto cursor-pointer text-[color:var(--ink-soft)]"
+                        >
+                          取消任务单
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+          <>
+          <div className="rounded-[var(--r-block)] border border-border/80 bg-card/80 px-3.5 py-3 space-y-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[color:var(--ink-soft)]">
+                任务单标题
+              </span>
+              <input
+                type="text"
+                data-dispatch-title-input=""
+                value={dispatchTitle}
+                onChange={(e) => setDispatchTitle(e.target.value)}
+                placeholder="输入本次派发给智能体的明确目标（例如：实现认证模块并补齐单测）"
+                className="w-full rounded-lg border border-border/80 bg-background/80 px-2.5 py-1.5 text-[12.5px] text-[color:var(--ink-strong)] outline-none focus:border-[color:var(--accent-iris)]"
+              />
+            </label>
+            <details className="text-[11px] text-[color:var(--ink-soft)]">
+              <summary className="cursor-pointer select-none hover:text-[color:var(--ink-strong)]">
+                目录落点规矩（{effectiveRules.length} 条生效 · 自动同步主库记忆）
+              </summary>
+              <input
+                type="text"
+                data-dispatch-dir-rules-input=""
+                value={directoryRulesText}
+                onChange={(e) => setDirectoryRulesText(e.target.value)}
+                placeholder="用分号分隔目录规矩，如：新建文档必须放 docs/；禁止写临时文件到根目录"
+                className="mt-1.5 w-full rounded-lg border border-border/75 bg-background/80 px-2.5 py-1 font-mono text-[11px] text-[color:var(--ink-strong)] outline-none focus:border-[color:var(--accent-iris)]"
+              />
+            </details>
+          </div>
+
           {decisionChangeNote && <DecisionChangeNoteCard note={decisionChangeNote} />}
 
           {redactedSecretsCount > 0 && (
@@ -1008,43 +1415,92 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
               {formattedText}
             </pre>
           </details>
+          </>
+          )}
         </div>
         </ScrollArea>
 
-        <div className="p-4 border-t border-border/80 bg-card/85 backdrop-blur-xl flex flex-col items-stretch gap-1.5">
+        <div className="p-4 border-t border-border/80 bg-card/85 backdrop-blur-xl flex flex-col items-stretch gap-2">
+          {dispatchNotice && (
+            <div
+              data-dispatch-notice=""
+              role="status"
+              className={`rounded-lg px-3 py-1.5 text-[11.5px] leading-4 ${
+                dispatchNotice.ok
+                  ? 'bg-[color:color-mix(in_srgb,var(--stage-ink-deliver)_12%,transparent)] text-[color:var(--stage-ink-deliver-text)]'
+                  : 'bg-[color:color-mix(in_srgb,var(--stage-ink-decision)_12%,transparent)] text-[color:var(--stage-ink-decision-text)]'
+              }`}
+            >
+              {dispatchNotice.message}
+            </div>
+          )}
           <Button
             variant="primary"
             fullWidth
-            onClick={handleCopy}
-            data-context-copy-state={copied ? 'copied' : 'idle'}
-            aria-live="polite"
-            className={`cursor-pointer transition-all duration-200 active:scale-[0.99] ${
-              copied
-                ? '!border-[color:color-mix(in_srgb,var(--sem-memory)_55%,transparent)] !bg-[color:var(--sem-memory)] !text-[color:var(--sem-memory-ink)] shadow-[0_6px_18px_-8px_color-mix(in_srgb,var(--sem-memory)_65%,transparent)]'
-                : ''
-            }`}
+            disabled={dispatchBusy}
+            onClick={() => void handleIssueAndCopyShortCommand()}
+            data-dispatch-submit-primary=""
+            className="cursor-pointer transition-all duration-200 active:scale-[0.99]"
           >
-            {copied ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>已复制 · 约 {budgetView.estTokens} Tokens</span>
-              </>
-            ) : (
-              <>
-                <ClipboardCopy className="w-4 h-4" />
-                <span>一键复制上下文清单 ({pointers.length} 项已选)</span>
-              </>
-            )}
+            <Send className="w-4 h-4" />
+            <span>{dispatchBusy ? '正在签发…' : '签发任务单并复制 3 行短令'}</span>
           </Button>
-          {onCopyHandoff && (
+          {(availableAdapters.length > 0 || customLaunchTemplate) && (
+            <div className="flex flex-wrap items-center gap-1.5" data-dispatch-tier2-bar="">
+              {availableAdapters.map((ad) => (
+                <Button
+                  key={ad.id}
+                  variant="secondary"
+                  size="sm"
+                  disabled={dispatchBusy}
+                  onClick={() =>
+                    void handleLaunchWithAdapter(ad.id as 'orca' | 'claude' | 'codex')
+                  }
+                  data-dispatch-adapter-btn={ad.id}
+                  title={ad.hint}
+                  className="cursor-pointer"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>{ad.id === 'orca' ? '派给 Orca（隔离 Worktree）' : `派给 ${ad.label}`}</span>
+                </Button>
+              ))}
+              {customLaunchTemplate && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={dispatchBusy}
+                  onClick={() => void handleLaunchWithAdapter('custom', customLaunchTemplate)}
+                  data-dispatch-adapter-btn="custom"
+                  className="cursor-pointer"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>用自定义命令派发</span>
+                </Button>
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-0.5">
             <button
               type="button"
-              onClick={onCopyHandoff}
-              className="cursor-pointer self-center text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
+              onClick={handleCopy}
+              data-context-copy-state={copied ? 'copied' : 'idle'}
+              aria-live="polite"
+              className="cursor-pointer text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
             >
-              或只复制本轮增量任务单
+              {copied
+                ? `已复制 · 约 ${budgetView.estTokens} Tokens`
+                : `一键复制上下文清单 (${pointers.length} 项已选)`}
             </button>
-          )}
+            {onCopyHandoff && (
+              <button
+                type="button"
+                onClick={onCopyHandoff}
+                className="cursor-pointer text-[length:var(--text-micro)] leading-[var(--lh-micro)] text-[color:var(--ink-soft)] underline decoration-dotted underline-offset-2 hover:text-[color:var(--ink-strong)]"
+              >
+                或只复制本轮增量任务单
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

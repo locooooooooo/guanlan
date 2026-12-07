@@ -366,6 +366,11 @@ pub fn build_router(state: AppState) -> Router {
             post(dispatches_report),
         )
         .route(
+            "/api/v1/dispatches/{dispatch_id}/launch",
+            post(dispatches_launch),
+        )
+        .route("/api/v1/dispatch/adapters", get(dispatch_adapters_list))
+        .route(
             "/api/v1/workspace/resume-context",
             get(workspace_resume_context_handler),
         )
@@ -3179,6 +3184,146 @@ async fn dispatches_report(
         Ok(Err(err)) => Err(ApiError::with_generation(err, &state)),
         Err(_timeout) => Err(ApiError::with_generation(GuanlanError::IndexBusy, &state)),
     }
+}
+
+async fn dispatch_adapters_list(
+    Query(params): Query<HashMap<String, String>>,
+) -> Json<crate::dispatch_adapters::DispatchAdaptersResponse> {
+    let force_refresh = matches!(
+        param(&params, "refresh")
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes")
+    );
+    let resp = tokio::task::spawn_blocking(move || {
+        crate::dispatch_adapters::probe_adapters(force_refresh)
+    })
+    .await
+    .unwrap_or_else(|_| crate::dispatch_adapters::DispatchAdaptersResponse {
+        ok: false,
+        cached: false,
+        adapters: Vec::new(),
+    });
+    Json(resp)
+}
+
+async fn dispatches_launch(
+    State(state): State<AppState>,
+    Path(dispatch_id): Path<String>,
+    body: Result<Json<crate::dispatch_adapters::LaunchDispatchRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(request) = body.map_err(|rejection| {
+        ApiError::with_generation(
+            GuanlanError::BadRequest(format!("请求体不是合法 JSON：{rejection}")),
+            &state,
+        )
+    })?;
+    let did_for_query = dispatch_id.clone();
+    let (detail, ws_root) = run_query(&state, move |store| {
+        let ws_path = store.workspace()?.root_path;
+        let d = query::get_dispatch_detail(store, &did_for_query, None, None)?;
+        Ok((d, ws_path))
+    })
+    .await?;
+
+    let (program, args, branch_slug, brief_file, short_command) =
+        crate::dispatch_adapters::prepare_launch_plan(&detail, &ws_root, &request)
+            .map_err(|err| ApiError::with_generation(err, &state))?;
+    let brief_str = brief_file.to_string_lossy().into_owned();
+
+    if request.dry_run {
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "launched": false,
+            "dry_run": true,
+            "adapter": request.adapter,
+            "program": program,
+            "args": args,
+            "branch_slug": branch_slug,
+            "brief_file": brief_str,
+            "fallback_command": short_command,
+            "dispatch": detail.dispatch,
+        })));
+    }
+
+    state.require_active_writable()?;
+    let cwd = std::path::PathBuf::from(&ws_root);
+    let prog_for_exec = program.clone();
+    let args_for_exec = args.clone();
+    let exec_out = tokio::task::spawn_blocking(move || {
+        crate::dispatch_adapters::execute_launch_process(&prog_for_exec, &args_for_exec, &cwd)
+    })
+    .await
+    .map_err(|e| {
+        ApiError::with_generation(
+            GuanlanError::Internal(format!("执行派发适配器任务异常：{e}")),
+            &state,
+        )
+    })?;
+
+    if !exec_out.exit_ok {
+        let code = if exec_out.timed_out {
+            "LAUNCH_TIMEOUT"
+        } else {
+            "LAUNCH_FAILED"
+        };
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "launched": false,
+            "code": code,
+            "message": exec_out.error_message.unwrap_or_else(|| "派发器执行失败".to_owned()),
+            "exit_code": exec_out.exit_code,
+            "stdout": exec_out.stdout,
+            "stderr": exec_out.stderr,
+            "branch_slug": branch_slug,
+            "brief_file": brief_str,
+            "fallback_command": short_command,
+            "dispatch": detail.dispatch,
+        })));
+    }
+
+    let updated_dispatch = if detail.dispatch.status == "issued" {
+        let trans_req = crate::dispatch_adapters::build_in_progress_transition(
+            &request.adapter,
+            &branch_slug,
+            &exec_out,
+        );
+        let reply_rx = state
+            .active_jobs()
+            .transition_dispatch(dispatch_id, trans_req)
+            .map_err(|err| ApiError::with_generation(err, &state))?;
+        let outcome = tokio::task::spawn_blocking(move || {
+            reply_rx.recv_timeout(std::time::Duration::from_secs(5))
+        })
+        .await
+        .map_err(|e| {
+            ApiError::with_generation(
+                GuanlanError::Internal(format!("推进任务单至执行中失败：{e}")),
+                &state,
+            )
+        })?;
+        match outcome {
+            Ok(Ok(d)) => d,
+            Ok(Err(err)) => return Err(ApiError::with_generation(err, &state)),
+            Err(_timeout) => {
+                return Err(ApiError::with_generation(GuanlanError::IndexBusy, &state))
+            }
+        }
+    } else {
+        detail.dispatch
+    };
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "launched": true,
+        "adapter": request.adapter,
+        "program": program,
+        "branch_slug": branch_slug,
+        "brief_file": brief_str,
+        "stdout": exec_out.stdout,
+        "fallback_command": short_command,
+        "dispatch": updated_dispatch,
+    })))
 }
 
 async fn workspace_resume_context_handler(

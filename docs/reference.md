@@ -81,6 +81,24 @@ guanlan mcp [--endpoint <url> | --workspace <auto|目录>] [--exact-root] [--no-
 
 MCP stdio 代理，见下文[MCP 接入](#mcp-接入)。
 
+### `guanlan agent`
+
+```sh
+guanlan agent <status|resume|context|decisions|checkpoint|propose|dispatch-report> [--workspace <auto|目录>] [--endpoint <url>] [--exact-root] [--no-auto-spawn] [--timeout-ms N] [--json]
+```
+
+面向脚本与外部终端的结构化代理 CLI，共用双根沙箱与回环 HTTP 客户端，stdout 仅输出单行 JSON 包络：
+
+| 子命令 | 核心参数与语义 |
+| --- | --- |
+| `status` | 输出服务实例、`root_key`、`worktree_meta`、待决 P0/P1 计数与活跃任务单计数 |
+| `resume` | `[--initiative <id>]` 获取工作区恢复上下文（最近 `SUCCESS` 检查点、非噪音演进文件与现行铁律） |
+| `context` | `[--dispatch <DISP-xxx>] [--initiative <id>] [--budget <字符数, 默认 12000>]` 预算感知上下文（超限时保铁律/决定、裁剪背景明细） |
+| `decisions` | `[--pending-only] [--priority <P0|P0_ONLY|P0_P1|ALL>] [--assert-no-p0]`；命中 P0 返回退出码 `5` |
+| `checkpoint` | `--initiative <id> --stage <...> --status <SUCCESS|FAILED_RETRYABLE|SUSPENDED_HITL>` 自动注入 Worktree 与环境变量平台 |
+| `propose` | `--path <路径> (--stdin | --from-file <路径>)` 前置沙箱与 `SECRET_PATH_DENIED` 检查（退出码 `4`），提交修订草案不覆写工作区 |
+| `dispatch-report` | `--id <DISP-xxx> --status <in_progress|suspended_hitl|ready_for_review> [--changed ... | --from-git-status]` 上报回执与改动路径 |
+
 ## 桌面壳
 
 ```sh
@@ -99,7 +117,10 @@ guanlan-desktop --unregister-context-menu
 | 0 | 成功 |
 | 1 | 启动失败。stderr 上有一行统一错误包络 JSON，`code` 字段是 `ROOT_IN_USE`、`NOT_FOUND` 这类码 |
 | 2 | 用法错误 |
-| 3 | 完整性校验失败：`audit`、`capsule inspect`、`storage verify` |
+| 3 | 完整性校验失败（`audit`、`capsule inspect`、`storage verify`），或 `guanlan agent` 本地服务不可达/超时 |
+| 4 | `guanlan agent` 路径越界、`SECRET_PATH_DENIED` 或权限拒绝 |
+| 5 | `guanlan agent decisions --assert-no-p0` 命中未决 P0 卡点 |
+| 6 | `guanlan agent` 目标任务单不存在或状态迁移非法 |
 
 ## 环境变量
 

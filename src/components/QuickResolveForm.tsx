@@ -20,6 +20,11 @@ interface QuickResolveFormProps {
     effectiveDate?: string;
     blockingCleared?: boolean;
   }) => void;
+  onDispatchAfterResolve?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+  }) => void;
   paperLightMode?: boolean;
 }
 
@@ -39,6 +44,7 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
   initialDecision = '',
   decisions,
   onQuickResolved,
+  onDispatchAfterResolve,
   paperLightMode,
 }) => {
   const identity = useMemo(() => loadDecisionIdentityMemory(), []);
@@ -168,15 +174,31 @@ export const QuickResolveForm: React.FC<QuickResolveFormProps> = ({
         <span>同步写入项目长期记忆（AGENTS.md）</span>
       </label>
       {outcome && (
-        <p
+        <div
           data-quick-resolve-outcome={outcome}
           role="status"
-          className={`text-[11px] leading-4 ${
+          className={`flex flex-wrap items-center gap-2 text-[11px] leading-4 ${
             outcome === 'ok' ? 'text-[color:var(--sem-memory-ink)]' : 'text-[color:var(--stage-ink-exec-text)]'
           }`}
         >
-          {NOTICE_TEXT[outcome]}
-        </p>
+          <span>{NOTICE_TEXT[outcome]}</span>
+          {outcome === 'ok' && onDispatchAfterResolve && (
+            <button
+              type="button"
+              data-quick-resolve-dispatch=""
+              onClick={() =>
+                onDispatchAfterResolve({
+                  decisionId: decision.decision_id,
+                  fileId: decision.evidences[0]?.file_id ?? '',
+                  decisionText: chosen.trim(),
+                })
+              }
+              className="cursor-pointer rounded-full border border-[color:color-mix(in_srgb,var(--sem-iteration)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--sem-iteration)_10%,transparent)] px-2 py-0.5 text-[10.5px] font-medium text-[color:var(--sem-iteration-ink)] hover:bg-[color:color-mix(in_srgb,var(--sem-iteration)_16%,transparent)]"
+            >
+              ↗ 就此决策签发任务单
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

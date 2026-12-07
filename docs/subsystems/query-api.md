@@ -33,7 +33,7 @@
 | 存储维护 | `/storage/stats`、`/policy`、`/integrity`、`/backups`、`/gc`、`/diagnostic-zip`、`POST /export/workspace` | 见[存储](storage.md) |
 | 胶囊 | `POST /capsules/preview`、`/export`、`/inspect`、`/file` | 离线资料包 |
 | 检索与挂载 | `GET /search`、`POST /search/rebuild`、`/mounts`、`GET /search/cross` | 混合倒排检索、只读参考工作区 |
-| 诊断与协同 | `GET /audit/ledger`、`POST /mcp/host-config`、`POST /mcp/install-skill`、`/dispatches*`、`/workspace/{resume-context,pending-decisions,constitution}` | 账本与沙箱审计、宿主配置/Skill 写入、协同任务单与工作区恢复上下文 |
+| 诊断与协同 | `GET /audit/ledger`、`POST /mcp/host-config`、`POST /mcp/install-skill`、`/dispatches*`、`/dispatch/adapters`、`POST /dispatches/{id}/launch`、`/workspace/{resume-context,pending-decisions,constitution}` | 账本与沙箱审计、6 宿主配置/Skill 写入、协同任务单、安全适配器探测/派发（无壳 `Command::new`，简报仅落 `%TEMP%`）与恢复上下文 |
 | Git 只读 | `GET /git/commits?since=&limit=` | 近期提交首行（工作回合标题用）；见下 |
 | 多项目 | `/projects`、`/projects/{id}/activate`、`/rescan`、`/tree`、`/overview`、`/search` 及项目内的文件操作 | 见[服务运行时](service-runtime.md) |
 | 未实现 | `GET /graph` | 唯一的 501 桩 |

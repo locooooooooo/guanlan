@@ -333,7 +333,8 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
               setReviewDisplayMode('calendar');
             }}
             onPreviewFile={openQuickPreview}
-            onDispatchToAgent={(pointers) => {
+            onDispatchToAgent={(pointers, draft) => {
+              ctx.setDispatchDraft(draft ?? null);
               if (pointers.length > 0) ctx.handleMountPointers(pointers);
               openContextDrawer();
             }}

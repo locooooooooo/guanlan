@@ -642,8 +642,14 @@ export interface ContextResponse {
   payload: ContextMcpPayload | null;
 }
 
-/** 主流宿主 .mcp.json 自动配置（ZCode / Claude Code / Cursor） */
-export type McpHostTarget = 'zcode' | 'claude_code' | 'cursor';
+/** 主流宿主 MCP 自动配置（Orca / Claude Code / Codex / Cursor / ZCode / Antigravity） */
+export type McpHostTarget =
+  | 'orca'
+  | 'claude_code'
+  | 'codex'
+  | 'cursor'
+  | 'zcode'
+  | 'antigravity';
 
 export interface McpHostConfigRequest {
   host: McpHostTarget;
@@ -2084,6 +2090,220 @@ export interface ReadingStateBatchResponseDto {
   affected_count: number;
   updated_items: ReadingStateEntryDto[];
   undo_items: ReadingStateUndoItemDto[];
+}
+
+export type DispatchStatus =
+  | 'issued'
+  | 'in_progress'
+  | 'suspended_hitl'
+  | 'ready_for_review'
+  | 'accepted'
+  | 'cancelled';
+
+export interface DispatchBaselineRefDto {
+  file_id: string;
+  rel_path: string;
+  revision_id: string;
+  sha256: string;
+  seq: number;
+}
+
+export interface DispatchChangedPathDto {
+  rel_path: string;
+  change_kind: string;
+  in_main_worktree: boolean;
+  indexed_revision_id: string | null;
+  reported_sha256?: string | null;
+}
+
+export interface DispatchContextDriftDto {
+  rel_path: string;
+  drift_type: 'stale_read' | 'concurrent_update' | string;
+  reported_hash: string;
+  expected_rev: string | null;
+  actual_rev: string | null;
+}
+
+export interface DispatchCountsDto {
+  issued: number;
+  in_progress: number;
+  suspended_hitl: number;
+  ready_for_review: number;
+  accepted: number;
+  cancelled: number;
+  stalled: number;
+}
+
+export interface DispatchSummaryDto {
+  dispatch_id: string;
+  seq_num: number;
+  initiative_id: string | null;
+  title: string;
+  goal_summary: string;
+  status: DispatchStatus | string;
+  target_platform: string;
+  agent_name: string | null;
+  worktree_path: string | null;
+  branch: string | null;
+  session_id: string | null;
+  decision_ids: string[];
+  baseline_revisions: DispatchBaselineRefDto[];
+  directory_rules: string[];
+  changed_paths: DispatchChangedPathDto[];
+  context_drift: DispatchContextDriftDto[];
+  delivery_summary: string | null;
+  ai_recommendation: unknown;
+  last_heartbeat_at_ms: number | null;
+  is_stalled: boolean;
+  stalled_duration_secs: number | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface DispatchesListResponse {
+  ok: boolean;
+  index_generation: number;
+  schema_degraded: boolean;
+  counts: DispatchCountsDto;
+  items: DispatchSummaryDto[];
+}
+
+export interface DispatchDecisionStatusDto {
+  statement_id: string | null;
+  decision_id: string | null;
+  code: string;
+  question: string;
+  status: string;
+  doc_rel_path: string | null;
+  quote: string | null;
+}
+
+export interface WorkspaceConstitutionResponse {
+  ok: boolean;
+  index_generation: number;
+  source_path: string | null;
+  revision_id: string | null;
+  rules: string[];
+  markdown: string;
+}
+
+export interface DispatchGateStatusDto {
+  has_p0_blockers: boolean;
+  pending_p0_count: number;
+  pending_p1_count: number;
+}
+
+export interface DispatchDetailResponse {
+  ok: boolean;
+  index_generation: number;
+  schema_degraded: boolean;
+  dispatch: DispatchSummaryDto;
+  decisions: DispatchDecisionStatusDto[];
+  constitution: WorkspaceConstitutionResponse;
+  gate_status: DispatchGateStatusDto;
+}
+
+export interface CreateDispatchRequest {
+  title: string;
+  goal_summary?: string;
+  initiative_id?: string | null;
+  target_platform?: string | null;
+  agent_name?: string | null;
+  worktree_path?: string | null;
+  branch?: string | null;
+  session_id?: string | null;
+  decision_ids?: string[];
+  file_ids?: string[];
+  file_paths?: string[];
+  directory_rules?: string[];
+}
+
+export interface TransitionDispatchRequest {
+  status: DispatchStatus | string;
+  agent_platform?: string | null;
+  agent_name?: string | null;
+  worktree_path?: string | null;
+  branch?: string | null;
+  session_id?: string | null;
+  delivery_summary?: string | null;
+}
+
+export interface ReportDispatchRequest {
+  status: 'in_progress' | 'suspended_hitl' | 'ready_for_review';
+  changed_paths?: Array<{ path: string; change_kind?: string; reported_sha256?: string }>;
+  input_context_hashes?: Record<string, string>;
+  delivery_summary?: string | null;
+  blocker_note?: string | null;
+  ai_recommendation?: unknown;
+  agent_platform?: string | null;
+  agent_name?: string | null;
+  worktree_path?: string | null;
+  branch?: string | null;
+  session_id?: string | null;
+}
+
+export interface DispatchMutationResponse {
+  ok: boolean;
+  dispatch: DispatchSummaryDto;
+}
+
+export interface DispatchAdapterInfoDto {
+  id: 'orca' | 'claude' | 'codex' | string;
+  label: string;
+  available: boolean;
+  executable: string | null;
+  version: string | null;
+  supports_worktree: boolean;
+  hint: string;
+}
+
+export interface DispatchAdaptersResponse {
+  ok: boolean;
+  cached: boolean;
+  adapters: DispatchAdapterInfoDto[];
+}
+
+export interface LaunchDispatchRequest {
+  adapter: 'orca' | 'claude' | 'codex' | 'custom';
+  custom_command?: string[];
+  prompt_override?: string | null;
+  dry_run?: boolean;
+}
+
+export interface LaunchDispatchResponse {
+  ok: boolean;
+  launched: boolean;
+  dry_run?: boolean;
+  code?: string;
+  message?: string;
+  adapter?: string;
+  program?: string;
+  args?: string[];
+  branch_slug?: string;
+  brief_file?: string;
+  stdout?: string;
+  stderr?: string;
+  fallback_command: string;
+  dispatch: DispatchSummaryDto;
+}
+
+export interface InstallSkillRequest {
+  target?: 'claude' | 'claude_code' | 'agents' | 'universal';
+  dry_run?: boolean;
+  confirm?: boolean;
+  expected_sha256?: string | null;
+}
+
+export interface InstallSkillResponse {
+  ok: boolean;
+  target: string;
+  target_relative_path: string;
+  target_absolute_path: string;
+  already_up_to_date: boolean;
+  existing_sha256: string | null;
+  template_sha256: string;
+  written: boolean;
+  content: string;
 }
 
 

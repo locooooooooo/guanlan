@@ -103,14 +103,17 @@ describe('四档注入粒度字符与 Token 实时预算', () => {
   });
 });
 
-describe('三大宿主 .mcp.json 零冷启动生成与无损合并', () => {
-  test('覆盖 ZCode / Claude Code / Cursor 三宿主，env 严格只含 GUANLAN_ENDPOINT', () => {
+describe('六大宿主 MCP 配置生成与无损合并', () => {
+  test('覆盖 Orca / Claude Code / Codex / Cursor / ZCode / Antigravity 六宿主，env 严格只含 GUANLAN_ENDPOINT', () => {
     assert.deepEqual(
       MCP_HOST_TARGETS.map((h) => [h.id, h.targetPath]),
       [
-        ['zcode', '.mcp.json'],
+        ['orca', '.mcp.json'],
         ['claude_code', '.mcp.json'],
+        ['codex', '.codex/config.toml'],
         ['cursor', '.cursor/mcp.json'],
+        ['zcode', '.mcp.json'],
+        ['antigravity', '.mcp.json'],
       ]
     );
 

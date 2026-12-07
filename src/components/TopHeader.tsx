@@ -67,6 +67,7 @@ interface TopHeaderProps {
   onSelectSearchHit: (hit: SearchHit) => void;
   unreadFilesCount: number;
   contextBasketCount: number;
+  activeDispatchCount?: number;
   eventCount: number;
   decisions: DecisionAssertion[];
   decisionsUnresolvedTotal?: number | null;
@@ -141,6 +142,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSelectSearchHit,
   unreadFilesCount,
   contextBasketCount,
+  activeDispatchCount = 0,
   eventCount,
   decisions,
   decisionsUnresolvedTotal,
@@ -1128,18 +1130,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
 
             <Button
-              variant={contextBasketCount > 0 ? 'primary' : 'ghost'}
+              variant={contextBasketCount > 0 || activeDispatchCount > 0 ? 'primary' : 'ghost'}
               size="sm"
               data-topheader-handoff=""
               onClick={onOpenContextDrawer}
-              title={`交棒给智能体：打开证据篮组装上下文${
-                contextBasketCount > 0 ? `（已收集 ${contextBasketCount} 条）` : ''
+              title={`交棒给智能体：打开派发任务单中心${
+                contextBasketCount > 0 || activeDispatchCount > 0
+                  ? `（${[
+                      contextBasketCount > 0 ? `上下文篮 ${contextBasketCount} 条` : '',
+                      activeDispatchCount > 0 ? `活跃任务单 ${activeDispatchCount} 个` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}）`
+                  : ''
               }；⌘/Ctrl+Shift+C 可直接复制增量任务单`}
-              className={`whitespace-nowrap ${contextBasketCount === 0 ? 'text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]' : ''}`}
+              className={`whitespace-nowrap ${contextBasketCount === 0 && activeDispatchCount === 0 ? 'text-[color:var(--ink-soft)] hover:text-[color:var(--ink-strong)]' : ''}`}
             >
               <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
               <span>交棒</span>
-              {contextBasketCount > 0 && (
+              {(contextBasketCount > 0 || activeDispatchCount > 0) && (
                 <span
                   key={basketPulseSeq > 0 ? `basket-pulse-${basketPulseSeq}` : 'basket-static'}
                   data-context-basket-badge=""
@@ -1148,7 +1157,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     basketPulseSeq > 0 ? 'glx-badge-pop' : ''
                   }`}
                 >
-                  {contextBasketCount}
+                  {contextBasketCount + activeDispatchCount}
                 </span>
               )}
             </Button>

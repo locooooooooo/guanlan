@@ -14,6 +14,7 @@
 | 工具与资源清单 | `TOOL_NAMES`（10 工具保序）、`tool_definitions` 与 `resource_definitions`；内置协作规范模板见 [`skills/guanlan/SKILL.md`](../../skills/guanlan/SKILL.md)。 | [`mcp/mod.rs`](../../native/crates/guanlan-service/src/mcp/mod.rs) |
 | 路径沙箱 | `validate_mcp_rel_path`、`validate_mcp_dir_prefix`、`is_sensitive_secret_path`。 | [`storage/sandbox.rs`](../../native/crates/guanlan-core/src/storage/sandbox.rs)、[`application/context.rs`](../../native/crates/guanlan-core/src/application/context.rs) |
 | 宿主配置与 Skill 安装 | `mcp_host_config` 替 6 大宿主合并配置；`mcp_install_skill`（`POST /api/v1/mcp/install-skill`）受控写入 `.claude/skills/guanlan/SKILL.md` 或 `.agents/skills/guanlan/SKILL.md`。 | [`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
+| 结构化代理 CLI | `guanlan agent <cmd>`（7 子命令 + `--json` 单行包络 + 确定性退出码 `0/2/3/4/5/6`），共用 `DynamicHttpBackend` 与双根沙箱，绝不直读工作区或 SQLite。 | [`agent/mod.rs`](../../native/crates/guanlan-service/src/agent/mod.rs) |
 
 ## 运行路径
 
@@ -65,6 +66,13 @@
 - `guanlan://dispatches/active`
 - `guanlan://dispatches/{dispatch_id}/brief`（校验 `dispatch_id` 无路径穿越）
 
+### 结构化代理 CLI（`guanlan agent`）
+
+供脚本、Orca / Codex 自动化流程与生命周期 Hook 使用的无状态终端代理：
+
+- **7 个子命令**：`status`、`resume`、`context`（默认 12000 字符预算裁剪，优先保留现行铁律与已确认决定）、`decisions`（支持 `--assert-no-p0` 命中 P0 返回退出码 `5`）、`checkpoint`（自动探测环境平台与 `worktree_path` / `branch`）、`propose`（支持 `--stdin` 完整 UTF-8 与 `--from-file`，前置过双根沙箱与 `is_sensitive_secret_path`，命中直接以退出码 `4` / `SECRET_PATH_DENIED` 拒绝）、`dispatch-report`（支持 `--from-git-status` 自动剔除 `.git/` 与凭据文件）。
+- **确定性退出码**：`0` 成功、`2` 参数错误、`3` 服务不可达/超时、`4` 路径越界或凭据/权限拒绝、`5` 存在未决 P0 卡点、`6` 任务单不存在或状态迁移非法；stdout 严格仅一行 JSON（`ok: true/false`），诊断走 stderr。
+
 ## 约束与失败行为
 
 - **代理不读工作区文件。** 读正文只能通过已索引的版本：先按相对路径精确匹配到 `file_id`，再按 `revision_id` 读。服务端同样只按 `revision_id` 提供，不提供任意路径下载。
@@ -83,6 +91,8 @@ cargo test --locked -p guanlan-service --lib -- mcp::
 cargo test --locked -p guanlan-service --test e05_concurrent_mcp_audit
 cargo test --locked -p guanlan-service --test ma01_ma02_runtime_worktree
 cargo test --locked -p guanlan-service --test ma03_ma04_dispatches
+cargo test --locked -p guanlan-service --test ma06_agent_cli
+cargo test --locked -p guanlan-service --test ma07_dispatch_launch
 ```
 根目录并发与多 Worktree 冒烟：`node scripts/smoke-multi-worktree.mjs`。
 

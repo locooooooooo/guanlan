@@ -202,10 +202,10 @@ export interface McpHostTargetMeta {
 
 export const MCP_HOST_TARGETS: readonly McpHostTargetMeta[] = [
   {
-    id: 'zcode',
-    label: 'ZCode',
+    id: 'orca',
+    label: 'Orca',
     targetPath: '.mcp.json',
-    description: '工作区根目录 .mcp.json（stdio 代理）',
+    description: 'Orca 工作区 .mcp.json（stdio 代理 + --workspace auto）',
   },
   {
     id: 'claude_code',
@@ -214,10 +214,28 @@ export const MCP_HOST_TARGETS: readonly McpHostTargetMeta[] = [
     description: '项目级 .mcp.json（含 type: "stdio"）',
   },
   {
+    id: 'codex',
+    label: 'Codex',
+    targetPath: '.codex/config.toml',
+    description: 'Codex 工作区 .codex/config.toml（mcp_servers.guanlan）',
+  },
+  {
     id: 'cursor',
     label: 'Cursor',
     targetPath: '.cursor/mcp.json',
     description: '工作区 .cursor/mcp.json（Cursor MCP）',
+  },
+  {
+    id: 'zcode',
+    label: 'ZCode',
+    targetPath: '.mcp.json',
+    description: '工作区根目录 .mcp.json（stdio 代理）',
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    targetPath: '.mcp.json',
+    description: 'Antigravity 工作区 .mcp.json（stdio 代理）',
   },
 ];
 
@@ -248,7 +266,7 @@ function buildGuanlanServerEntry(host: McpHostTarget, endpoint: string): Record<
   };
 }
 
-/** 生成指定宿主（ZCode / Claude Code / Cursor）的干净 JSON 配置 */
+/** 生成指定宿主（Orca / Claude Code / Codex / Cursor / ZCode / Antigravity）的干净 JSON 配置 */
 export function buildHostMcpJsonConfig(
   host: McpHostTarget,
   endpoint: string = GUANLAN_MCP_DEFAULT_ENDPOINT

@@ -280,11 +280,11 @@ pub(crate) struct McpHttpResponse {
 }
 
 impl McpHttpResponse {
-    fn is_success(&self) -> bool {
+    pub(crate) fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
 
-    fn error_text(&self) -> String {
+    pub(crate) fn error_text(&self) -> String {
         let code = self.body.get("code").and_then(Value::as_str).unwrap_or("");
         let error = self.body.get("error").and_then(Value::as_str).unwrap_or("");
         if code.is_empty() && error.is_empty() {
@@ -302,13 +302,21 @@ pub(crate) trait McpBackend {
     }
 }
 
-struct HttpBackend {
+pub(crate) struct HttpBackend {
     endpoint: String,
+    timeout: Duration,
 }
 
 impl HttpBackend {
-    fn new(endpoint: String) -> Self {
-        Self { endpoint }
+    pub(crate) fn new(endpoint: String) -> Self {
+        Self {
+            endpoint,
+            timeout: HTTP_TIMEOUT,
+        }
+    }
+
+    pub(crate) fn with_timeout(endpoint: String, timeout: Duration) -> Self {
+        Self { endpoint, timeout }
     }
 
     fn host_port(&self) -> Result<(String, u16), String> {
@@ -317,7 +325,7 @@ impl HttpBackend {
         Ok((host, port))
     }
 
-    fn call_with_headers(
+    pub(crate) fn call_with_headers(
         &self,
         req: &McpHttpRequest,
         extra_headers: &[(&str, &str)],
@@ -332,13 +340,14 @@ impl HttpBackend {
             .map_err(|e| format!("端点解析失败：{e}"))?
             .find(|a| a.ip().is_loopback())
             .ok_or_else(|| format!("未解析出有效的本地回环地址：{host}:{port}"))?;
-        let mut stream = std::net::TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+        let connect_timeout = self.timeout.min(CONNECT_TIMEOUT);
+        let mut stream = std::net::TcpStream::connect_timeout(&addr, connect_timeout)
             .map_err(|e| format!("连接服务失败 {host}:{port}：{e}"))?;
         stream
-            .set_read_timeout(Some(HTTP_TIMEOUT))
+            .set_read_timeout(Some(self.timeout))
             .map_err(|e| e.to_string())?;
         stream
-            .set_write_timeout(Some(HTTP_TIMEOUT))
+            .set_write_timeout(Some(self.timeout))
             .map_err(|e| e.to_string())?;
 
         let mut head = format!(
@@ -389,6 +398,7 @@ pub(crate) struct DynamicHttpBackend {
     allow_auto_spawn: bool,
     exe_override: Option<PathBuf>,
     endpoint: Mutex<String>,
+    timeout: Duration,
 }
 
 impl DynamicHttpBackend {
@@ -419,7 +429,13 @@ impl DynamicHttpBackend {
             allow_auto_spawn,
             exe_override,
             endpoint: Mutex::new(endpoint),
+            timeout: HTTP_TIMEOUT,
         })
+    }
+
+    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     pub(crate) fn current_endpoint(&self) -> String {
@@ -431,7 +447,7 @@ impl McpBackend for DynamicHttpBackend {
     fn call(&self, req: McpHttpRequest) -> Result<McpHttpResponse, String> {
         let headers = [("X-Guanlan-Root-Key", self.target.root_key.as_str())];
         let ep = self.current_endpoint();
-        match HttpBackend::new(ep).call_with_headers(&req, &headers) {
+        match HttpBackend::with_timeout(ep, self.timeout).call_with_headers(&req, &headers) {
             Ok(resp) => Ok(resp),
             Err(first_err) => {
                 let refreshed = discover_or_spawn_endpoint(
@@ -441,7 +457,7 @@ impl McpBackend for DynamicHttpBackend {
                 )
                 .map_err(|e| format!("{first_err}；重连发现失败：{e}"))?;
                 *self.endpoint.lock().expect("动态端点锁") = refreshed.clone();
-                HttpBackend::new(refreshed).call_with_headers(&req, &headers)
+                HttpBackend::with_timeout(refreshed, self.timeout).call_with_headers(&req, &headers)
             }
         }
     }
@@ -1106,7 +1122,7 @@ fn tool_definitions() -> Vec<Value> {
     ]
 }
 
-fn validate_identifier_segment(field: &str, raw: &str) -> Result<String, String> {
+pub(crate) fn validate_identifier_segment(field: &str, raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(format!("{field} 不能为空"));
@@ -1137,7 +1153,7 @@ fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
     (&text[..end], true)
 }
 
-fn resolve_file(
+pub(crate) fn resolve_file(
     args: &Value,
     backend: &dyn McpBackend,
 ) -> Result<(String, String, String), String> {
@@ -1196,7 +1212,10 @@ fn resolve_file(
     Ok((file_id, path, current))
 }
 
-fn poll_job_until_settled(backend: &dyn McpBackend, job_id: &str) -> Result<Value, String> {
+pub(crate) fn poll_job_until_settled(
+    backend: &dyn McpBackend,
+    job_id: &str,
+) -> Result<Value, String> {
     for _ in 0..JOB_POLL_ATTEMPTS {
         let response = backend.call(McpHttpRequest {
             method: "GET",
@@ -1705,7 +1724,7 @@ fn tool_search_workspace(args: &Value, backend: &dyn McpBackend) -> Result<Value
     Ok(body)
 }
 
-fn attach_worktree_fields(target: &worktree::ResolvedWorkspaceTarget, obj: &mut Value) {
+pub(crate) fn attach_worktree_fields(target: &worktree::ResolvedWorkspaceTarget, obj: &mut Value) {
     let wt_root = target
         .worktree_meta
         .as_ref()
@@ -1725,7 +1744,10 @@ fn attach_worktree_fields(target: &worktree::ResolvedWorkspaceTarget, obj: &mut 
     }
 }
 
-fn sanitize_dual_root_rel_path(raw: &str, backend: &dyn McpBackend) -> Result<String, String> {
+pub(crate) fn sanitize_dual_root_rel_path(
+    raw: &str,
+    backend: &dyn McpBackend,
+) -> Result<String, String> {
     match backend.workspace_target() {
         Some(target) => worktree::remap_dual_root_path(raw, target).map_err(|e| e.to_string()),
         None => {
@@ -2166,7 +2188,7 @@ fn read_mcp_resource(uri: &str, backend: &dyn McpBackend) -> Result<Vec<Value>, 
     }
 }
 
-fn urlencode(text: &str) -> String {
+pub(crate) fn urlencode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {

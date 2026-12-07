@@ -612,3 +612,12 @@ Markdown = 模式 A `<guanlan_context>` XML；payload = 模式 B `guanlan-mcp/v1
 - **对账挂钩**：`verify_all` / `changed_paths` 对账完成后自动重扫编织（`reweave_candidate_clusters`）；`candidate` 态且本轮未再生成的旧簇清理，`adopted/dismissed` 保留。SSE `kinds` 增加 `candidates`。
 - **存储（contract-storage.md §11）**：`initiative_candidates` / `initiative_candidate_members` / `initiative_candidate_exclusions` 三表（幂等 DDL 追加）。
 - **红线**：采纳/否决/剔除全部经 HTTP 显式触发；绝不移动磁盘文件；绝不擅自改动既有正式事项归属（adopted 映射只作用于成员归属的固化）。
+
+---
+
+## 9. 协同任务单与安全派发扩展（MA-07）
+
+- **适配器探测**：`GET /api/v1/dispatch/adapters[?refresh=1]`。以 2 秒硬超时探测本机 `orca`、`claude`、`codex` CLI 可用性与版本（进程内缓存 60 秒，`refresh=1` 强制重探）。
+- **安全派发入口**：`POST /api/v1/dispatches/{dispatch_id}/launch`。请求体 `{ adapter: "orca"|"claude"|"codex"|"custom", custom_command?: string[], prompt_override?: string, dry_run?: bool }`。
+  - **防命令注入红线**：`sanitize_branch_slug` 将任意标题折叠为 ASCII `[a-z0-9/-]`（上限 48 字符，前缀 `guanlan/<id>-`）；`expand_launch_args` 拒绝一切壳解释器（`sh`、`bash`、`cmd.exe`、`powershell`、`pwsh` 等），严禁拼接 shell 字符串，直调 `Command::new(program).args(args)`；`{{brief_file}}` 仅写入系统临时目录 `%TEMP%/guanlan-dispatches/<dispatch_id>.json`，绝不落入用户工作区。
+  - **状态语义**：`dry_run=true` 返回展开后的 `(program, args, branch_slug, brief_file, fallback_command)`；实际派发带 10 秒超时，成功退出后若任务单仍为 `issued` 则经唯一写线程推进至 `in_progress` 并回填 stdout JSON 元数据（`worktree_path`/`branch`/`session_id`）；失败或超时保持任务单 `issued` 原态不丢单，并返回 HTTP 200 `{ ok: false, launched: false, fallback_command }` 供前端降级复制 3 行短令。

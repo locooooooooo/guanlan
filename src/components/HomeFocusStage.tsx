@@ -52,6 +52,11 @@ export interface HomeFocusStageProps {
   onOpenDailyReview?: () => void;
   onDismissHandback?: () => void;
   onDispatchDecision?: (decisionId: string) => void;
+  onDispatchAfterResolve?: (p: {
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+  }) => void;
   onDispatchBurst?: (burst: WorkBurst) => void;
   onQuickResolved?: (p: {
     decisionId: string;
@@ -142,6 +147,7 @@ export const HomeFocusStage: React.FC<HomeFocusStageProps> = ({
   onOpenDailyReview,
   onDismissHandback,
   onDispatchDecision,
+  onDispatchAfterResolve,
   onDispatchBurst,
   onQuickResolved,
   onToggleOverview,
@@ -155,6 +161,11 @@ export const HomeFocusStage: React.FC<HomeFocusStageProps> = ({
   const [peekVisible, setPeekVisible] = useState(false);
   const [quickResolveOpen, setQuickResolveOpen] = useState(false);
   const [selectedOpt, setSelectedOpt] = useState<{ option: string; key: string } | null>(null);
+  const [justResolvedDispatch, setJustResolvedDispatch] = useState<{
+    decisionId: string;
+    fileId: string;
+    decisionText: string;
+  } | null>(null);
   const [filesExpanded, setFilesExpanded] = useState(false);
   const [deckIndex, setDeckIndex] = useState(0);
   const [hoverPaused, setHoverPaused] = useState(false);
@@ -822,10 +833,16 @@ export const HomeFocusStage: React.FC<HomeFocusStageProps> = ({
                   } as DecisionAssertion)
                 }
                 decisions={decisions}
+                onDispatchAfterResolve={onDispatchAfterResolve}
                 onQuickResolved={(p) => {
                   onQuickResolved(p);
                   setQuickResolveOpen(false);
                   setSelectedOpt(null);
+                  setJustResolvedDispatch({
+                    decisionId: p.decisionId,
+                    fileId: p.fileId,
+                    decisionText: p.decisionText,
+                  });
                 }}
               />
             </div>
@@ -844,6 +861,20 @@ export const HomeFocusStage: React.FC<HomeFocusStageProps> = ({
               >
                 <Scale className="size-3.5" aria-hidden="true" />
                 <span>{quickResolveOpen ? '收起拍板表单' : '原位拍板'}</span>
+              </button>
+            )}
+            {onDispatchAfterResolve && justResolvedDispatch?.decisionId === item.decisionId && (
+              <button
+                type="button"
+                data-brief-dispatch-after-resolve={item.decisionId}
+                onClick={() => {
+                  onDispatchAfterResolve(justResolvedDispatch);
+                  setJustResolvedDispatch(null);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[color:color-mix(in_srgb,var(--sem-memory)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--sem-memory)_12%,transparent)] px-3.5 py-2 text-[length:var(--text-ui)] leading-[var(--lh-ui)] font-medium text-[color:var(--sem-memory-ink)] hover:bg-[color:color-mix(in_srgb,var(--sem-memory)_18%,transparent)]"
+              >
+                <Send className="size-3.5" aria-hidden="true" />
+                <span>↗ 就此决策签发任务单</span>
               </button>
             )}
             {onDispatchDecision && (

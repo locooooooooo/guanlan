@@ -7,6 +7,7 @@
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
 | 入口 | 导入 `index.css`，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
+| 派发任务单中心 | 抽屉支持「派发新任务 / 活跃任务单」切换、主库目录规矩提取、三档派发底栏、6 宿主 MCP 配置与一键安装 `SKILL.md`；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
 | 装配层 | `App` 是**唯一**调用 `useWorkspaceStore()` 的地方。它只做装配：顶栏、工作区门禁、五个分节、弹窗栈。 | [`src/App.tsx`](../../src/App.tsx) |
 | 状态 | `useWorkspaceStore` 是一个自定义 Hook，不是状态库。全部状态、副作用与处理器都在里面，返回一个 `ctx` 对象。 | [`src/stores/useWorkspaceStore.tsx`](../../src/stores/useWorkspaceStore.tsx) |
 | 分节渲染 | `AppBanners`、`AppMainViews`、`AppLibraryStage`、`AppModalsStack`、`GlobalDirectorySidebar`（左侧目录栏仅展示当前聚焦的单个项目目录树，多项目切换与增删统一由顶栏 `TopHeader` 下拉触发）、`ProjectSwitchTransition`（切换聚焦项目期间的过渡条与整层遮罩），都接收 `{ ctx }`。 | [`src/components/app/`](../../src/components/app) |
@@ -71,7 +72,7 @@
 | 了解变化及其依据 | 气泡按编号列出事实，并说明本项待确认的事。按类别展示具体改动、现行规则、过往记录或决定的多份来源。首页会预取相关文档和核心界面、逻辑、测试模块的当前与上一版快照。标题清理 Git 提交前缀，脚本明细默认收起。[首页取数](../../src/components/HomeView.tsx) · [速览生成](../../src/utils/focusBubbles.ts) |
 | 停下来核对 | 底栏可关闭自动巡航。开启时，普通气泡在内页播完后可切到下一项，待拍板与待验收事项停在原位。内页有进度提示，悬停、展开文件明细、打开拍板表单或启用减少动态时暂停自动播放。[HomeFocusStage](../../src/components/HomeFocusStage.tsx) |
 | 理解待拍板的顺序 | 晨报、待拍板卡和收起的顶栏雷达共用已载入的未决计数。服务端总数更大时雷达显示 `N+`。首页待拍板与雷达优先级、逐项批阅视图先看来源冲突，再看阻塞项数、证据最早采集时间和决定编号。同等影响下，有有效采集时间的排在前面。卡片用最早采集时间显示悬置天数。[排序与分组](../../src/utils/decisionLists.ts) · [决策雷达](../../src/components/DecisionRadar.tsx) |
-| 作决定或交给智能体 | 在待拍板卡上点选方案或按数字键预选，原位展开拍板表单。待拍板卡和工作回合都可经「派给智能体」装入交棒抽屉。用户复制任务单时记录目标文件版本，目标换版后首页出现「去核对」。[首页装配](../../src/components/HomeView.tsx) · [概览卡](../../src/components/HomeBriefCards.tsx) |
+| 作决定或交给智能体 | 在待拍板卡上点选方案或按数字键预选，原位展开拍板表单，拍板成功后可直接「↗ 就此决策签发任务单」。待拍板卡和工作回合都可经「派给智能体」装入派发任务单中心。设置页工作区页签底部支持配置 Tier-3 自定义派发命令模板（仅存 `localStorage`）。用户复制任务单时记录目标文件版本，目标换版后首页出现「去核对」。[首页装配](../../src/components/HomeView.tsx) · [QuickResolveForm](../../src/components/QuickResolveForm.tsx) · [WorkspaceSettingsModal](../../src/components/modals/WorkspaceSettingsModal.tsx) |
 
 雷达展开时只计算当前所选的优先级、文档或批阅视图，已定案与状态未知的组在展开时才排序和渲染。首页隐藏全局目录侧栏，顶栏导航居中、两侧放工具。阶段分布独立于主区域，有专项且有已分类文档时才显示。「决策」槽把文档份数与未决事项数分开计数。[雷达](../../src/components/DecisionRadar.tsx) · [首页](../../src/components/HomeView.tsx)
 
@@ -99,7 +100,7 @@
 
 有后续游标时，`fetchAllFileSummaries` 每页最多读取 500 条，直接并入 `fileCacheRef`。续页复用首批筛选统计。游标失效时从新首页读取统计，工作区切换或启动请求被替换时取消在途分页。只有同一代际收齐全部文件 ID 才清理缓存和阅读进度。随后读取关联与服务状态，发现更新的代际就重新取数。[文件分页契约](../../native/docs/contract-query-api.md#13-get-apiv1files)
 
-实时更新靠 `subscribeWorkspaceStream` 订阅 `GET /api/v1/stream`。它为 `hello` 与 `workspace-change` **显式注册命名事件监听器**，因为 `EventSource.onmessage` 只收未命名事件。
+实时更新靠 `subscribeWorkspaceStream` 订阅 `GET /api/v1/stream`。它为 `hello`、`workspace-change` 与 `dispatch.updated` **显式注册命名事件监听器**，因为 `EventSource.onmessage` 只收未命名事件。
 
 ### 状态如何流动
 
