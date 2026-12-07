@@ -49,6 +49,8 @@
 
 任何一处偏差都会让库里出现两套并存的记录，也就是「第二套历史」。
 
+有一处偏差是有意留下的：`server/WorkspaceStore.ts` 里 `idx_files_ws_status_normpath` 的 `REPLACE` 查找串是空串，Rust 侧建在同名的索引上时用的是反斜杠（[`index/writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) 的 `FILES_PAGE_PATH_EXPR`），否则文件分页每页都要整序。索引不是历史：对拍只比表数据，旧管线照旧冻结。
+
 ## 规则版本
 
 两侧各有一个 `EXTRACT_RULE_VERSION`，目前都是 `v0.4.3`（Node 在 `server/WorkspaceStore.ts`，Rust 在 `index/writer.rs`）。版本号变化会触发全量重派生（删边加重抽），所以它是一次独立的变更，不与其他改动混在一起。卡点块解析器加入时刻意没有升这个版本：它只影响新版本的派生，存量工作区要等文件内容变化产生新版本后才会抽出陈述。

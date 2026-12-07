@@ -44,7 +44,7 @@ pub struct MigrationProbe {
     pub existing_db: bool,
     /// 当前 `PRAGMA user_version`
     pub from_version: i64,
-    /// 是否需要执行表结构/列升级或版本推进
+    /// 是否需要执行表结构/列升级、过期的文件分页索引重建或版本推进
     pub needs_migration: bool,
 }
 
@@ -77,6 +77,25 @@ pub fn check_schema_version_writable(conn: &Connection) -> Result<i64, GuanlanEr
     Ok(version)
 }
 
+/// 默认文件分页的排序索引是不是现行定义。
+///
+/// `files` 表还没建时算现行；建了表却没有 [`crate::index::writer::FILES_PAGE_INDEX_NAME`]，
+/// 或 `sqlite_master` 里存下的定义不含 [`crate::index::writer::FILES_PAGE_PATH_EXPR`]，都算过期。
+pub fn files_page_index_is_current(conn: &Connection) -> Result<bool, GuanlanError> {
+    conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files')
+                OR EXISTS(SELECT 1 FROM sqlite_master
+                           WHERE type = 'index' AND name = ?1
+                             AND instr(coalesce(sql, ''), ?2) > 0)",
+        rusqlite::params![
+            crate::index::writer::FILES_PAGE_INDEX_NAME,
+            crate::index::writer::FILES_PAGE_PATH_EXPR
+        ],
+        |row| row.get(0),
+    )
+    .map_err(internal_sql)
+}
+
 /// 探测是否属于需要平滑升级的既有库（区别于首次冷建空库）
 pub fn probe_schema_migration(conn: &Connection) -> Result<MigrationProbe, GuanlanError> {
     let from_version = check_schema_version_writable(conn)?;
@@ -91,6 +110,9 @@ pub fn probe_schema_migration(conn: &Connection) -> Result<MigrationProbe, Guanl
 
     let mut needs_migration = from_version < CURRENT_SCHEMA_VERSION;
     if !needs_migration && existing_db {
+        if !files_page_index_is_current(conn).unwrap_or(false) {
+            needs_migration = true;
+        }
         let missing_detail: i64 = conn
             .query_row(
                 "SELECT CASE WHEN EXISTS(SELECT 1 FROM pragma_table_info('statements') WHERE name = 'detail_json') THEN 0 ELSE 1 END",

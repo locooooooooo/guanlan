@@ -192,6 +192,91 @@ fn files_pagination_facets_and_order() {
 }
 
 #[test]
+fn file_pages_sort_by_slash_normalized_path() {
+    let (fixture, ws_id, store, _main) = setup_files("files-order");
+    for (index, path) in ["notes\\a.md", "notes0.md", "docs\\plan\\c.md", "docs0.md"]
+        .iter()
+        .enumerate()
+    {
+        fixture.file(
+            &ws_id,
+            &format!("f_order_{index}"),
+            path,
+            "md",
+            "方案",
+            "active",
+            None,
+        );
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = crate::query::list_files(
+            &store,
+            &FileListQuery {
+                limit: Some(2),
+                cursor: cursor.clone(),
+                ..Default::default()
+            },
+        )
+        .expect("翻页失败");
+        seen.extend(
+            page.items
+                .iter()
+                .map(|item| item.relative_path.replace('\\', "/")),
+        );
+        if !page.has_more {
+            break;
+        }
+        cursor = page.next_cursor;
+    }
+    let mut sorted = seen.clone();
+    sorted.sort();
+    assert_eq!(
+        seen, sorted,
+        "排序键是 `/` 分隔的路径，库里原样的反斜杠路径不能左右顺序"
+    );
+}
+
+#[test]
+fn file_pages_follow_the_sort_index_without_sorting() {
+    let (fixture, _ws, _store, _main) = setup_files("files-plan");
+    let plan_of = |sql: &str| -> Vec<String> {
+        let mut stmt = fixture
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("explain 准备");
+        let holes = vec![rusqlite::types::Value::Null; sql.matches('?').count()];
+        stmt.query_map(rusqlite::params_from_iter(holes), |r| r.get::<_, String>(3))
+            .expect("explain 查询")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("explain 收集")
+    };
+    let filters: Vec<String> = vec![
+        "f.workspace_id = ?".to_owned(),
+        "f.status = 'active'".to_owned(),
+    ];
+    let mut with_cursor = filters.clone();
+    with_cursor.push(super::file_cursor_clause());
+    for (label, sql) in [
+        ("首页", super::file_page_sql(&filters)),
+        ("续页", super::file_page_sql(&with_cursor)),
+    ] {
+        let plans = plan_of(&sql);
+        assert!(
+            plans
+                .iter()
+                .any(|p| p.contains(crate::index::writer::FILES_PAGE_INDEX_NAME)),
+            "文件分页{label}应走排序索引：{plans:?}"
+        );
+        assert!(
+            !plans.iter().any(|p| p.contains("USE TEMP B-TREE")),
+            "文件分页{label}应按索引顺序直读，不该每页整序：{plans:?}"
+        );
+    }
+}
+
+#[test]
 fn files_dir_filter_and_generation_binding() {
     let (fixture, ws_id, store, _main) = setup_files("files-dir");
     let docs = crate::query::list_files(

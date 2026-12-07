@@ -176,7 +176,20 @@ fn facets_cache() -> &'static FacetsCache {
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-const NORM_EXPR: &str = "REPLACE(f.current_path, '\\', '/')";
+const NORM_EXPR: &str = crate::index::writer::FILES_PAGE_PATH_EXPR;
+
+fn file_cursor_clause() -> String {
+    format!("({NORM_EXPR} > ? OR ({NORM_EXPR} = ? AND f.file_id > ?))")
+}
+
+fn file_page_sql(clauses: &[String]) -> String {
+    format!(
+        "SELECT f.* FROM files f WHERE {} \
+         ORDER BY {NORM_EXPR} ASC, f.file_id ASC \
+         LIMIT ?",
+        clauses.join(" AND ")
+    )
+}
 
 fn dir_clause(dir: &str) -> Option<(String, Vec<Value>)> {
     let dir = dir.replace('\\', "/");
@@ -305,20 +318,13 @@ pub fn list_files_tx(
     let filter_params = params.clone();
 
     if let Some(c) = &cursor {
-        clauses.push(format!(
-            "({NORM_EXPR} > ? OR ({NORM_EXPR} = ? AND f.file_id > ?))"
-        ));
+        clauses.push(file_cursor_clause());
         params.push(Value::from(c.k.clone()));
         params.push(Value::from(c.k.clone()));
         params.push(Value::from(c.s.clone()));
     }
 
-    let page_sql = format!(
-        "SELECT f.* FROM files f WHERE {} \
-         ORDER BY {NORM_EXPR} ASC, f.file_id ASC \
-         LIMIT ?",
-        clauses.join(" AND ")
-    );
+    let page_sql = file_page_sql(&clauses);
     let mut page_params = params;
     page_params.push(Value::from((limit + 1) as i64));
     let mut stmt = conn.prepare(&page_sql).map_err(internal_sql)?;
