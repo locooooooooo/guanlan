@@ -28,6 +28,10 @@ pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 /// 升级前一致性备份默认最大保留份数（保留最近 5 份）
 pub const MAX_MIGRATION_BACKUPS: usize = 5;
 
+/// 备份每一步拷贝的页数。目标库每一步都要提交一次事务，Windows 上一次提交要几毫秒：
+/// 64 页一步时 448 MB 的库要拷 13 秒以上，2048 页一步约 4 秒。
+pub const BACKUP_PAGES_PER_STEP: i32 = 2048;
+
 /// 单份自动一致性备份条目
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MigrationBackupEntry {
@@ -199,7 +203,7 @@ pub fn create_consistent_sqlite_backup(
                 GuanlanError::Internal(format!("初始化 SQLite Backup API 失败：{e}"))
             })?;
             backup
-                .run_to_completion(64, Duration::from_millis(5), None)
+                .run_to_completion(BACKUP_PAGES_PER_STEP, Duration::from_millis(5), None)
                 .map_err(|e| {
                     let _ = fs::remove_file(&tmp_path);
                     GuanlanError::Internal(format!("执行 SQLite Backup API 一致性备份失败：{e}"))
