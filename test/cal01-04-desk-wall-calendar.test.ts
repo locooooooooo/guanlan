@@ -18,12 +18,20 @@ import {
   buildWallMonthModel,
   cellMatchesWallFilter,
   extractDailySign,
+  localTodayKey,
 } from '../src/utils/deskCalendar';
 import type { MemoryRuleWall } from '../src/utils/memoryRules';
 import type { WorkBurst } from '../src/utils/sessionBursts';
 
 function readSrc(rel: string): string {
   return readFileSync(fileURLToPath(new URL(`../src/${rel}`, import.meta.url)), 'utf8');
+}
+
+function shiftDayKey(key: string, deltaDays: number): string {
+  const [year, month, day] = key.split('-').map(Number);
+  const shifted = new Date(year, month - 1, day + deltaDays);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}`;
 }
 
 function makeFile(id: string, relativePath: string, title = '文档'): FileRecord {
@@ -222,16 +230,18 @@ test('CAL-01/CAL-02：时间诚实过滤——历史工作回合与旧记忆严�
 });
 
 test('CAL-02：「今日清平」诚实空态——今日零活动零待决时不捏造占位盒，提供上一活跃日回看便签与核心卷宗', () => {
+  const todayKey = localTodayKey();
+  const prevActiveDay = shiftDayKey(todayKey, -3);
   const files = [
     makeFile('f_agents', 'AGENTS.md', '项目铁律'),
     makeFile('f_spec', 'docs/spec.md', '核心架构说明书'),
   ];
   const bursts = [
-    makeBurst('b_old', '2026-12-04', '收口检索路由性能', '2026-12-04T18:00:00+08:00'),
+    makeBurst('b_old', prevActiveDay, '收口检索路由性能', `${prevActiveDay}T18:00:00+08:00`),
   ];
   const peacefulModel = buildDeskDayPageModel({
-    selectedDate: '2026-12-07',
-    todayKey: '2026-12-07',
+    selectedDate: todayKey,
+    todayKey,
     files,
     bursts,
     decisions: [],
@@ -240,7 +250,7 @@ test('CAL-02：「今日清平」诚实空态——今日零活动零待决时�
   });
 
   assert.equal(peacefulModel.isPeacefulEmpty, true);
-  assert.equal(peacefulModel.prevActiveDay?.date, '2026-12-04');
+  assert.equal(peacefulModel.prevActiveDay?.date, prevActiveDay);
   assert.equal(peacefulModel.coreDocuments.length, 2);
 
   const html = renderToStaticMarkup(
@@ -252,8 +262,8 @@ test('CAL-02：「今日清平」诚实空态——今日零活动零待决时�
           file_id: 'f_spec',
           revision_id: 'f_spec_r1',
           kind: 'modified',
-          observed_at: '2026-12-04T18:00:00+08:00',
-          source_time: '2026-12-04T18:00:00+08:00',
+          observed_at: `${prevActiveDay}T18:00:00+08:00`,
+          source_time: `${prevActiveDay}T18:00:00+08:00`,
           topic_lane: '默认专题',
           headline: '旧记录变更',
           detail: '收口检索路由性能',
@@ -262,7 +272,7 @@ test('CAL-02：「今日清平」诚实空态——今日零活动零待决时�
       decisions: [],
       onOpenDoc: () => {},
       onOpenPanorama: () => {},
-      initialSelectedDate: '2026-12-07',
+      initialSelectedDate: todayKey,
     })
   );
 
