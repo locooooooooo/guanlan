@@ -31,6 +31,18 @@ function formatterFor(timeZone?: string): Intl.DateTimeFormat {
 function localPartsOf(iso: string, timeZone?: string): LocalParts | null {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
+  if (!timeZone) {
+    const year = date.getFullYear();
+    if (year >= 1000 && year <= 9999) {
+      return {
+        year: String(year),
+        month: pad2(date.getMonth() + 1),
+        day: pad2(date.getDate()),
+        hour: pad2(date.getHours()),
+        minute: pad2(date.getMinutes()),
+      };
+    }
+  }
   const bag: Record<string, string> = {};
   for (const part of formatterFor(timeZone).formatToParts(date)) {
     if (part.type !== 'literal') bag[part.type] = part.value;
@@ -38,6 +50,10 @@ function localPartsOf(iso: string, timeZone?: string): LocalParts | null {
   const { year, month, day, hour, minute } = bag;
   if (!year || !month || !day || !hour || !minute) return null;
   return { year, month, day, hour, minute };
+}
+
+function pad2(value: number): string {
+  return value < 10 ? `0${value}` : String(value);
 }
 
 function isDateOnly(iso: string): boolean {

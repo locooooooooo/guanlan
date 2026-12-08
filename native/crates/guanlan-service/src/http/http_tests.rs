@@ -51,8 +51,6 @@ CREATE TABLE IF NOT EXISTS files (
   status             TEXT NOT NULL DEFAULT 'active'
 );
 CREATE INDEX IF NOT EXISTS idx_files_ws ON files(workspace_id, status);
-CREATE INDEX IF NOT EXISTS idx_files_ws_status_normpath
-  ON files(workspace_id, status, REPLACE(current_path, '', '/'), file_id);
 
 CREATE TABLE IF NOT EXISTS path_aliases (
   workspace_id       TEXT NOT NULL,
@@ -304,6 +302,8 @@ impl Fixture {
         let conn = Connection::open(&db_path).expect("打开夹具库失败");
         conn.execute_batch(CONTRACT_DDL)
             .expect("按契约 DDL 建表失败");
+        conn.execute_batch(&guanlan_core::index::writer::files_page_index_ddl())
+            .expect("建文件分页索引失败");
         Self { dir, db_path, conn }
     }
 
@@ -1120,15 +1120,34 @@ async fn pagination_uses_expression_sort_indexes() {
             .expect("explain 收集")
     };
 
-    let plans = plan_of(
-        "SELECT f.* FROM files f WHERE f.workspace_id = 'w' AND f.status = 'active'          ORDER BY REPLACE(f.current_path, '\', '/') ASC, f.file_id ASC LIMIT 100",
-    );
-    assert!(
-        plans
-            .iter()
-            .any(|p| p.contains("idx_files_ws_status_normpath")),
-        "文件分页应命中规范化路径表达式索引：{plans:?}"
-    );
+    let norm = guanlan_core::index::writer::FILES_PAGE_PATH_EXPR;
+    let files_page = |tail: &str| {
+        format!(
+            "SELECT f.* FROM files f WHERE f.workspace_id = 'w' AND f.status = 'active' {tail} \
+             ORDER BY {norm} ASC, f.file_id ASC LIMIT 100"
+        )
+    };
+    for (label, sql) in [
+        ("首页", files_page("")),
+        (
+            "游标续页",
+            files_page(&format!(
+                "AND ({norm} > 'k' OR ({norm} = 'k' AND f.file_id > 'id'))"
+            )),
+        ),
+    ] {
+        let plans = plan_of(&sql);
+        assert!(
+            plans
+                .iter()
+                .any(|p| p.contains(guanlan_core::index::writer::FILES_PAGE_INDEX_NAME)),
+            "文件分页{label}应命中规范化路径表达式索引：{plans:?}"
+        );
+        assert!(
+            !plans.iter().any(|p| p.contains("USE TEMP B-TREE")),
+            "文件分页{label}应按索引顺序直读，不该整序：{plans:?}"
+        );
+    }
 
     let plans = plan_of(
         "SELECT e.* FROM events e WHERE e.workspace_id = 'w'          ORDER BY COALESCE(e.occurred_at, '') DESC, e.seq DESC LIMIT 50",

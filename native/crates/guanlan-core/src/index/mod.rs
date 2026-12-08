@@ -74,7 +74,9 @@ pub use state_machine::{
 pub use writeback::{
     apply_decision_writeback, ensure_not_archived, CasConflict, WritebackInput, WritebackOutcome,
 };
-pub use writer::{CheckpointInput, NewEvent, SnapshotOutcome, Writer, EXTRACT_RULE_VERSION};
+pub use writer::{
+    CheckpointInput, LatestRevisionHead, NewEvent, SnapshotOutcome, Writer, EXTRACT_RULE_VERSION,
+};
 
 /// 对账选项
 #[derive(Debug, Clone)]
@@ -277,18 +279,79 @@ fn can_claim_file_identity(root: &Path, row: &FileRow, incoming_rel: &str) -> bo
     true
 }
 
+/// 采集到的文件数达到这个量级时，身份识别一次预载全库的文件行、最新版本头与路径别名，
+/// 不再逐个文件各查两次库。定向对账只有几个文件，预载反而更慢，所以按文件数切换。
+pub const BULK_IDENTITY_MIN_FILES: usize = 2000;
+
+struct IdentityLookups<'a> {
+    writer: &'a Writer,
+    rows: Option<HashMap<String, FileRow>>,
+    heads: Option<HashMap<String, LatestRevisionHead>>,
+    aliases: Option<HashMap<String, String>>,
+}
+
+impl<'a> IdentityLookups<'a> {
+    fn new(writer: &'a Writer, workspace_id: &str, bulk: bool) -> Result<Self, GuanlanError> {
+        if !bulk {
+            return Ok(Self {
+                writer,
+                rows: None,
+                heads: None,
+                aliases: None,
+            });
+        }
+        Ok(Self {
+            writer,
+            rows: Some(writer.all_file_rows()?),
+            heads: Some(writer.latest_revision_heads()?),
+            aliases: Some(writer.path_aliases_of(workspace_id)?),
+        })
+    }
+
+    fn file(&self, file_id: &str) -> Result<Option<FileRow>, GuanlanError> {
+        match &self.rows {
+            Some(rows) => Ok(rows.get(file_id).cloned()),
+            None => self.writer.get_file(file_id),
+        }
+    }
+
+    fn latest(&self, file_id: &str) -> Result<Option<LatestRevisionHead>, GuanlanError> {
+        match &self.heads {
+            Some(heads) => Ok(heads.get(file_id).cloned()),
+            None => Ok(self
+                .writer
+                .latest_revision(file_id)?
+                .map(|row| LatestRevisionHead {
+                    revision_id: row.revision_id,
+                    seq: row.seq,
+                    content_hash: row.content_hash,
+                })),
+        }
+    }
+
+    fn by_alias(&self, workspace_id: &str, path: &str) -> Result<Option<FileRow>, GuanlanError> {
+        match &self.aliases {
+            Some(aliases) => match aliases.get(path) {
+                Some(file_id) => self.file(file_id),
+                None => Ok(None),
+            },
+            None => self.writer.resolve_file_by_alias(workspace_id, path),
+        }
+    }
+}
+
 fn allocate_new_file_id(
-    writer: &Writer,
+    lookups: &IdentityLookups,
     root_key: &str,
     rel_path: &str,
 ) -> Result<String, GuanlanError> {
     let base = stable_file_id(root_key, rel_path);
-    if writer.get_file(&base)?.is_none() {
+    if lookups.file(&base)?.is_none() {
         return Ok(base);
     }
     for idx in 1u64..10_000 {
         let candidate = stable_file_id(root_key, &format!("{rel_path}#dup{idx}"));
-        if writer.get_file(&candidate)?.is_none() {
+        if lookups.file(&candidate)?.is_none() {
             return Ok(candidate);
         }
     }
@@ -406,6 +469,24 @@ fn reconcile_collected(
     collected: collector::CollectResult,
     started: Instant,
 ) -> Result<ReconcileReport, GuanlanError> {
+    reconcile_collected_with(
+        writer,
+        options,
+        workspace,
+        collected,
+        started,
+        BULK_IDENTITY_MIN_FILES,
+    )
+}
+
+fn reconcile_collected_with(
+    writer: &mut Writer,
+    options: &ReconcileOptions,
+    workspace: WorkspaceRecord,
+    collected: collector::CollectResult,
+    started: Instant,
+    bulk_identity_min_files: usize,
+) -> Result<ReconcileReport, GuanlanError> {
     let workspace_id = workspace.workspace_id.clone();
     let observed_at = options.observed_at.clone().unwrap_or_else(clock::now_iso);
     let initial_baseline = !writer.has_baseline(&workspace_id)?;
@@ -433,7 +514,26 @@ fn reconcile_collected(
     let mut pending: Vec<PendingRevision> = Vec::new();
     let mut unchanged: Vec<UnchangedUpdate> = Vec::new();
     let workspace_root = Path::new(&workspace.root_path);
-    let mut missing_candidates: Vec<FileRow> = writer.list_recovery_candidates(&workspace_id)?;
+    let lookups = IdentityLookups::new(
+        writer,
+        &workspace_id,
+        collected.files.len() >= bulk_identity_min_files,
+    )?;
+    let mut recovery_pool: Vec<Option<FileRow>> = writer
+        .list_recovery_candidates(&workspace_id)?
+        .into_iter()
+        .map(Some)
+        .collect();
+    let mut recovery_by_hash: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, candidate) in recovery_pool.iter().enumerate() {
+        let candidate = candidate.as_ref().expect("恢复候选池刚建好，还没有空位");
+        if let Some(latest) = lookups.latest(&candidate.file_id)? {
+            recovery_by_hash
+                .entry(latest.content_hash)
+                .or_default()
+                .push(index);
+        }
+    }
     let mut path_index = HashMap::new();
     let mut ambiguous_paths = HashSet::new();
     for (path, id) in writer.all_path_ids(&workspace_id)? {
@@ -449,16 +549,16 @@ fn reconcile_collected(
         let rel_path = normalize_rel_path(&file.relative_path);
 
         let exact = if ambiguous_paths.contains(&rel_path) {
-            writer.find_file_by_path(&workspace_id, &rel_path)?
+            lookups.writer.find_file_by_path(&workspace_id, &rel_path)?
         } else if let Some(id) = path_index.get(&rel_path) {
-            writer.get_file(id)?
+            lookups.file(id)?
         } else {
             None
         };
         let mut file_row = match exact {
             Some(row) => Some(row),
-            None => writer
-                .resolve_file_by_alias(&workspace_id, &rel_path)?
+            None => lookups
+                .by_alias(&workspace_id, &rel_path)?
                 .filter(|row| can_claim_file_identity(workspace_root, row, &rel_path)),
         };
         let mut recovered_missing = false;
@@ -467,7 +567,7 @@ fn reconcile_collected(
 
         if file_row.is_none() {
             let predicted_id = stable_file_id(&workspace.root_key, &rel_path);
-            if let Some(predicted) = writer.get_file(&predicted_id)? {
+            if let Some(predicted) = lookups.file(&predicted_id)? {
                 if can_claim_file_identity(workspace_root, &predicted, &rel_path) {
                     file_row = Some(predicted);
                     evidence = "same_hash_candidate";
@@ -478,9 +578,9 @@ fn reconcile_collected(
         if file_row.is_none() && file.stable {
             let mut matched: Option<usize> = None;
             let mut hits = 0usize;
-            for (index, candidate) in missing_candidates.iter().enumerate() {
-                if let Some(revision) = writer.latest_revision(&candidate.file_id)? {
-                    if revision.content_hash == file.sha256 {
+            if let Some(indices) = recovery_by_hash.get(&file.sha256) {
+                for &index in indices {
+                    if recovery_pool[index].is_some() {
                         hits += 1;
                         matched = Some(index);
                     }
@@ -488,7 +588,7 @@ fn reconcile_collected(
             }
             if hits == 1 {
                 let index = matched.expect("命中数为 1 时必有匹配下标");
-                let candidate = missing_candidates.remove(index);
+                let candidate = recovery_pool[index].take().expect("命中的恢复候选仍在池中");
                 file_row = Some(candidate);
                 recovered_missing = true;
                 evidence = "same_hash_candidate";
@@ -506,9 +606,9 @@ fn reconcile_collected(
 
         let file_id = match &file_row {
             Some(row) => row.file_id.clone(),
-            None => allocate_new_file_id(writer, &workspace.root_key, &rel_path)?,
+            None => allocate_new_file_id(&lookups, &workspace.root_key, &rel_path)?,
         };
-        let latest = writer.latest_revision(&file_id)?;
+        let latest = lookups.latest(&file_id)?;
 
         if let Some(latest) = &latest {
             if latest.content_hash == file.sha256 {

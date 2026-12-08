@@ -290,6 +290,26 @@ export function collectMergedFolderOptions(
   });
 }
 
+function createChildLookupByParentAndName<N extends { name: string }>(
+  attach: (parent: N, child: N) => void
+): (parent: N, name: string, create: () => N) => N {
+  const byParent = new Map<N, Map<string, N>>();
+  return (parent, name, create) => {
+    let byName = byParent.get(parent);
+    if (!byName) {
+      byName = new Map();
+      byParent.set(parent, byName);
+    }
+    let child = byName.get(name);
+    if (!child) {
+      child = create();
+      byName.set(name, child);
+      attach(parent, child);
+    }
+    return child;
+  };
+}
+
 /** 构建挂载参考工作区的只读目录树（侧栏「挂载目录」区渲染用）。 */
 export function buildMountedFolderTree(
   items: readonly MountedFileEntryDto[],
@@ -305,6 +325,9 @@ export function buildMountedFolderTree(
     directFiles: [],
     children: [],
   };
+  const childOf = createChildLookupByParentAndName<MountedFolderNode>((parent, child) => {
+    parent.children.push(child);
+  });
 
   const ensureDir = (rawDir: string): MountedFolderNode => {
     const norm = normalizeFolderPath(rawDir);
@@ -313,12 +336,13 @@ export function buildMountedFolderTree(
     let acc = '';
     for (const part of norm.split('/').filter(Boolean)) {
       acc = acc ? `${acc}/${part}` : part;
-      let child = node.children.find((c) => c.name === part);
-      if (!child) {
-        child = { name: part, path: acc, total: 0, directFiles: [], children: [] };
-        node.children.push(child);
-      }
-      node = child;
+      node = childOf(node, part, () => ({
+        name: part,
+        path: acc,
+        total: 0,
+        directFiles: [],
+        children: [],
+      }));
     }
     return node;
   };
@@ -333,13 +357,14 @@ export function buildMountedFolderTree(
       let acc = '';
       for (const part of norm.split('/').filter(Boolean)) {
         acc = acc ? `${acc}/${part}` : part;
-        let child = node.children.find((c) => c.name === part);
-        if (!child) {
-          child = { name: part, path: acc, total: 0, directFiles: [], children: [] };
-          node.children.push(child);
-        }
-        child.total += 1;
-        node = child;
+        node = childOf(node, part, () => ({
+          name: part,
+          path: acc,
+          total: 0,
+          directFiles: [],
+          children: [],
+        }));
+        node.total += 1;
       }
     }
     node.directFiles.push(item);
@@ -462,6 +487,9 @@ export function buildProjectFolderTree(
     directFiles: [],
     children: [],
   };
+  const childOf = createChildLookupByParentAndName<ProjectFolderNode>((parent, child) => {
+    parent.children.push(child);
+  });
 
   const ensureDir = (rawDir: string): ProjectFolderNode => {
     const norm = normalizeFolderPath(rawDir);
@@ -470,19 +498,14 @@ export function buildProjectFolderTree(
     let acc = '';
     for (const part of norm.split('/').filter(Boolean)) {
       acc = acc ? `${acc}/${part}` : part;
-      let child = node.children.find((c) => c.name === part);
-      if (!child) {
-        child = {
-          name: part,
-          path: acc,
-          total: 0,
-          isEmpty: true,
-          directFiles: [],
-          children: [],
-        };
-        node.children.push(child);
-      }
-      node = child;
+      node = childOf(node, part, () => ({
+        name: part,
+        path: acc,
+        total: 0,
+        isEmpty: true,
+        directFiles: [],
+        children: [],
+      }));
     }
     return node;
   };
@@ -497,20 +520,15 @@ export function buildProjectFolderTree(
       let acc = '';
       for (const part of norm.split('/').filter(Boolean)) {
         acc = acc ? `${acc}/${part}` : part;
-        let child = node.children.find((c) => c.name === part);
-        if (!child) {
-          child = {
-            name: part,
-            path: acc,
-            total: 0,
-            isEmpty: false,
-            directFiles: [],
-            children: [],
-          };
-          node.children.push(child);
-        }
-        child.total += 1;
-        node = child;
+        node = childOf(node, part, () => ({
+          name: part,
+          path: acc,
+          total: 0,
+          isEmpty: false,
+          directFiles: [],
+          children: [],
+        }));
+        node.total += 1;
       }
     }
     node.directFiles.push(item);

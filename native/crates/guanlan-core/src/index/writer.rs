@@ -2,7 +2,7 @@
 //!
 //! 契约：native/docs/contract-storage.md §1（DDL）、§2（身份）、
 //! §3（快照落盘）、§4（写入顺序）。SQL 与 `server/WorkspaceStore.ts` 逐字一致，
-//! 改动前先对 TS 源。
+//! 改动前先对 TS 源。唯一的例外是文件分页的排序索引，见 [`FILES_PAGE_PATH_EXPR`]。
 //!
 //! **唯一写入者**：本结构持有库里唯一的一条可写连接，由服务层的唯一写线程独占。
 //! 读侧仍走 `storage::ReadonlyStore` 的只读连接池，两侧靠 WAL 并行。
@@ -82,11 +82,39 @@ pub struct CachedPdfRow {
     pub plain_text: String,
 }
 
+/// 文件最新版本里身份识别与版本规划用得到的字段，见 [`Writer::latest_revision_heads`]。
+#[derive(Debug, Clone)]
+pub struct LatestRevisionHead {
+    pub revision_id: String,
+    pub seq: i64,
+    pub content_hash: String,
+}
+
 /// 抽取规则版本（`WorkspaceStore.ts:131`）：规则升级时重建派生索引并记录。
 ///
 /// 本次落地**沿用既有版本号**：升版本会触发全量重派生（删边 + 重抽），
 /// 属于独立变更，不应与「写入侧接管」混在一次提交里。
 pub const EXTRACT_RULE_VERSION: &str = "v0.4.3";
+
+/// 默认文件分页的排序访问路径 `idx_files_ws_status_normpath` 的名字。
+///
+/// 定义由 [`files_page_index_ddl`] 给出；旧库里定义过期的同名索引在
+/// [`crate::storage::migration::probe_schema_migration`] 里被认出，随后 drop 重建。
+pub const FILES_PAGE_INDEX_NAME: &str = "idx_files_ws_status_normpath";
+
+/// 文件分页的排序键：`files.current_path` 的 `/` 分隔写法。
+///
+/// `query::files` 的分页 SQL 与 [`files_page_index_ddl`] 共用这一个式子。SQLite 按字面
+/// 认表达式索引，差一个字符，规划器就退回每页 `USE TEMP B-TREE FOR ORDER BY`。
+/// 旧 Node 管线的同名索引把 `REPLACE` 的查找串写成了空串，那份冻结不改。
+pub const FILES_PAGE_PATH_EXPR: &str = "REPLACE(current_path, '\\', '/')";
+
+/// 建默认文件分页的排序索引；幂等，库里有同名索引时不动它。
+pub fn files_page_index_ddl() -> String {
+    format!(
+        "CREATE INDEX IF NOT EXISTS {FILES_PAGE_INDEX_NAME} ON files(workspace_id, status, {FILES_PAGE_PATH_EXPR}, file_id)"
+    )
+}
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -112,8 +140,6 @@ CREATE TABLE IF NOT EXISTS files (
   status             TEXT NOT NULL DEFAULT 'active'
 );
 CREATE INDEX IF NOT EXISTS idx_files_ws ON files(workspace_id, status);
-CREATE INDEX IF NOT EXISTS idx_files_ws_status_normpath
-  ON files(workspace_id, status, REPLACE(current_path, '', '/'), file_id);
 
 CREATE TABLE IF NOT EXISTS path_aliases (
   workspace_id       TEXT NOT NULL,
@@ -700,8 +726,16 @@ impl Writer {
 
     fn ensure_schema(&self) -> Result<(), GuanlanError> {
         crate::storage::migration::run_safe_schema_migration(&self.conn, &self.data_dir, |conn| {
+            if !crate::storage::migration::files_page_index_is_current(conn)? {
+                conn.execute_batch(&format!("DROP INDEX IF EXISTS {FILES_PAGE_INDEX_NAME};"))
+                    .map_err(|e| {
+                        GuanlanError::Internal(format!("删除过期的文件分页索引失败：{e}"))
+                    })?;
+            }
             conn.execute_batch(SCHEMA)
                 .map_err(|e| GuanlanError::Internal(format!("按契约 DDL 建表失败：{e}")))?;
+            conn.execute_batch(&files_page_index_ddl())
+                .map_err(|e| GuanlanError::Internal(format!("建文件分页索引失败：{e}")))?;
             conn.execute_batch(crate::index::search_index::SEARCH_DDL)
                 .map_err(|e| GuanlanError::Internal(format!("按契约 DDL 建检索索引失败：{e}")))?;
             let has_detail: i64 = conn
@@ -981,6 +1015,73 @@ impl Writer {
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(internal_sql)?;
         Ok(rows)
+    }
+
+    /// 全部文件行，按 `file_id` 取。整表读一次，替代逐个 [`Writer::get_file`]。
+    pub fn all_file_rows(&self) -> Result<HashMap<String, FileRow>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM files")
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map([], |row| -> rusqlite::Result<(String, FileRow)> {
+                Ok((row.get("file_id")?, file_row(row)?))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        Ok(HashMap::from_iter(rows))
+    }
+
+    /// 每个文件的最新版本头，按 `file_id` 取。单条 GROUP BY 替代逐个
+    /// [`Writer::latest_revision`]，取的是同一行（`seq` 非空，最大的就是最新的）。
+    pub fn latest_revision_heads(
+        &self,
+    ) -> Result<HashMap<String, LatestRevisionHead>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.file_id, r.revision_id, r.seq, r.content_hash
+                 FROM revisions r
+                 JOIN (SELECT file_id, MAX(seq) AS max_seq FROM revisions GROUP BY file_id) m
+                   ON m.file_id = r.file_id AND m.max_seq = r.seq",
+            )
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    LatestRevisionHead {
+                        revision_id: row.get(1)?,
+                        seq: row.get(2)?,
+                        content_hash: row.get(3)?,
+                    },
+                ))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        Ok(HashMap::from_iter(rows))
+    }
+
+    /// 工作区的路径别名，`path` → `file_id`。整表读一次，替代逐个
+    /// [`Writer::resolve_file_by_alias`] 里的别名查询。
+    pub fn path_aliases_of(
+        &self,
+        workspace_id: &str,
+    ) -> Result<HashMap<String, String>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, file_id FROM path_aliases WHERE workspace_id = ?")
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map(params![workspace_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(internal_sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal_sql)?;
+        Ok(HashMap::from_iter(rows))
     }
 
     /// 身份恢复候选（missing / trashed 行；由 SQL 侧过滤替代全表 FileRow 反序列化）
@@ -3555,6 +3656,188 @@ mod tests {
             .expect("读版本");
         assert_eq!(version3, 3, "旧库应被条件升级到 3");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn page_sort_plan(conn: &Connection, ws_id: &str) -> Vec<String> {
+        conn.prepare(&format!(
+            "EXPLAIN QUERY PLAN SELECT f.* FROM files f WHERE f.workspace_id = ?1 AND f.status = 'active' \
+             AND ({FILES_PAGE_PATH_EXPR} > 'k' OR ({FILES_PAGE_PATH_EXPR} = 'k' AND f.file_id > 'id')) \
+             ORDER BY {FILES_PAGE_PATH_EXPR} ASC, f.file_id ASC LIMIT 100"
+        ))
+        .expect("explain 准备")
+        .query_map([ws_id], |row| row.get::<_, String>(3))
+        .expect("explain 查询")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("explain 收集")
+    }
+
+    fn page_index_sql(conn: &Connection) -> String {
+        conn.query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?1",
+            [FILES_PAGE_INDEX_NAME],
+            |row| row.get(0),
+        )
+        .expect("读索引定义")
+    }
+
+    fn seed_page_index_fixture(tag: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "guanlan-writer-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = format!(
+            r"H:\guanlan-writer-fixture\{}",
+            dir.file_name().expect("名").to_string_lossy()
+        );
+        let writer = Writer::open_at(&dir, &root).expect("打开写库");
+        let ws_id = writer.workspace().expect("工作区行").workspace_id;
+        for (index, path) in ["b\\二.md", "a\\一.md", "c\\三.md"].iter().enumerate() {
+            writer
+                .insert_file(&FileRow {
+                    file_id: format!("f_page_{index}"),
+                    workspace_id: ws_id.clone(),
+                    current_path: (*path).to_owned(),
+                    format: "md".to_owned(),
+                    title: "标题".to_owned(),
+                    role: "方案".to_owned(),
+                    first_observed_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                    last_observed_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                    last_mtime_ms: 0.0,
+                    last_revision_id: None,
+                    status: "active".to_owned(),
+                })
+                .expect("插入文件行");
+        }
+        (dir, root)
+    }
+
+    fn backup_count(data_dir: &Path) -> usize {
+        std::fs::read_dir(data_dir.join("backups"))
+            .map(|entries| entries.filter_map(Result::ok).count())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn fresh_database_gets_the_current_page_sort_index() {
+        let (dir, root) = seed_page_index_fixture("page-index-fresh");
+        let writer = Writer::open_at(&dir, &root).expect("重开写库");
+        assert!(
+            page_index_sql(writer.conn()).contains(FILES_PAGE_PATH_EXPR),
+            "新库的分页索引应建在现行表达式上"
+        );
+        assert!(
+            crate::storage::migration::files_page_index_is_current(writer.conn())
+                .expect("探测分页索引"),
+            "新库的分页索引应被认作现行定义"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_page_sort_index_is_rebuilt_in_place_on_reopen() {
+        let (dir, root) = seed_page_index_fixture("page-index-stale");
+        let ws_id = {
+            let raw = Connection::open(dir.join("index.db")).expect("打开原库");
+            raw.execute_batch(&format!(
+                "DROP INDEX {FILES_PAGE_INDEX_NAME};
+                 CREATE INDEX {FILES_PAGE_INDEX_NAME}
+                   ON files(workspace_id, status, REPLACE(current_path, '', '/'), file_id);"
+            ))
+            .expect("换回过期定义");
+            raw.query_row("SELECT workspace_id FROM workspaces", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .expect("工作区")
+        };
+        let before = {
+            let raw = Connection::open(dir.join("index.db")).expect("打开原库");
+            page_sort_plan(&raw, &ws_id)
+        };
+        assert!(
+            before.iter().any(|p| p.contains("USE TEMP B-TREE")),
+            "过期索引下分页要整序，否则这个测试没有测到东西：{before:?}"
+        );
+        assert_eq!(backup_count(&dir), 0, "换定义前没有备份");
+
+        let writer = Writer::open_at(&dir, &root).expect("带着过期索引重开写库");
+        let plan = page_sort_plan(writer.conn(), &ws_id);
+        assert!(
+            page_index_sql(writer.conn()).contains(FILES_PAGE_PATH_EXPR),
+            "过期的分页索引应就地重建成现行定义"
+        );
+        assert!(
+            !plan.iter().any(|p| p.contains("USE TEMP B-TREE")),
+            "重建后分页应按索引顺序直读：{plan:?}"
+        );
+        let files: i64 = writer
+            .conn()
+            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+            .expect("数文件行");
+        assert_eq!(files, 3, "重建索引不动数据");
+        let version: i64 = writer
+            .conn()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("读版本");
+        assert_eq!(version, 3, "就地重建不改 schema 版本");
+        assert_eq!(backup_count(&dir), 1, "动既有库的结构前先留一份备份");
+        let _ = writer;
+
+        let again = Writer::open_at(&dir, &root).expect("再开一次");
+        assert!(
+            !crate::storage::migration::probe_schema_migration(again.conn())
+                .expect("探测")
+                .needs_migration,
+            "索引已是现行定义，不再算需要迁移"
+        );
+        assert_eq!(backup_count(&dir), 1, "不再迁移，就不再备份");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_page_sort_index_is_recreated_on_reopen() {
+        let (dir, root) = seed_page_index_fixture("page-index-missing");
+        let raw = Connection::open(dir.join("index.db")).expect("打开原库");
+        raw.execute_batch(&format!("DROP INDEX {FILES_PAGE_INDEX_NAME};"))
+            .expect("删掉分页索引");
+        drop(raw);
+        let writer = Writer::open_at(&dir, &root).expect("缺索引重开写库");
+        assert!(
+            page_index_sql(writer.conn()).contains(FILES_PAGE_PATH_EXPR),
+            "缺了的分页索引应按现行定义补上"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_page_sort_index_rebuild_keeps_the_old_index() {
+        let (dir, root) = seed_page_index_fixture("page-index-rollback");
+        let stale_ddl = format!(
+            "DROP INDEX {FILES_PAGE_INDEX_NAME};
+             CREATE INDEX {FILES_PAGE_INDEX_NAME}
+               ON files(workspace_id, status, REPLACE(current_path, '', '/'), file_id);"
+        );
+        let writer = Writer::open_at(&dir, &root).expect("打开写库");
+        writer
+            .conn()
+            .execute_batch(&stale_ddl)
+            .expect("换回过期定义");
+        let outcome =
+            crate::storage::migration::run_safe_schema_migration(writer.conn(), &dir, |conn| {
+                conn.execute_batch(&format!("DROP INDEX {FILES_PAGE_INDEX_NAME};"))
+                    .map_err(|e| GuanlanError::Internal(e.to_string()))?;
+                Err(GuanlanError::Internal("注入的失败".to_owned()))
+            });
+        assert!(outcome.is_err(), "注入的失败应原样返回");
+        assert!(
+            page_index_sql(writer.conn()).contains("REPLACE(current_path, '', '/')"),
+            "重建中途失败时事务回滚，过期索引原样留着，库照常可用"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

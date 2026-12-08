@@ -269,6 +269,55 @@ test('buildProjectFolderTree & projectSearchHitsToItems：多项目树空目录�
   assert.equal(mapped[0].sourceWorkspace?.name, '项目 B');
 });
 
+test('非当前项目的目录树：同一目录下数万个子目录时仍在线性时间内建成', () => {
+  const width = 50_000;
+  const leaf = (i: number): string => `leaf_${String(i).padStart(6, '0')}`;
+  const projectFiles: ProjectTreeFileEntryDto[] = Array.from({ length: width }, (_, i) => ({
+    file_id: `pf_${i}`,
+    relative_path: `wide/${leaf(i)}/doc.md`,
+    title: 'doc',
+    format: 'md',
+    folder: `wide/${leaf(i)}`,
+    current_revision_id: `pf_${i}_r1`,
+    updated_at: '2026-11-22T02:00:00Z',
+    revision_count: 1,
+    pending_decisions: 0,
+  }));
+  const mountedItems: MountedFileEntryDto[] = projectFiles.map((file) => ({
+    file_id: file.file_id,
+    relative_path: file.relative_path,
+    title: file.title,
+    format: file.format,
+    folder: file.folder,
+    current_revision_id: file.current_revision_id,
+    updated_at: file.updated_at,
+  }));
+
+  const started = performance.now();
+  const projectTree = buildProjectFolderTree(projectFiles, ['wide/real-empty']);
+  const mountedTree = buildMountedFolderTree(mountedItems, ['wide/real-empty']);
+  const elapsedMs = performance.now() - started;
+
+  for (const tree of [projectTree.nodes, mountedTree.nodes]) {
+    assert.equal(tree.length, 1, '只有 wide 一个顶层目录');
+    assert.equal(tree[0].path, 'wide');
+    assert.equal(tree[0].total, width);
+    assert.equal(tree[0].children.length, width + 1, '每个叶子目录各出现一次，外加真实空目录');
+    assert.deepEqual(
+      tree[0].children.slice(0, 3).map((n) => n.path),
+      [`wide/${leaf(0)}`, `wide/${leaf(1)}`, `wide/${leaf(2)}`],
+      '子目录保持创建顺序，与线性扫描版本一致'
+    );
+    assert.equal(tree[0].children[0].directFiles[0]?.file_id, 'pf_0');
+  }
+  assert.equal(projectTree.nodes[0].children.at(-1)?.isEmpty, true);
+  assert.equal(projectTree.nodes[0].children[0].isEmpty, false);
+  assert.ok(
+    elapsedMs < 1000,
+    `5 万个子目录建树耗时 ${elapsedMs.toFixed(0)}ms；逐段线性扫描 children 时这里是数秒`
+  );
+});
+
 test('多项目 SSR：LeftSidebar 仅展示当前单项目，切换入口在 TopHeader 下拉 + AddProjectModal', () => {
   const projects: ProjectEntryDto[] = [
     {

@@ -1082,3 +1082,226 @@ fn skipped_subtree_match_is_component_wise_not_raw_prefix() {
     ));
     assert!(!super::is_under_skipped_subtree("assets/video/a.md", &[]));
 }
+
+fn reconcile_in_identity_mode(
+    writer: &mut Writer,
+    observed_at: &str,
+    bulk_identity_min_files: usize,
+) -> crate::index::ReconcileReport {
+    let options = ReconcileOptions {
+        observed_at: Some(observed_at.to_owned()),
+        ..Default::default()
+    };
+    let started = std::time::Instant::now();
+    let workspace = writer.workspace().expect("工作区行");
+    let collected = crate::index::collector::collect_workspace_cancellable(
+        std::path::Path::new(&workspace.root_path),
+        &options.excluded_dirs,
+        options.max_files,
+        options.max_depth,
+        None,
+    );
+    assert!(!collected.cancelled, "对账中途不该被取消");
+    super::reconcile_collected_with(
+        writer,
+        &options,
+        workspace,
+        collected,
+        started,
+        bulk_identity_min_files,
+    )
+    .expect("对账不应失败")
+}
+
+fn history_of(writer: &Writer) -> Vec<String> {
+    let conn = writer.conn();
+    let mut out = Vec::new();
+    for table in [
+        "files",
+        "path_aliases",
+        "revisions",
+        "blobs",
+        "events",
+        "statements",
+        "edges",
+    ] {
+        let mut stmt = conn
+            .prepare(&format!("SELECT * FROM {table} ORDER BY 1"))
+            .expect("查表");
+        let names: Vec<String> = (0..stmt.column_count())
+            .map(|column| stmt.column_name(column).expect("列名").to_owned())
+            .collect();
+        let mut rows = stmt.query([]).expect("读行");
+        while let Some(row) = rows.next().expect("行") {
+            let mut cells = Vec::new();
+            for (column, name) in names.iter().enumerate() {
+                if name.ends_with("_at") {
+                    continue;
+                }
+                cells.push(format!("{:?}", row.get_ref(column).expect("值")));
+            }
+            out.push(format!("{table} {}", cells.join("|")));
+        }
+    }
+    out
+}
+
+struct IdentityScenario {
+    ws: TempWorkspace,
+    writer: Writer,
+    bulk_identity_min_files: usize,
+    counts: Vec<[usize; 4]>,
+}
+
+impl IdentityScenario {
+    fn new(bulk_identity_min_files: usize) -> Self {
+        let ws = TempWorkspace::new("identity-modes");
+        let writer = ws.writer();
+        Self {
+            ws,
+            writer,
+            bulk_identity_min_files,
+            counts: Vec::new(),
+        }
+    }
+
+    fn step(&mut self, at: &str) {
+        let report = reconcile_in_identity_mode(&mut self.writer, at, self.bulk_identity_min_files);
+        self.counts.push([
+            report.new_files,
+            report.new_revisions,
+            report.recovered,
+            report.missing,
+        ]);
+    }
+
+    fn put(&self, rel: &str, content: &str) {
+        write_with_fixed_mtime(&self.ws, rel, content);
+    }
+
+    fn finish(self) -> (Vec<String>, Vec<[usize; 4]>) {
+        (history_of(&self.writer), self.counts)
+    }
+}
+
+fn write_with_fixed_mtime(ws: &TempWorkspace, rel: &str, content: &str) {
+    ws.write(rel, content);
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(ws.root.join(rel))
+        .expect("打开文件以固定修改时间");
+    file.set_modified(
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600),
+    )
+    .expect("固定修改时间");
+}
+
+fn identity_scenario(bulk_identity_min_files: usize) -> (Vec<String>, Vec<[usize; 4]>) {
+    let mut s = IdentityScenario::new(bulk_identity_min_files);
+    let body = |index: usize| format!("# 笔记 {index}\n\n正文 {index}\n");
+    for index in 0..60 {
+        s.put(&format!("docs/n_{index:04}.md"), &body(index));
+    }
+    s.put("dup/x.md", "# 一模一样\n");
+    s.put("dup/y.md", "# 一模一样\n");
+    s.step("2026-11-17T00:00:00.000Z");
+    s.step("2026-11-17T01:00:00.000Z");
+
+    for index in 0..10 {
+        s.put(
+            &format!("docs/n_{index:04}.md"),
+            &format!("# 改过 {index}\n"),
+        );
+    }
+    for index in 10..30 {
+        s.ws.remove(&format!("docs/n_{index:04}.md"));
+    }
+    s.ws.remove("docs/n_0050.md");
+    s.ws.remove("dup/x.md");
+    s.ws.remove("dup/y.md");
+    for index in 0..30 {
+        s.put(
+            &format!("added/a_{index:03}.md"),
+            &format!("# 新增 {index}\n"),
+        );
+    }
+    s.put("dup2/z.md", "# 一模一样\n");
+    s.put("moved/p.md", &body(50));
+    s.put("moved/q.md", &body(50));
+    s.step("2026-11-17T02:00:00.000Z");
+    s.step("2026-11-17T03:00:00.000Z");
+
+    for index in 10..30 {
+        s.put(&format!("restored/r_{index:04}.md"), &body(index));
+    }
+    s.put("restored/x2.md", "# 一模一样\n");
+    s.put("again/p2.md", &body(50));
+    s.step("2026-11-17T04:00:00.000Z");
+    s.put("again/q2.md", &body(50));
+    s.step("2026-11-17T05:00:00.000Z");
+
+    s.ws.remove("again/p2.md");
+    s.step("2026-11-17T06:00:00.000Z");
+
+    let workspace_id = s.writer.workspace().expect("工作区行").workspace_id;
+    let aliased_id = s
+        .writer
+        .find_file_by_path(&workspace_id, "docs/n_0001.md")
+        .expect("查文件")
+        .expect("docs/n_0001.md 已入库")
+        .file_id;
+    s.writer
+        .upsert_alias(
+            &workspace_id,
+            "alias/only.md",
+            &aliased_id,
+            "2026-11-17T05:30:00.000Z",
+            "exact_path",
+        )
+        .expect("登记别名");
+    s.ws.remove("docs/n_0001.md");
+    s.put("alias/only.md", "# 改过 1\n");
+    s.step("2026-11-17T07:00:00.000Z");
+
+    s.put("first/a.md", &body(50));
+    s.put("second/b.md", &body(50));
+    s.step("2026-11-17T08:00:00.000Z");
+
+    s.finish()
+}
+
+#[test]
+fn bulk_identity_lookups_write_the_same_history_as_per_file_lookups() {
+    let (bulk_history, bulk_counts) = identity_scenario(1);
+    let (lazy_history, lazy_counts) = identity_scenario(usize::MAX);
+    assert_eq!(
+        lazy_counts,
+        [
+            [62, 62, 0, 0],
+            [0, 0, 0, 0],
+            [33, 43, 0, 23],
+            [0, 0, 0, 0],
+            [1, 1, 21, 0],
+            [1, 1, 0, 0],
+            [0, 0, 0, 1],
+            [0, 0, 0, 1],
+            [1, 1, 2, 0],
+        ],
+        "场景依次是：基线、重扫、改动 10 删 23 新增 33、重扫、同哈希找回 21（两份同内容的缺失文件不算唯一命中）、再次新增、删除、只凭别名认领挪走的文件、同一轮里先到的文件认领唯一的缺失候选"
+    );
+    assert_eq!(bulk_counts, lazy_counts, "两种读法的对账报告应当一致");
+    let first_diff = bulk_history
+        .iter()
+        .zip(lazy_history.iter())
+        .position(|(a, b)| a != b);
+    if let Some(index) = first_diff {
+        let show = |line: &String| line.chars().take(700).collect::<String>();
+        panic!(
+            "整表预载与逐个查询写出的历史在第 {index} 行不同\n预载：{}\n逐个：{}",
+            show(&bulk_history[index]),
+            show(&lazy_history[index])
+        );
+    }
+    assert_eq!(bulk_history.len(), lazy_history.len());
+    assert!(bulk_history.len() > 250, "场景要覆盖到找回、别名与事件");
+}

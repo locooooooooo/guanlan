@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 数据目录布局 | `<dataDir>/index.db`（WAL，伴随 `-wal`、`-shm`）与 `<dataDir>/blobs/<哈希前两位>/<完整哈希>`。数据目录本身的解析见[服务运行时](service-runtime.md)。 | [`storage/mod.rs`](../../native/crates/guanlan-core/src/storage/mod.rs) |
 | 只读句柄 | `ReadonlyStore` 以 `SQLITE_OPEN_READONLY` 打开，没有任何写方法；持有行结构 `FileRow`、`RevisionRow`、`EventRow` 等。 | [`storage/mod.rs`](../../native/crates/guanlan-core/src/storage/mod.rs) |
-| 写入侧 | `Writer` 持有唯一可写连接、`SCHEMA` 常量与全部写语句。写事务一律 `BEGIN IMMEDIATE`。 | [`index/writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) |
+| 写入侧 | `Writer` 持有唯一可写连接、`SCHEMA` 常量、文件分页排序索引的定义（`FILES_PAGE_PATH_EXPR`、`files_page_index_ddl`）与全部写语句。写事务一律 `BEGIN IMMEDIATE`。 | [`index/writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) |
 | schema 与迁移 | `CURRENT_SCHEMA_VERSION` 是 3。`run_safe_schema_migration` 负责版本门禁、升级前备份、事务内 DDL 与失败回滚。 | [`storage/migration.rs`](../../native/crates/guanlan-core/src/storage/migration.rs) |
 | 维护 | `verify_blobs_integrity`、`execute_storage_gc`、`export_workspace_open_archive`、`export_diagnostic_zip`。 | [`storage/maintenance.rs`](../../native/crates/guanlan-core/src/storage/maintenance.rs) |
 | 决定账本 | `seal_event_in_ledger` 在写事务内追加链节点；`verify_decision_ledger` 只读审计。 | [`storage/ledger.rs`](../../native/crates/guanlan-core/src/storage/ledger.rs) |
@@ -37,7 +37,9 @@
 
 ### 一次 schema 迁移
 
-`run_safe_schema_migration` 先 `probe_schema_migration`。`user_version` 已是 3 但缺少增量列或派生表时，同样算需要迁移。需要迁移且库里已有历史表时，先用 SQLite Online Backup API 在 `backups/` 生成一份通过 `PRAGMA quick_check` 的独立备份，按时间保留最近 5 份。全新空库不备份。然后在一个 `BEGIN IMMEDIATE` 事务里执行 DDL（包括 v3 的 `dispatches` 表及 `checkpoints` 7 个可空来源列）并推进 `user_version`；任何一步失败就 `ROLLBACK`，原库不变。`restore_backup_to_db` 可以从备份还原。
+`run_safe_schema_migration` 先 `probe_schema_migration`。`user_version` 已是 3 但缺少增量列或派生表时，同样算需要迁移；默认文件分页的排序索引 `idx_files_ws_status_normpath` 缺失、或 `sqlite_master` 里存下的定义不含现行表达式时也算（`files_page_index_is_current`）。需要迁移且库里已有历史表时，先用 SQLite Online Backup API 在 `backups/` 生成一份通过 `PRAGMA quick_check` 的独立备份，按时间保留最近 5 份；每步拷多少页见 `BACKUP_PAGES_PER_STEP`，步子太小会被目标库逐次提交的开销拖慢。全新空库不备份。然后在一个 `BEGIN IMMEDIATE` 事务里执行 DDL（包括 v3 的 `dispatches` 表及 `checkpoints` 7 个可空来源列；过期的分页索引在这一步 drop 后按现行定义重建）并推进 `user_version`；任何一步失败就 `ROLLBACK`，原库不变。`restore_backup_to_db` 可以从备份还原。
+
+分页索引的表达式与 `query::files` 的排序键共用 `FILES_PAGE_PATH_EXPR`，SQLite 按字面认表达式索引，两边差一个字符，分页就退回每页 `USE TEMP B-TREE FOR ORDER BY`；`file_pages_follow_the_sort_index_without_sorting` 用真实的页查询对着 `EXPLAIN QUERY PLAN` 守这一点。
 
 ### 封存一条关键事件
 

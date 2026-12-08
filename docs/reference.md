@@ -143,6 +143,7 @@ guanlan-desktop --unregister-context-menu
 | `GUANLAN_MAX_DEPTH` | 对账 | 目录深度上限，根目录算第 0 层 | 32 |
 | `GUANLAN_SNAPSHOT_TEXT_MAX_MB` | 对账 | 文本型文件做全量快照的大小上限 | 10 |
 | `GUANLAN_SNAPSHOT_BINARY_MAX_MB` | 对账 | 二进制型文件做全量快照的大小上限 | 50 |
+| `GUANLAN_HASH_THREADS` | 对账（采集） | 小文件并行计算哈希的线程数，填 `1` 回到单线程；不是正整数时回落默认 | 可用核数，至多 8、至少 1 |
 | `GUANLAN_PDF_TRACE` | PDF 解析器 | 设置为任意值即开启解析追踪日志 | 关 |
 | `GUANLAN_WORKSPACE_ROOT` | 桌面壳 | 启动时打开的工作区，优先级低于命令行目录 | 无 |
 | `GUANLAN_DESKTOP_CONFIG` | 桌面壳 | `desktop.json` 的显式路径 | `%LOCALAPPDATA%\Guanlan\desktop.json` |

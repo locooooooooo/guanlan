@@ -8,9 +8,9 @@
 | --- | --- | --- |
 | 文件监听 | `watcher::start` 启动 OS 原生监听（Windows `ReadDirectoryChangesW`、Linux `inotify`、其余平台轮询），把事件合并防抖后提交为索引任务。 | [`watcher.rs`](../../native/crates/guanlan-service/src/watcher.rs) |
 | 任务队列 | `IndexJobManager` 与 `writer_loop`：单执行槽、串行执行、同类合并、协作式取消、重启恢复。 | [`index_jobs.rs`](../../native/crates/guanlan-service/src/index_jobs.rs) |
-| 采集 | `collect_workspace` / `collect_workspace_cancellable` 与 `collect_specific_paths` / `collect_specific_paths_cancellable` 枚举文件、流式计算 SHA-256、判定读取是否稳定，并在目录、文件及 64 KiB 哈希块间隙响应协作式取消标志。**不做任何版本或事件判定。** | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs) |
+| 采集 | `collect_workspace` / `collect_workspace_cancellable` 与 `collect_specific_paths` / `collect_specific_paths_cancellable` 枚举文件、流式计算 SHA-256、判定读取是否稳定，并在目录、文件及 64 KiB 哈希块间隙响应协作式取消标志。目录项的类型直接取自枚举结果；不超过一个哈希缓冲的文件按批并行计算，更大的文件逐个读。**不做任何版本或事件判定。** | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs) |
 | 大宗媒体熔断 | `is_bulk_media_dir`：按文件名确定性排序采样前 `BULK_SAMPLE_LIMIT` 个直接条目，非文本二进制占比 ≥ `BULK_BINARY_PERCENT` 且零 Markdown/源码时不再深潜该子树，记入 `skipped_dirs`。 | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs) |
-| 忽略规则 | `DEFAULT_EXCLUDED` 排除依赖与构建目录；`Gitignore` 与 `IgnoreStack` 实现逐目录生效的 `.gitignore`。 | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs)、[`ignore.rs`](../../native/crates/guanlan-core/src/index/ignore.rs) |
+| 忽略规则 | `DEFAULT_EXCLUDED` 排除依赖与构建目录；`Gitignore` 与 `IgnoreStack` 实现逐目录生效的 `.gitignore`。规则在读入时预编译成 token 序列，匹配时不分配；同一目录的 `.gitignore` 在 `IgnoreStack` 里以 `Arc` 共享。 | [`collector.rs`](../../native/crates/guanlan-core/src/index/collector.rs)、[`ignore.rs`](../../native/crates/guanlan-core/src/index/ignore.rs) |
 | 对账 | `reconcile`（整库）与 `reconcile_paths`（定向）共用 `reconcile_collected`：识别身份、规划版本、写快照、一个事务提交。 | [`index/mod.rs`](../../native/crates/guanlan-core/src/index/mod.rs) |
 | 写库语句 | `Writer` 持有唯一可写连接、`SCHEMA` 常量与全部写语句。 | [`writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) |
 | 身份规则 | `root_key_of`、`stable_file_id`、`revision_id_of` 与 win32 `path` 移植。 | [`domain/mod.rs`](../../native/crates/guanlan-core/src/domain/mod.rs)、[`domain/path_win32.rs`](../../native/crates/guanlan-core/src/domain/path_win32.rs) |
@@ -34,8 +34,14 @@
 `VerifyAll` 走 `reconcile`，`ChangedPaths` 走 `reconcile_paths`，之后都进入 `reconcile_collected`。
 
 1. **采集**。`hash_file_stable` / `hash_file_stable_cancellable` 先 stat、流式读一遍算哈希、再 stat；期间大小或 mtime 变了就重读一次，仍不稳定则标记 `stable = false`。全程只用一个 64 KiB 缓冲，并在每块读取前检查取消标志；被取消时返回 `CollectResult { cancelled: true, complete: false, .. }`，不误记为读取错误。目录项按名排序，同一工作区每次扫描顺序一致。触到文件数或深度上限时 `complete = false`。
+   - **遍历**。深度优先，每个目录先读全部条目；大宗媒体熔断按这个目录**自己的**前 `BULK_SAMPLE_LIMIT` 个条目判定，判定先于深度与文件数上限；然后才读它自己的 `.gitignore`、压栈、按名排序、逐项处理。目录项的类型取自枚举结果，只有类型未知时才退回 `symlink_metadata`；Windows 上的重解析点不当作普通文件或目录。
+   - **并行哈希**。条目先进入待算队列，每满 `HASH_BATCH` 个算一批。一批里不超过 `HASH_BUFFER_BYTES` 的文件交错分给至多 `hash_threads()` 个线程同时算（默认取可用核数，至多 `MAX_HASH_THREADS`；`GUANLAN_HASH_THREADS=1` 回到单线程），超过一个缓冲的文件彼此串行、一次只读一个，机械硬盘上不会变成随机寻道。批不足 `MIN_PARALLEL_BATCH` 个或线程数为 1 时直接在采集线程上算。
+   - **结果顺序**。`files` 与遍历顺序逐项相同，与线程数无关；文件数上限在批回填时结算，截断结果与单线程一致。`read_errors` 只保证批与批之间有序，同一批内的先后随线程完成次序。
+   - **线程异常**。哈希线程起不来或中途 panic，剩下的文件由采集线程接着算；仍失败的按读取问题记账，不拖垮写线程。
 2. **识别身份**（第一遍）。依次尝试：精确路径、路径别名、由路径推出的 ID、以及「恰好一个缺失或回收站文件与本文件同哈希」的恢复候选。最后一种命中后立刻从候选池移除，否则同轮第二个同哈希文件会撞唯一约束、回滚整轮对账。
    一轮对账只读一次路径与文件 ID 的对应表，供精确匹配和派生引用共用。通常按主键取回命中的文件行。遇到重复路径或旧库内含反斜杠的路径时，回到原有的精确路径查询，由原始路径区分身份。
+   恢复候选按最新版本的内容哈希建一次索引，一个新文件只和同哈希的候选比，不再把整个候选池逐个查一遍；缺失文件多、新增文件也多时，后者是平方级的查询次数。
+   采集到的文件数达到 `BULK_IDENTITY_MIN_FILES` 时，文件行、最新版本头与路径别名各用一条查询整表预载（`Writer::all_file_rows`、`latest_revision_heads`、`path_aliases_of`），身份识别全程不再逐个文件查库；定向对账只有几个文件，仍逐个查。两种读法之间没有任何写入，读到的是同一份库，`bulk_identity_lookups_write_the_same_history_as_per_file_lookups` 用同一套场景对拍两者写出的历史。
 3. **规划版本**。最新版本哈希相同即未变，只更新采集状态；mtime 单独变化不新增版本或事件。否则规划一个新版本：`seq = 最新 seq + 1`，`revision_id = revision_id_of(file_id, seq)`，`prev_revision_id` 指向最新版本。
 4. **判定快照档位**。`tier_for` 在采集时刻决定，写进 `revisions.snapshot_available`，之后不再重算：
    - 音频、视频、字体、未知二进制一律 `MetadataOnly`；

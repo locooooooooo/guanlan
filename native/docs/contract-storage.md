@@ -182,6 +182,8 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 ```
 
+**Rust 侧与上面原文不同的一处，有意不改回去**：`idx_files_ws_status_normpath` 在 Rust 里建在 `REPLACE(current_path, '\', '/')` 上（[`index/writer.rs`](../crates/guanlan-core/src/index/writer.rs) 的 `FILES_PAGE_PATH_EXPR`，文件分页 SQL 的排序键与游标比较用的是同一个式子）。原文里的 `REPLACE(current_path, '', '/')` 查找串是空串，索引等于按 `current_path` 原值排序，而分页查询比较的是反斜杠，两边对不上，规划器每一页都要 `USE TEMP B-TREE FOR ORDER BY`。旧管线已冻结，这一处照旧；对拍只比表数据，不比索引。
+
 表职责速览（来源 `WorkspaceStore.ts:7-13` 头注释）：
 `revisions` 记录「版本出现」（A→B→A 是三次出现、两份内容）；`blobs` 按完整哈希去重存快照；`events` 用单调 `seq` 支持日历排序、断线恢复、分页游标与去重；`statements` 给每条来源陈述独立身份（`decision_id` 可空，避免同编号不同问题被合并）；`edges` 把引用绑定到来源版本并记录目标版本是否已知（`resolution` 枚举见 `WorkspaceStore.ts:124`：`pinned_version | collected_version | current_path_only | unresolved`）。
 
@@ -201,7 +203,7 @@ PRAGMA busy_timeout = 5000;
 
 - 幂等建表：写入侧打开连接时按 `CREATE ... IF NOT EXISTS` 确保表与索引存在，并检查列级增量迁移（如 `statements.detail_json`）。
   写入侧同时维护以下幂等索引迁移（只读连接绝不执行任何结构变更）：
-  - `idx_files_ws_status_normpath`：规范化路径表达式索引（默认文件分页的排序/游标访问路径）；
+  - `idx_files_ws_status_normpath`：规范化路径表达式索引（默认文件分页的排序/游标访问路径）。库里有 `files` 表却没有这条索引、或 `sqlite_master` 里存下的定义不含现行表达式时，算需要迁移：写入侧打开时先按 §1.3 的规矩备份，再在同一事务里 drop 并按现行定义重建；
   - `idx_events_ws_occurred_sort` / `idx_events_ws_observed_sort`：两种事件排序各一条；
   - `idx_events_ws_subject_seq` / `idx_events_ws_revision_seq` / `idx_events_ws_payload_file`：
     文件事件关联四路 UNION 各自的可检索路径；

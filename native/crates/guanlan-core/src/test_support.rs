@@ -169,6 +169,8 @@ impl FixtureDb {
             .expect("按契约 DDL 建表失败");
         conn.execute_batch(crate::index::search_index::SEARCH_DDL)
             .expect("按契约 DDL 建检索索引表失败");
+        conn.execute_batch(&crate::index::writer::files_page_index_ddl())
+            .expect("建文件分页索引失败");
         Self { dir, db_path, conn }
     }
 

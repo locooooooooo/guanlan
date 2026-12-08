@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { DecisionAssertion, FileRecord, TimelineEvent } from '../types/guanlan';
+import type { DecisionAssertion, FileRecord, Revision, TimelineEvent } from '../types/guanlan';
 import {
   buildDailyReviewStream,
   dailyTrackCountsLine,
   filterEventsBySemanticRole,
 } from './dailyReview';
+import { clearDerivedSummaryCacheForTest, derivedSummaryCacheStatsForTest } from './taskPackages';
 
 function fileOf(
   patch: Partial<FileRecord> & { file_id: string; relative_path: string }
@@ -238,5 +239,51 @@ describe('filterEventsBySemanticRole 语义筛选器', () => {
 
   it('找不到文件的事件在具体角色筛选下剔除', () => {
     assert.deepEqual(filterEventsBySemanticRole([eventOf({ event_id: 'x', file_id: 'ghost' })], fileById, 'business'), []);
+  });
+});
+
+describe('buildDailyReviewStream 的任务包归组只跟着事件走', () => {
+  const revision = (file_id: string) =>
+    ({ revision_id: `${file_id}_r1`, versionNumber: 1, summaryNote: '正文尚未索引' }) as unknown as Revision;
+  const files = [
+    fileOf({ file_id: 'spec', relative_path: '01-方案文档/产品需求与任务包/Win32兼容/方案.md', revisions: [revision('spec')] }),
+    fileOf({ file_id: 'tool', relative_path: '04-代码/_tools/draw_x.md', revisions: [revision('tool')] }),
+    fileOf({ file_id: 'lib', relative_path: '04-代码/src/lib.rs', format: 'rs', revisions: [revision('lib')] }),
+    fileOf({ file_id: 'script', relative_path: 'scripts/draw_chart.py', format: 'py', revisions: [revision('script')] }),
+    fileOf({ file_id: 'readme', relative_path: 'README.md', revisions: [revision('readme')] }),
+    fileOf({ file_id: 'rootdraw', relative_path: 'draw_notes.md', revisions: [revision('rootdraw')] }),
+  ];
+  const events = [
+    ['tool-1', 'tool', '2026-11-28T09:00:00+08:00'],
+    ['tool-2', 'tool', '2026-11-28T09:05:00+08:00'],
+    ['lib-1', 'lib', '2026-11-28T09:10:00+08:00'],
+    ['script-1', 'script', '2026-11-28T09:15:00+08:00'],
+    ['readme-1', 'readme', '2026-11-28T09:20:00+08:00'],
+    ['rootdraw-1', 'rootdraw', '2026-11-28T09:25:00+08:00'],
+    ['ghost-1', 'ghost', '2026-11-28T09:30:00+08:00'],
+  ].map(([event_id, file_id, observed_at]) => eventOf({ event_id, file_id, observed_at, source_time: observed_at }));
+
+  it('工具噪音文件与同包的非噪音成员同包时照旧入卡，独占一包时不入卡', () => {
+    const [day] = buildDailyReviewStream({ events, decisions: [], files });
+    assert.equal(day.iterationEventCount, 6, '计数只看资产噪音，工具噪音文件的事件照常计数');
+    assert.deepEqual(
+      day.iterations.map((card) => [card.packageId, card.name, card.fileCount, card.eventCount]),
+      [
+        ['04-代码', '04-代码', 2, 3],
+        ['__root__', '工作区根', 2, 2],
+      ],
+      'scripts 包只有噪音成员，不出卡'
+    );
+    assert.deepEqual(
+      day.iterations[0].files.map((f) => f.fileId),
+      ['tool', 'lib']
+    );
+    assert.equal(day.theme, '04-代码');
+  });
+
+  it('没有事件的文件不派生正文摘要', () => {
+    clearDerivedSummaryCacheForTest();
+    buildDailyReviewStream({ events: events.slice(0, 1), decisions: [], files });
+    assert.equal(derivedSummaryCacheStatsForTest(), 0, '只有出现事件的文件才需要落到任务包上');
   });
 });
