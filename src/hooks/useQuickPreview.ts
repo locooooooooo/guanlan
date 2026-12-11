@@ -154,7 +154,14 @@ export function useQuickPreview({
         if (el.closest('[data-testid="canvas-pill-toolbar"]')) return;
         const insideSidebar = Boolean(el.closest('aside[aria-label="阅读状态与目录树"]'));
         const insideCanvasNode = Boolean(el.closest('[data-node-id]'));
-        if (el.tagName === 'BUTTON' && !insideSidebar && !insideCanvasNode) return;
+        const reactPropsKey = Object.keys(el).find((k) => k.startsWith('__reactProps'));
+        const reactProps = reactPropsKey
+          ? (el as unknown as Record<string, { onKeyDown?: unknown }>)[reactPropsKey]
+          : undefined;
+        const isOwnSpaceCard =
+          (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') &&
+          typeof reactProps?.onKeyDown === 'function';
+        if (isOwnSpaceCard && !insideSidebar && !insideCanvasNode) return;
         if (activeTab === 'library' && libraryMode === 'read' && !insideSidebar) {
           return;
         }
