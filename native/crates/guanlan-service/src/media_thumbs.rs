@@ -305,11 +305,9 @@ fn generate_poster(
     })
 }
 
-/// 当前工作区是否还有待生成封面的视频（ffmpeg 未就位时恒 false：整条管线停用）。
+/// 当前工作区是否还有待生成封面的视频（纯 SQL，不探测 ffmpeg：
+/// 子进程探测只能在空闲窗口里做，绝不能拖慢扫描完成路径）。
 pub fn has_pending_media(writer: &mut Writer) -> bool {
-    if resolve_ffmpeg().is_none() {
-        return false;
-    }
     let Ok(ws) = writer.workspace() else {
         return false;
     };
