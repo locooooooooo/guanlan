@@ -190,17 +190,15 @@ function formatRows(rows) {
 }
 
 /**
- * @param {object} model
- * @param {NoticeRow[]} model.npm
- * @param {NoticeRow[]} model.rust
- * @param {boolean} model.bundledSqlite
- * @param {Record<string, string>} model.fingerprints 以 LOCKFILES 的 label 为键
+ * formatNotices 的模型。
+ * @param {{ npm: NoticeRow[], rust: NoticeRow[], bundled: NoticeRow[], bundledSqlite: boolean, fingerprints: Record<string, string> }} model
  */
-export function formatNotices({ npm, rust, bundledSqlite, fingerprints }) {
+export function formatNotices({ npm, rust, bundled, bundledSqlite, fingerprints }) {
   const sources = [
     ...LOCKFILES.map(({ label }) => `${label.padEnd(NAME_WIDTH)} sha256:${fingerprints[label]}`),
     `${displayPad('一、前端', NAME_WIDTH)} sha256:${rowsDigest(npm)}`,
     `${displayPad('二、Rust', NAME_WIDTH)} sha256:${rowsDigest(rust)}`,
+    `${displayPad('三、捆绑二进制', NAME_WIDTH)} sha256:${rowsDigest(bundled)}`,
   ].join('\n');
   const rustRule = [
     `取法：cargo tree 在 ${TARGET} 目标上，沿普通依赖与构建依赖数出来的 crate。`,
@@ -220,8 +218,8 @@ export function formatNotices({ npm, rust, bundledSqlite, fingerprints }) {
 ================================
 
 本文件由 \`npm run notices\`（scripts/gen-third-party-notices.mjs）生成，不要手工修改。依赖有变化后
-重新生成，并与锁文件一起提交：test/third-party-notices.test.ts 随 npm test 核对文件末尾记着的四个
-SHA-256——两份锁文件的，和上面两张表的——是否都对得上。
+重新生成，并与锁文件一起提交：test/third-party-notices.test.ts 随 npm test 核对文件末尾记着的五个
+SHA-256——两份锁文件的，和上面三张表的——是否都对得上。
 
 下面列出随观澜 Windows 桌面版一同分发的第三方组件，以及每个组件在自己的清单文件里声明的许可。
 它是索引，不是完整的声明：不含各许可证的全文（全文见各组件的上游仓库）；许可一栏照抄组件声明的
@@ -258,11 +256,22 @@ ${COLUMN_HEADER}
 ${COLUMN_RULER}
 ${formatRows(rust)}
 
+三、捆绑二进制：随发行包分发的独立第三方可执行文件（${bundled.length} 个）
+==========================================================================
+
+取法：scripts/ffmpeg-bundle.json 逐条登记来源 URL、压缩包与每个可执行文件的 SHA-256 与字节数，
+打包脚本（scripts/build-windows-installer.mjs）下载后逐一核对，哈希不合即失败——上游资产更新时
+必须人工复核并更新清单，绝不静默换二进制。它们不参与应用进程，只作为子进程做封面抽帧。
+
+${COLUMN_HEADER}
+${COLUMN_RULER}
+${formatRows(bundled)}
+
 来源
 ====
 
 前两行是两份锁文件内容的 SHA-256（换行统一为 LF 后计算）。锁文件变了，本文件就要重新生成。
-后两行是上面两张表的 SHA-256，表里的任何一处改动都会让它们对不上。
+后三行是上面三张表的 SHA-256，表里的任何一处改动都会让它们对不上。
 
 ${sources}
 `;
@@ -270,12 +279,12 @@ ${sources}
 
 /**
  * formatNotices 的逆运算：把文件读回模型，用来核对一份写出来的文件。读不了的行直接报错。
- * 摘要与指纹按「来源」一节的标签原样读回，是否与两张表、与锁文件对得上由调用方核对。
+ * 摘要与指纹按「来源」一节的标签原样读回，是否与三张表、与锁文件对得上由调用方核对。
  * @param {string} text
  */
 export function parseNotices(text) {
-  /** @type {{ npm: NoticeRow[], rust: NoticeRow[] }} */
-  const sections = { npm: [], rust: [] };
+  /** @type {{ npm: NoticeRow[], rust: NoticeRow[], bundled: NoticeRow[] }} */
+  const sections = { npm: [], rust: [], bundled: [] };
   /** @type {Record<string, string>} 以「来源」一节的标签为键 */
   const hashes = {};
   let current = '';
@@ -289,6 +298,9 @@ export function parseNotices(text) {
       inRows = false;
     } else if (/^二、/.test(line)) {
       current = 'rust';
+      inRows = false;
+    } else if (/^三、/.test(line)) {
+      current = 'bundled';
       inRows = false;
     } else if (/^来源$/.test(line)) {
       current = 'source';
@@ -306,8 +318,12 @@ export function parseNotices(text) {
     'package-lock.json': hashes['package-lock.json'],
     'native/Cargo.lock': hashes['native/Cargo.lock'],
   };
-  /** @type {Record<'npm' | 'rust', string>} 两张表各自的摘要 */
-  const digests = { npm: hashes['一、前端'], rust: hashes['二、Rust'] };
+  /** @type {Record<'npm' | 'rust' | 'bundled', string>} 三张表各自的摘要 */
+  const digests = {
+    npm: hashes['一、前端'],
+    rust: hashes['二、Rust'],
+    bundled: hashes['三、捆绑二进制'],
+  };
   return {
     ...sections,
     fingerprints,
@@ -390,6 +406,26 @@ function cargoInputs(cargoFile, cwd) {
   };
 }
 
+/**
+ * 捆绑二进制清单 → 第三张表的行。清单由打包脚本与 test/third-party-notices.test.ts
+ * 共同消费；这里只取展示字段，哈希核对在打包时做。
+ */
+export function bundledRowsFrom(repo) {
+  const manifestPath = path.join(repo, 'scripts', 'ffmpeg-bundle.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`缺少 ${manifestPath.replace(/\\/g, '/')}。先补齐 ffmpeg 捆绑清单再生成许可索引。`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  return [
+    {
+      name: 'FFmpeg',
+      version: manifest.version,
+      license: manifest.license,
+      note: '封面抽帧的捆绑子进程；来源与哈希见 scripts/ffmpeg-bundle.json',
+    },
+  ];
+}
+
 /** 重新生成整份文件的内容。 */
 export async function generateNotices(repo, cargoFile) {
   const lock = JSON.parse(fs.readFileSync(path.join(repo, 'package-lock.json'), 'utf8'));
@@ -397,10 +433,16 @@ export async function generateNotices(repo, cargoFile) {
   const npm = npmRowsFromLock(lock, collected.moduleIds, collected.assetNames, collected.pluginNames, repo, collected.directImports);
   const { tree, metadata } = cargoInputs(cargoFile, path.join(repo, 'native'));
   const { rows: rust, bundledSqlite } = rustRowsFrom(tree, metadata);
+  const bundled = bundledRowsFrom(repo);
   const fingerprints = Object.fromEntries(
     LOCKFILES.map(({ file, label }) => [label, fingerprint(fs.readFileSync(path.join(repo, file)))]),
   );
-  return { text: formatNotices({ npm, rust, bundledSqlite, fingerprints }), npm: npm.length, rust: rust.length };
+  return {
+    text: formatNotices({ npm, rust, bundled, bundledSqlite, fingerprints }),
+    npm: npm.length,
+    rust: rust.length,
+    bundled: bundled.length,
+  };
 }
 
 async function main() {
@@ -422,12 +464,14 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  const { text, npm, rust } = await generateNotices(REPO, cargo.file);
+  const { text, npm, rust, bundled } = await generateNotices(REPO, cargo.file);
   const target = path.join(REPO, OUTPUT);
   if (check) {
     const current = fs.existsSync(target) ? fs.readFileSync(target, 'utf8').replace(/\r\n/g, '\n') : null;
     if (current === text) {
-      console.log(`${OUTPUT} 与重新生成的结果一致（前端 ${npm} 个包，Rust ${rust} 个 crate）。`);
+      console.log(
+        `${OUTPUT} 与重新生成的结果一致（前端 ${npm} 个包，Rust ${rust} 个 crate，捆绑二进制 ${bundled} 个）。`
+      );
       return;
     }
     console.error(`${OUTPUT} 与重新生成的结果不一致：执行 npm run notices 重新生成，并与锁文件一起提交。`);
@@ -435,7 +479,7 @@ async function main() {
     return;
   }
   fs.writeFileSync(target, text);
-  console.log(`已生成 ${OUTPUT}：前端 ${npm} 个包，Rust ${rust} 个 crate。`);
+  console.log(`已生成 ${OUTPUT}：前端 ${npm} 个包，Rust ${rust} 个 crate，捆绑二进制 ${bundled} 个。`);
 }
 
 const invokedDirectly =

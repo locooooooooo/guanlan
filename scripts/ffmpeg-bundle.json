@@ -1,0 +1,18 @@
+{
+  "$comment": "视频封面抽帧的捆绑 FFmpeg。source_url 指向 BtbN FFmpeg-Builds 的 lgpl 变体（配置显式 --disable-libx264/-libx265/-libxvid、无 --enable-gpl、--enable-version3，许可 LGPL-3.0-or-later）。archive_sha256 与 bins.*.exe_sha256 由打包脚本逐一核对；上游 latest 资产是移动目标，哈希不合即失败——换版本必须人工复核新二进制后更新本文件并重新生成 THIRD_PARTY_NOTICES。",
+  "source_url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip",
+  "archive_sha256": "870a5b3242a56c326bfe369b1fa137070190ade294643e94780bfb9b13e33d24",
+  "version": "N-129786-g3166f4523b-20261210",
+  "license": "LGPL-3.0-or-later",
+  "fetched_at": "2026-12-11",
+  "bins": {
+    "ffmpeg": {
+      "exe_sha256": "c45932be35d56738282b6b353b77d402e310f527a3615e37f3fff9e2ecfedb3c",
+      "size_bytes": 139292672
+    },
+    "ffprobe": {
+      "exe_sha256": "7752e1e2f54b4ea64ecf9b7783d01b55385255ae004652107eaf9acf814767d7",
+      "size_bytes": 139073024
+    }
+  }
+}

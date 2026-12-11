@@ -50,7 +50,7 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 `node scripts/build-windows-installer.mjs` 分三步：
 
 1. `vite build` 产出 `dist/`。
-2. `cargo build --release --locked -p guanlan-service --bin guanlan`，把 `guanlan.exe` 复制成 `guanlan-desktop/binaries/guanlan-<target triple>.exe`，作为 sidecar。
+2. `cargo build --release --locked -p guanlan-service --bin guanlan`，把 `guanlan.exe` 复制成 `guanlan-desktop/binaries/guanlan-<target triple>.exe`，作为 sidecar；随后第 2.5 步按 `scripts/ffmpeg-bundle.json` 下载（或复用已就位的）`ffmpeg` / `ffprobe` sidecar——整包与每个 exe 都核对 SHA-256，哈希不合即失败。
 3. 调 Tauri CLI（仓内 `node_modules/@tauri-apps/cli`）打 NSIS 与 MSI 两个安装包。
 
 产物在 `native/target/release/bundle/`：
@@ -58,7 +58,7 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 - `nsis/Guanlan_<版本>_x64-setup.exe`
 - `msi/Guanlan_<版本>_x64_zh-CN.msi`
 
-`--check-only` 核验两个打包目标、NSIS 菜单钩子、MSI 文件关联组件、release 配置中的 CLI sidecar、更新器公钥与图标。`--stage-only` 走完前两步就停。
+`--check-only` 核验两个打包目标、NSIS 菜单钩子、MSI 文件关联组件、release 配置中的 CLI 与 ffmpeg/ffprobe sidecar、捆绑清单的完整性、更新器公钥与图标。`--stage-only` 走完前两步（含 ffmpeg sidecar 暂存）就停。
 
 安装包**没有代码签名**；应用内更新已经实现，但生产更新源还没有配置，见下文「自动更新」。`tauri.conf.json` 的 `bundle.windows.webviewInstallMode` 是 `embedBootstrapper`。图标源图由 `gen-icon.mjs` 从品牌原稿 `public/assets/guanlan-logo-source.png` 处理生成，再经 `tauri icon` 产出全套尺寸。安装器的安装与卸载图标由 `bundle.windows.nsis.installerIcon` 与 `uninstallerIcon` 显式指向 `icons/icon.ico`；这两项不配，`setup.exe` 会退回 NSIS 自带的默认图标。MSI 没有对应的图标配置项，资源管理器里显示 Windows Installer 的通用图标。
 
@@ -95,9 +95,10 @@ Rust 侧没有嵌入提交哈希。`env!("CARGO_PKG_VERSION")` 只在 MCP 代理
 
 - 前端以生产构建为准。生成器在内存里跑一遍 `vite.config.ts` 所用的构建（不写 `dist/`），取模块出现在 JS 产物里的 npm 包。另有三类不是模块图节点、却要把包列进来的：由包里的文件原样发出的资源、Tailwind 生成的样式表（`tailwindcss` 包里的 preflight 与主题变量整段进了 `dist` 的 CSS）、应用代码按名字导入但自己没有代码进产物的包（`d3` 只做转发）。不按 `package-lock.json` 的 `dev` 标记取，那个标记会把打包器和各平台的原生二进制都算进去。
 - Rust 取 `cargo tree` 在 `x86_64-pc-windows-msvc` 目标上、沿普通依赖与构建依赖数出来的 crate，不含只在测试里用的开发依赖和本仓库自己的 crate。其中有一部分只在构建时参与，一并列出。
-- 任何一项取不到（包不在锁文件里、没有声明许可、打包器没给出模块清单）都报错停下，不生成文件。
+- 捆绑二进制以 `scripts/ffmpeg-bundle.json` 为准（FFmpeg，视频封面的抽帧子进程）。清单逐条登记来源 URL、压缩包与每个可执行文件的 SHA-256 与字节数；打包脚本（`build-windows-installer.mjs` 第 2.5 步）下载后逐一核对，哈希不合即失败。上游「latest」资产是移动目标——换版本必须人工复核新版二进制后更新清单并重新生成索引，绝不静默换二进制。
+- 任何一项取不到（包不在锁文件里、没有声明许可、打包器没给出模块清单、捆绑清单缺失）都报错停下，不生成文件。
 
-锁文件变了就要重新生成，见上文「版本号」第 3 步。`npm test` 守着的是「索引与当前依赖是否对得上」，不是「索引是否完整」：它核对文件末尾两份锁文件的 SHA-256 与两张表各自的 SHA-256，再把每个包与 `package-lock.json`、`native/Cargo.lock` 逐个对上。它不重新生成，所以**不改锁文件却让产物多带一个包**（例如从 `src/` 里导入一个已经是开发依赖的包）它发现不了，要靠 `node scripts/gen-third-party-notices.mjs --check` 重新生成一遍来比对。
+锁文件变了就要重新生成，见上文「版本号」第 3 步。`npm test` 守着的是「索引与当前依赖是否对得上」，不是「索引是否完整」：它核对文件末尾两份锁文件的 SHA-256 与三张表各自的 SHA-256，再把每个包与 `package-lock.json`、`native/Cargo.lock` 逐个对上、把捆绑二进制一节与清单逐字段对上。它不重新生成，所以**不改锁文件却让产物多带一个包**（例如从 `src/` 里导入一个已经是开发依赖的包）它发现不了，要靠 `node scripts/gen-third-party-notices.mjs --check` 重新生成一遍来比对。
 
 ## 发布
 

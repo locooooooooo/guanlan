@@ -59,9 +59,26 @@ describe('第三方许可索引：与当前的依赖对得上', () => {
     }
   });
 
-  it('文件里记着的两张表的 SHA-256 与表里的内容一致——表里任何一处手工改动都会让这里红', () => {
+  it('文件里记着的三张表的 SHA-256 与表里的内容一致——表里任何一处手工改动都会让这里红', () => {
     assert.equal(notices.digests.npm, rowsDigest(notices.npm), '前端的表被手工改过');
     assert.equal(notices.digests.rust, rowsDigest(notices.rust), 'Rust 的表被手工改过');
+    assert.equal(notices.digests.bundled, rowsDigest(notices.bundled), '捆绑二进制的表被手工改过');
+  });
+
+  it('捆绑二进制那一节与 scripts/ffmpeg-bundle.json 一致——换了二进制却没重新生成时这里红', () => {
+    const manifest = JSON.parse(read('scripts/ffmpeg-bundle.json'));
+    const ffmpeg = notices.bundled.find((row) => row.name === 'FFmpeg');
+    assert.ok(ffmpeg, '捆绑清单里应当有 FFmpeg');
+    assert.equal(ffmpeg.version, manifest.version);
+    assert.equal(ffmpeg.license, manifest.license);
+    assert.match(ffmpeg.note ?? '', /ffmpeg-bundle\.json/);
+    for (const bin of ['ffmpeg', 'ffprobe']) {
+      assert.match(
+        manifest.bins[bin]?.exe_sha256 ?? '',
+        /^[0-9a-f]{64}$/,
+        `清单必须为 ${bin} 登记可执行文件的 SHA-256`
+      );
+    }
   });
 
   it('列出的每个 npm 包都在 package-lock.json 里，版本与许可都相同', () => {
@@ -92,12 +109,14 @@ describe('第三方许可索引：与当前的依赖对得上', () => {
     );
   });
 
-  it('两节的行数与标题里写的个数一致', () => {
+  it('三节的行数与标题里写的个数一致', () => {
     const npmTitle = /^一、.*（(\d+) 个）$/m.exec(noticesText);
     const rustTitle = /^二、.*（(\d+) 个）$/m.exec(noticesText);
-    assert.ok(npmTitle && rustTitle, '找不到两节的标题');
+    const bundledTitle = /^三、.*（(\d+) 个）$/m.exec(noticesText);
+    assert.ok(npmTitle && rustTitle && bundledTitle, '找不到三节的标题');
     assert.equal(Number(npmTitle[1]), notices.npm.length);
     assert.equal(Number(rustTitle[1]), notices.rust.length);
+    assert.equal(Number(bundledTitle[1]), notices.bundled.length);
   });
 
   it('取的是真实分发的那些：该在的在，不进发行包的构建工具不在', () => {
@@ -136,6 +155,7 @@ describe('第三方许可索引：与当前的依赖对得上', () => {
       formatNotices({
         npm: notices.npm,
         rust: notices.rust,
+        bundled: notices.bundled,
         bundledSqlite: notices.bundledSqlite,
         fingerprints: notices.fingerprints,
       }),
@@ -321,6 +341,14 @@ describe('第三方许可索引：文件的写法与读法', () => {
       { name: 'anyhow', version: '1.0.104', license: 'MIT OR Apache-2.0' },
       { name: 'adler2', version: '2.0.1', license: '0BSD OR MIT OR Apache-2.0' },
     ],
+    bundled: [
+      {
+        name: 'FFmpeg',
+        version: 'N-120215-g8f1c2a3b4c',
+        license: 'LGPL-2.1-or-later',
+        note: '封面抽帧的捆绑子进程；来源与哈希见 scripts/ffmpeg-bundle.json',
+      },
+    ],
     bundledSqlite: true,
     fingerprints: { 'package-lock.json': 'a'.repeat(64), 'native/Cargo.lock': 'b'.repeat(64) },
   };
@@ -329,12 +357,23 @@ describe('第三方许可索引：文件的写法与读法', () => {
     const text = formatNotices(model);
     assert.match(text, /^一、.*（2 个）$/m);
     assert.match(text, /^二、.*（2 个）$/m);
+    assert.match(text, /^三、.*（1 个）$/m);
     const parsed = parseNotices(text);
     assert.deepEqual(
-      { npm: parsed.npm, rust: parsed.rust, bundledSqlite: parsed.bundledSqlite, fingerprints: parsed.fingerprints },
+      {
+        npm: parsed.npm,
+        rust: parsed.rust,
+        bundled: parsed.bundled,
+        bundledSqlite: parsed.bundledSqlite,
+        fingerprints: parsed.fingerprints,
+      },
       model,
     );
-    assert.deepEqual(parsed.digests, { npm: rowsDigest(model.npm), rust: rowsDigest(model.rust) });
+    assert.deepEqual(parsed.digests, {
+      npm: rowsDigest(model.npm),
+      rust: rowsDigest(model.rust),
+      bundled: rowsDigest(model.bundled),
+    });
   });
 
   it('表的摘要只取决于每个组件的名字、版本、许可与备注，与对齐无关', () => {

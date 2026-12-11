@@ -5,12 +5,14 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +23,7 @@ const desktopDir = resolve(nativeDir, 'crates/guanlan-desktop');
 const baseConfPath = resolve(desktopDir, 'tauri.conf.json');
 const releaseConfPath = resolve(desktopDir, 'tauri.release.conf.json');
 const nsisHookPath = resolve(desktopDir, 'installer/windows-context-menu.nsh');
+const ffmpegManifestPath = resolve(guanlanDir, 'scripts/ffmpeg-bundle.json');
 
 const argv = process.argv.slice(2);
 const args = new Set(argv);
@@ -68,6 +71,12 @@ function validateInstallerConfig() {
   if (!externalBin.includes('binaries/guanlan')) {
     fail('tauri.release.conf.json 必须通过 externalBin 嵌入 binaries/guanlan CLI');
   }
+  for (const mediaSidecar of ['binaries/ffmpeg', 'binaries/ffprobe']) {
+    if (!externalBin.includes(mediaSidecar)) {
+      fail(`tauri.release.conf.json 必须通过 externalBin 嵌入 ${mediaSidecar}（封面抽帧）`);
+    }
+  }
+  validateFfmpegManifest();
   const updaterPubkey = baseConf?.plugins?.updater?.pubkey;
   if (typeof updaterPubkey !== 'string' || updaterPubkey.trim() === '') {
     fail('tauri.conf.json 缺少 plugins.updater.pubkey');
@@ -116,6 +125,121 @@ function validateInstallerConfig() {
   );
 }
 
+const MEDIA_BINS = ['ffmpeg', 'ffprobe'];
+
+function sha256Of(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function loadFfmpegManifest() {
+  if (!existsSync(ffmpegManifestPath)) {
+    fail(`缺少 ffmpeg 捆绑清单：${ffmpegManifestPath}`);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(ffmpegManifestPath, 'utf8'));
+  } catch (err) {
+    fail(`ffmpeg 捆绑清单读不了：${err.message}`);
+  }
+  if (typeof manifest.source_url !== 'string' || !manifest.source_url.startsWith('https://')) {
+    fail('ffmpeg 捆绑清单缺少 source_url（必须是 https）');
+  }
+  if (!/^[0-9a-f]{64}$/.test(manifest.archive_sha256 ?? '')) {
+    fail('ffmpeg 捆绑清单的 archive_sha256 不是 64 位十六进制');
+  }
+  for (const name of MEDIA_BINS) {
+    const bin = manifest.bins?.[name];
+    if (!/^[0-9a-f]{64}$/.test(bin?.exe_sha256 ?? '') || !Number.isInteger(bin?.size_bytes)) {
+      fail(`ffmpeg 捆绑清单缺少 ${name} 的 exe_sha256 / size_bytes`);
+    }
+  }
+  return manifest;
+}
+
+function validateFfmpegManifest() {
+  loadFfmpegManifest();
+  console.log('[guanlan-installer] ffmpeg 捆绑清单核验通过');
+}
+
+function stageMediaSidecars(triple, ext) {
+  const manifest = loadFfmpegManifest();
+  mkdirSync(binariesDir, { recursive: true });
+  const targets = MEDIA_BINS.map(
+    (name) => resolve(binariesDir, `${name}-${triple}${ext}`)
+  );
+  if (targets.every((t, i) => {
+    const name = MEDIA_BINS[i];
+    return (
+      existsSync(t) &&
+      statSync(t).size === manifest.bins[name].size_bytes &&
+      sha256Of(t) === manifest.bins[name].exe_sha256
+    );
+  })) {
+    console.log('[guanlan-installer] ffmpeg / ffprobe sidecar 已就位且校验通过，跳过下载');
+    return;
+  }
+
+  const zipPath = resolve(binariesDir, '.ffmpeg-bundle.zip');
+  const extractDir = resolve(binariesDir, '.ffmpeg-bundle-extract');
+  rmSync(extractDir, { recursive: true, force: true });
+  mkdirSync(extractDir, { recursive: true });
+  console.log(`[guanlan-installer] 下载 ffmpeg LGPL 构建：${manifest.source_url}`);
+  execFileSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `$ProgressPreference='SilentlyContinue'; ` +
+        `Invoke-WebRequest -Uri '${manifest.source_url}' -OutFile '${zipPath}'`,
+    ],
+    { stdio: 'inherit' }
+  );
+  const actualArchiveSha = sha256Of(zipPath);
+  if (actualArchiveSha !== manifest.archive_sha256) {
+    fail(
+      `ffmpeg 压缩包 SHA-256 不匹配：期望 ${manifest.archive_sha256}，实得 ${actualArchiveSha}。` +
+        '上游 latest 资产可能已更新——人工复核新版二进制后更新 scripts/ffmpeg-bundle.json。'
+    );
+  }
+  execFileSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `$ProgressPreference='SilentlyContinue'; ` +
+        `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${extractDir}' -Force`,
+    ],
+    { stdio: 'inherit' }
+  );
+  for (const [index, name] of MEDIA_BINS.entries()) {
+    const wanted = `${name}${ext}`;
+    const matches = [];
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = resolve(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.toLowerCase() === wanted.toLowerCase()) matches.push(full);
+      }
+    };
+    walk(extractDir);
+    const found = matches[0];
+    if (!found) fail(`压缩包里没有 ${wanted}`);
+    if (matches.length > 1) fail(`压缩包里有 ${matches.length} 个 ${wanted}，无法确定取哪个`);
+    if (sha256Of(found) !== manifest.bins[name].exe_sha256) {
+      fail(`${name}.exe SHA-256 与清单不符`);
+    }
+    if (statSync(found).size !== manifest.bins[name].size_bytes) {
+      fail(`${name}.exe 大小与清单不符`);
+    }
+    copyFileSync(found, targets[index]);
+    console.log(
+      `[guanlan-installer] 已暂存 ${name} sidecar：${targets[index]}（${formatMiB(manifest.bins[name].size_bytes)}）`
+    );
+  }
+  rmSync(zipPath, { force: true });
+  rmSync(extractDir, { recursive: true, force: true });
+}
+
 function formatMiB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
@@ -152,8 +276,11 @@ console.log(
   `[guanlan-installer] 已暂存 CLI sidecar：${stagedSidecar}（${formatMiB(statSync(stagedSidecar).size)}）`
 );
 
+console.log('[guanlan-installer] 2.5/3 暂存 ffmpeg / ffprobe sidecar（按清单校验）...');
+stageMediaSidecars(triple, ext);
+
 if (skipBundle) {
-  console.log('[guanlan-installer] --stage-only 模式完成（已准备 dist 与 CLI sidecar）。');
+  console.log('[guanlan-installer] --stage-only 模式完成（已准备 dist、CLI 与 ffmpeg sidecar）。');
   process.exit(0);
 }
 
