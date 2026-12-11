@@ -37,6 +37,8 @@ pub struct OpenedFileMeta {
     pub full_path: String,
     pub mime_type: Option<&'static str>,
     pub matched_workspace: Option<MatchedWorkspaceInfo>,
+    /// true 时窗口内不读字节，前端渲染「用系统默认播放器打开」handoff 卡
+    pub media_handoff: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +77,37 @@ fn mime_type(path: &Path) -> Option<&'static str> {
         "gif" => Some("image/gif"),
         _ => None,
     }
+}
+
+fn is_video_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "mp4"
+                    | "m4v"
+                    | "mkv"
+                    | "webm"
+                    | "mov"
+                    | "qt"
+                    | "avi"
+                    | "wmv"
+                    | "flv"
+                    | "f4v"
+                    | "mpg"
+                    | "mpeg"
+                    | "mpe"
+                    | "3gp"
+                    | "3g2"
+                    | "m2ts"
+                    | "vob"
+                    | "rmvb"
+                    | "rm"
+                    | "asf"
+                    | "ogv"
+            )
+        })
 }
 
 fn image_mime_type(path: &Path) -> Option<&'static str> {
@@ -336,6 +369,7 @@ fn opened_file_meta(path: &Path, config_path: Option<&Path>) -> OpenedFileMeta {
         full_path: clean.to_string_lossy().into_owned(),
         mime_type: mime_type(&clean),
         matched_workspace,
+        media_handoff: is_video_path(&clean),
     }
 }
 
@@ -439,7 +473,7 @@ fn open_dropped_file(
         .find(|p| **p == candidate)
         .cloned()
         .ok_or_else(|| "仅支持打开由系统拖拽进入窗口的文件".to_owned())?;
-    if mime_type(&matched).is_none() {
+    if mime_type(&matched).is_none() && !is_video_path(&matched) {
         return Err("观澜暂不支持单独阅读此格式。".into());
     }
     guard.current_path = matched.clone();
@@ -512,6 +546,17 @@ fn open_in_external_editor(state: tauri::State<'_, Arc<Mutex<ViewerState>>>) -> 
 }
 
 #[tauri::command]
+fn open_opened_file_with_default_app(
+    state: tauri::State<'_, Arc<Mutex<ViewerState>>>,
+) -> Result<(), String> {
+    let path = {
+        let guard = state.lock().map_err(|_| "状态锁异常".to_owned())?;
+        guard.current_path.clone()
+    };
+    crate::system_bridge::open_absolute_path_with_default_app(&path)
+}
+
+#[tauri::command]
 fn reveal_opened_file(state: tauri::State<'_, Arc<Mutex<ViewerState>>>) -> Result<(), String> {
     let path = {
         let guard = state.lock().map_err(|_| "状态锁异常".to_owned())?;
@@ -575,6 +620,7 @@ fn build_opened_file_init_script(meta: &OpenedFileMeta) -> String {
   closeWindow: () => window.__TAURI_INTERNALS__.invoke('close_window'),
   writeClipboardText: (text) => window.__TAURI_INTERNALS__.invoke('write_clipboard_text', {{ text }}),
   openInExternalEditor: () => window.__TAURI_INTERNALS__.invoke('open_in_external_editor'),
+  openWithDefaultApp: () => window.__TAURI_INTERNALS__.invoke('open_opened_file_with_default_app'),
   revealInExplorer: () => window.__TAURI_INTERNALS__.invoke('reveal_opened_file'),
   openInWorkspace: () => window.__TAURI_INTERNALS__.invoke('open_in_workspace')
 }});"#
@@ -617,6 +663,7 @@ pub fn run(path: PathBuf, context: tauri::Context<tauri::Wry>) {
             close_window,
             write_clipboard_text,
             open_in_external_editor,
+            open_opened_file_with_default_app,
             reveal_opened_file,
             open_in_workspace
         ])
@@ -643,7 +690,7 @@ pub fn run(path: PathBuf, context: tauri::Context<tauri::Wry>) {
                     let supported = paths
                         .iter()
                         .map(|p| strip_win_verbatim_prefix(p))
-                        .find(|p| p.is_file() && mime_type(p).is_some());
+                        .find(|p| p.is_file() && (mime_type(p).is_some() || is_video_path(p)));
                     if let Some(dropped_path) = supported {
                         if let Ok(mut guard) = state_for_drop.lock() {
                             if !guard.allowed_dropped_paths.contains(&dropped_path) {
@@ -748,6 +795,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn video_extensions_route_to_media_handoff() {
+        for ext in ["mp4", "mkv", "mov", "webm", "avi", "rmvb", "ogv"] {
+            assert!(
+                is_video_path(&PathBuf::from("素材").with_extension(ext)),
+                "{ext} 应判定为视频 handoff"
+            );
+            assert!(mime_type(&PathBuf::from("素材").with_extension(ext)).is_none());
+        }
+        assert!(!is_video_path(&PathBuf::from("文档.md")));
+        assert!(!is_video_path(&PathBuf::from("图片.png")));
+        let meta = opened_file_meta(&PathBuf::from("素材").with_extension("mp4"), None);
+        assert!(meta.media_handoff, "视频文件的 meta 应带 media_handoff");
+        let meta_md = opened_file_meta(&PathBuf::from("笔记.md"), None);
+        assert!(!meta_md.media_handoff);
     }
 
     #[test]

@@ -870,6 +870,16 @@ pub fn reveal_absolute_file(target: &Path) -> Result<(), String> {
     return unix_shell::reveal_path(&clean, false, 0);
 }
 
+/// 单文件阅读窗口专用：用系统默认应用打开绝对路径。
+/// 窗口能拿到这个路径意味着文件本就由用户显式打开，不适用工作区越狱校验。
+pub fn open_absolute_path_with_default_app(target: &Path) -> Result<(), String> {
+    let clean = strip_win_verbatim_prefix(target);
+    #[cfg(windows)]
+    return win_shell::open_default(&clean, 0);
+    #[cfg(not(windows))]
+    return unix_shell::open_default(&clean, 0);
+}
+
 pub fn open_in_external_editor(target: &Path) -> Result<(), String> {
     let clean = strip_win_verbatim_prefix(target);
     #[cfg(windows)]

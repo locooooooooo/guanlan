@@ -132,6 +132,7 @@ export interface OpenedFileSwitchMeta {
   fullPath: string;
   mimeType: string | null;
   matchedWorkspace?: OpenedFileMatchedWorkspace | null;
+  mediaHandoff?: boolean;
 }
 
 export interface OpenedFileDropPayload {
@@ -144,6 +145,7 @@ export interface DesktopOpenedFile {
   fullPath?: string;
   mimeType: string | null;
   matchedWorkspace?: OpenedFileMatchedWorkspace | null;
+  mediaHandoff?: boolean;
   read: () => Promise<ArrayBuffer>;
   save?: (
     originalContent: string,
@@ -160,6 +162,7 @@ export interface DesktopOpenedFile {
   closeWindow?: () => Promise<void>;
   writeClipboardText?: (text: string) => Promise<void>;
   openInExternalEditor?: () => Promise<void>;
+  openWithDefaultApp?: () => Promise<void>;
   revealInExplorer?: () => Promise<void>;
   openInWorkspace?: () => Promise<void>;
 }

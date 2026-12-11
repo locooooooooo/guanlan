@@ -38,6 +38,7 @@
 - `list_opened_siblings` 与 `switch_opened_file` 只做父目录浅层 `.md` 枚举，拒绝 `..`/子目录穿越；`open_dropped_file` 仅放行由原生 `WindowEvent::DragDrop(Drop)` 登记的文件。
 - 后台 `guanlan-qf-watch` 线程以 300ms 轮询 + 120ms 防抖监听当前文件磁盘变更，吸收自身保存触发的指纹，外部修改时派发 `guanlan:opened-file-changed`；若路径落在 `desktop.json` 已登记工作区内，支持通过 `open_in_workspace` 拉起主工作台。
 - 文本限 4 MiB，PDF 与图片限 32 MiB。类型不支持、文件消失、读取失败或超限都会显示原因。具体格式见 `mime_type`，两种安装包的格式清单由桌面测试核对。[前端阅读行为](frontend-app.md#单文件阅读)
+- **视频文件不解码，走 handoff**：`is_video_path`（与 guanlan-core `VIDEO_TOKENS` 同一清单）命中时 `OpenedFileMeta.media_handoff = true`，前端不读字节，直接渲染 handoff 卡并提供 `open_opened_file_with_default_app`（`system_bridge::open_absolute_path_with_default_app`，窗口能拿到路径即用户显式意图，不走工作区沙箱）与资源管理器定位；拖放白名单同样放行视频扩展名。窗口内嵌播放（需作用域受限的单文件媒体流服务）是后续事项。
 
 ### 切换工作区
 

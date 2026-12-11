@@ -8,7 +8,9 @@ import {
   Code,
   Copy,
   ExternalLink,
+  Film,
   FolderOpen,
+  FolderSearch,
   GitCompareArrows,
   Menu,
   Minus,
@@ -175,6 +177,7 @@ export function OpenedMarkdown({
 type FileBody =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
+  | { kind: 'handoff' }
   | { kind: 'text'; text: string }
   | { kind: 'media'; url: string };
 
@@ -192,6 +195,7 @@ export function OpenedFileReader({ file }: { file: DesktopOpenedFile }) {
     fullPath: file.fullPath ?? file.name,
     mimeType: file.mimeType,
     matchedWorkspace: file.matchedWorkspace ?? null,
+    mediaHandoff: file.mediaHandoff,
   });
   const [body, setBody] = useState<FileBody>({ kind: 'loading' });
   const [baselineText, setBaselineText] = useState<string | null>(null);
@@ -282,6 +286,13 @@ export function OpenedFileReader({ file }: { file: DesktopOpenedFile }) {
     let active = true;
     let mediaUrl: string | undefined;
     const targetMime = meta.mimeType;
+    if (meta.mediaHandoff) {
+      setBody({ kind: 'handoff' });
+      void refreshSiblings();
+      return () => {
+        active = false;
+      };
+    }
     void file
       .read()
       .then((bytes) => {
@@ -1334,6 +1345,44 @@ export function OpenedFileReader({ file }: { file: DesktopOpenedFile }) {
               <p role="alert" className="text-sm text-[color:var(--stage-ink-exec-text)]">
                 {body.message}
               </p>
+            )}
+            {body.kind === 'handoff' && (
+              <div
+                data-qf-media-handoff=""
+                className="flex flex-col items-center gap-4 rounded-xl border border-[color:var(--glass-hairline)] px-6 py-10 text-center"
+              >
+                <Film className="size-8 text-[color:var(--ink-soft)]" aria-hidden="true" />
+                <div className="space-y-1.5">
+                  <p className="text-[15px] font-semibold text-[color:var(--ink-strong)]">
+                    {meta.name}
+                  </p>
+                  <p className="text-[12px] leading-relaxed text-[color:var(--ink-soft)]">
+                    观澜窗口内暂不支持内联播放视频，可直接调用本机默认播放器，或回到工作台享受封面网格与连读。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {file.openWithDefaultApp && (
+                    <button
+                      type="button"
+                      onClick={() => void file.openWithDefaultApp?.()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[color:var(--ink-anchor)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--paper-on-ink)]"
+                    >
+                      <ExternalLink className="size-3.5" />
+                      <span>用系统默认播放器打开</span>
+                    </button>
+                  )}
+                  {file.revealInExplorer && (
+                    <button
+                      type="button"
+                      onClick={() => void file.revealInExplorer?.()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[color:var(--glass-hairline)] px-3 py-1.5 text-[12px] text-[color:var(--ink-strong)]"
+                    >
+                      <FolderSearch className="size-3.5" />
+                      <span>在资源管理器中显示</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
             {body.kind === 'text' && viewMode === 'diff' && baselineText !== null ? (
               <QuickFileDiffView
