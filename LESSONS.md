@@ -164,6 +164,7 @@
   - `npm run build` 的偶发崩溃（`@tailwindcss/oxide` 4.3.4 的 `boundary.rs`）。`npm run gate` 只对它自动重试一次，根因没有查。
   - 测试在系统临时目录里留下目录，从不清理。Rust 测试的 `guanlan-core-*`、`guanlan-svc-*` 一类（六个文件、十五处），以及 Node 测试 `test/v04-events-query.test.ts`，它每次运行留下 5 个 `guanlan-evq-*`。建立这套规范时，本机 `%TEMP%` 里有 22565 个 `guanlan-*` 目录、58498 个文件、约 4.8 GB。
   - `npm run gate` 的每一步没有超时。某一步卡住时门禁会一直等着，既不失败也不提示；CI 的 cargo 步骤有超时。建立这套规范时，有一轮门禁在 `npm test` 停了十多分钟，同一个测试文件单独跑 20 次没有复现，原因没有查清。2026-12-07 又遇到一次：机器在跑系统维护（杀毒引擎与磁盘清理都占着 CPU 和磁盘）时，`test/decision-receipt-02-writeback.test.ts`、`test/f03-installer-migration.test.ts`、`test/perf-selection-and-lazy-overlays.test.ts` 三个文件各吃满一个核十二分钟，日志不再增长；三个文件单独跑都在 1 秒内通过，随后门禁里的 `npm test` 17.5 秒跑完。
+  - `ma03_ma05_dispatch_lifecycle_drift_stall_sse_and_install_skill` 在满载下会挂：12 个占满 CPU 的空转循环之下单独跑这个测试二进制 3/3 失败，撤掉负载后孤立跑通过；在 `main`（`71b5b90`，视频工作之前）上带同样的负载同样失败——先于视频改动存在的负载敏感断言，不是那批改动引入的。清洁门禁里稳定通过。修它之前先弄清断言依赖的时序余量。
   - 身份数字向量测试里使用了历史本机样本路径（`native/crates/guanlan-core/src/domain/mod.rs`）；改路径会改变向量的值，要连向量一起重新生成。
   - `package.json` 没有 `description`、`license`、`repository`、`engines`。
   - 安装包没有代码签名，首次运行会有系统的未知发布者提示。
