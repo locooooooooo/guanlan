@@ -732,6 +732,16 @@ export function revisionThumbnailUrl(revisionId: string): string {
   return resolveApiUrl(`/api/v1/revisions/${encodeURIComponent(revisionId)}/thumbnail`);
 }
 
+/** 视频封面地址（按当前内容哈希寻址；未就绪时端点 404，调用方回退占位图标） */
+export function filePosterUrl(fileId: string): string {
+  return resolveApiUrl(`/api/v1/files/${encodeURIComponent(fileId)}/poster`);
+}
+
+/** 视频当前内容流式播放地址（只服务当前磁盘内容，绝不冒充历史版本；Range 由 <video> 自理） */
+export function fileCurrentMediaUrl(fileId: string): string {
+  return resolveApiUrl(`/api/v1/files/${encodeURIComponent(fileId)}/current-media`);
+}
+
 export interface RevisionPreviewFetchOptions {
   offset?: number;
   maxBytes?: number;

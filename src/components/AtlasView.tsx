@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   Map as MapIcon,
   Minus,
+  Play,
   Plus,
   RotateCcw,
 } from 'lucide-react';
@@ -18,6 +19,8 @@ import * as d3 from 'd3';
 import type { FileFormat, FileRecord, ReadingState, TimelineEvent } from '../types/guanlan';
 import { formatByteSize, formatUiMeta } from '../utils/formatMeta';
 import type { StateOverviewResponse } from '../services/apiTypes';
+import { filePosterUrl } from '../services/workspaceClient';
+import { useHoverVideoPreview } from './media/HoverVideoLayer';
 import type { DesktopFileActionCallbacks } from './FileContextMenu';
 import { Button } from './ui/primitives';
 import {
@@ -203,6 +206,8 @@ interface FileCardProps {
   systemActions?: DesktopFileActionCallbacks;
   onMarkFileRead?: (fileId: string, revisionId: string) => void;
   onMarkFileUnread?: (fileId: string) => void;
+  onVideoPreviewEnter?: (fileId: string, el: HTMLElement) => void;
+  onVideoPreviewLeave?: () => void;
 }
 
 const FileCard = React.memo(function FileCard({
@@ -214,9 +219,15 @@ const FileCard = React.memo(function FileCard({
   systemActions,
   onMarkFileRead,
   onMarkFileUnread,
+  onVideoPreviewEnter,
+  onVideoPreviewLeave,
 }: FileCardProps) {
   const { file } = item;
   const uiMeta = formatUiMeta(file.format);
+  const isVideoClass = uiMeta.formatClass === 'video';
+  const [failedPosterSrc, setFailedPosterSrc] = useState<string | null>(null);
+  const posterSrc = isVideoClass ? filePosterUrl(file.file_id) : null;
+  const posterBroken = posterSrc !== null && failedPosterSrc === posterSrc;
   const badge = {
     text: uiMeta.label.slice(0, 4),
     className: uiMeta.badgeClass,
@@ -344,6 +355,12 @@ const FileCard = React.memo(function FileCard({
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       onContextMenu={handleContextMenu}
+      onMouseEnter={
+        isVideoClass && onVideoPreviewEnter
+          ? (e) => onVideoPreviewEnter(file.file_id, e.currentTarget)
+          : undefined
+      }
+      onMouseLeave={isVideoClass ? onVideoPreviewLeave : undefined}
       title={file.relative_path}
       className={`group relative overflow-hidden ${CARD_BASE} ${
         active ? CARD_ACTIVE_LAYER : CARD_IDLE_LAYER
@@ -416,7 +433,40 @@ const FileCard = React.memo(function FileCard({
           )}
         </div>
       )}
-      {file.format === 'svg' ? (
+      {isVideoClass ? (
+        <>
+          <span className="relative flex h-[62px] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[color:var(--glass-hairline)] bg-[#151518]">
+            {posterSrc && !posterBroken ? (
+              <img
+                key={posterSrc}
+                src={posterSrc}
+                alt=""
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                draggable={false}
+                onError={() => setFailedPosterSrc(posterSrc)}
+                className="h-full w-full object-cover opacity-95"
+              />
+            ) : (
+              <span className="font-mono text-[length:var(--text-micro)] text-[#8A87A0]">
+                封面生成中
+              </span>
+            )}
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white/90 backdrop-blur-[1px]">
+                <Play className="h-3.5 w-3.5 translate-x-[1px]" aria-hidden="true" />
+              </span>
+            </span>
+          </span>
+          <span className="flex min-w-0 items-start justify-between gap-1.5">
+            <span className="min-w-0 truncate text-[12px] font-semibold font-serif-claude leading-[1.3] text-[var(--ink-strong)]">
+              {file.title}
+            </span>
+            {unreadDot}
+          </span>
+          {metaLine}
+        </>
+      ) : file.format === 'svg' ? (
         <>
           <span className="flex h-[62px] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[color:var(--glass-hairline)] bg-[#FAF9F5] dark:border-white/[0.14]">
             {item.dataUri ? (
@@ -733,6 +783,7 @@ export const AtlasView: React.FC<AtlasViewProps> = ({
   const [viewMode, setViewMode] = useState<AtlasViewMode>(
     variant === 'embedded' ? 'grid' : 'canvas'
   );
+  const { handlers: videoHover, layer: hoverLayer } = useHoverVideoPreview();
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [showAllFolderSections, setShowAllFolderSections] = useState(false);
   const toggleFolderExpand = (folder: string) => {
@@ -1009,6 +1060,8 @@ export const AtlasView: React.FC<AtlasViewProps> = ({
                 systemActions={systemActions}
                 onMarkFileRead={onMarkFileRead}
                 onMarkFileUnread={onMarkFileUnread}
+                onVideoPreviewEnter={videoHover.onVideoPreviewEnter}
+                onVideoPreviewLeave={videoHover.onVideoPreviewLeave}
               />
             ))}
           </div>
@@ -1271,6 +1324,7 @@ export const AtlasView: React.FC<AtlasViewProps> = ({
           </div>
         </div>
       )}
+      {hoverLayer}
     </div>
   );
 };

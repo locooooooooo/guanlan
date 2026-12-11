@@ -470,6 +470,10 @@ export function snapshotTierDescription(format: string | null | undefined): {
   };
 }
 
+/** 视频内联播放的统一兜底文案（浏览器解不了的编码一律交给系统播放器） */
+export const VIDEO_DECODE_FALLBACK_HINT =
+  '此编码格式浏览器无法内联解码，可通过「用系统默认播放器打开」调用本机播放器查看。';
+
 
 export type AssetDomainFilter = 'all' | 'business' | 'code';
 

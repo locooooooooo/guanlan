@@ -130,7 +130,11 @@ describe('L0/L1 非传统文件预览分型', () => {
     assert.equal(resolveNonLegacyPreviewMode('xlsx', true), 'office');
     assert.equal(resolveNonLegacyPreviewMode('docx', false), 'metadata_only');
     assert.equal(resolveNonLegacyPreviewMode('pptx', true), 'metadata_only');
-    assert.equal(resolveNonLegacyPreviewMode('mp4', false), 'metadata_only');
+    assert.equal(
+      resolveNonLegacyPreviewMode('mp4', false),
+      'video',
+      '视频类恒走 video 模式（播放对应当前磁盘内容，不受快照档位影响）'
+    );
 
     assert.equal(formatByteSize(0), '0 B');
     assert.equal(formatByteSize(512), '512 B');

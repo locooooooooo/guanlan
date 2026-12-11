@@ -44,6 +44,8 @@
 
 资产库概览是**两栏**：可收起的左侧目录树（`GlobalDirectorySidebar`）+ 中间资产墙（`AtlasView`）。`filteredFiles`（store 投影）默认剔除噪音文件黑名单（`isNoiseFilePath`，锁文件/点文件/构建产物——在目录树打开底噪开关或使用搜索仍可找到它们），概览计数与卡片墙因此只呈现核心资产；筛选面板（`FilterDropdown`）提供五大语义角色（`semanticRoleOfPath`）、内容角色与主题三组筛选，不再按文件扩展名筛选。`TaskPackageGallery` 不把「全部文档皆工程源码」的包当专项展示。`RightInspector` 只在阅读态溯源或移动端显式打开时挂载，概览页不再常驻右栏；文件物理操作（定位目录、复制路径、重命名、移动、回收站）只在阅读器标题栏的 ⋯ 菜单（`FileSystemActionBar`）与右键菜单 `FileContextMenu` 里出现，右栏不再重复一排按钮，写入护栏不变。目录树行只在行内 `title` 给出完整路径与轻量元信息，不再挂悬停详情大卡。
 
+**视频卡的静动分离。** 网格滚动浏览零解码器：视频卡片只渲染按当前内容哈希寻址的 WebP 封面（`filePosterUrl`，未生成时显示「封面生成中」占位），加载失败按来源地址记账回退占位。只有鼠标在某张卡上驻留 ≥350ms（`HOVER_PREVIEW_DELAY_MS`），全局唯一的 `useHoverVideoPreview` 槽位才吸附一个 `<video>` 到卡片矩形播当前内容；移出、滚动、滚轮、缩放、按下任一发生即按「pause → removeAttribute('src') → load()」卸载三连拆除（不这样浏览器内核会扣留硬解显存与文件句柄）。悬停播放失败静默退回下层封面；封面与播放地址由 [workspaceClient](../../src/services/workspaceClient.ts) 的 `filePosterUrl` / `fileCurrentMediaUrl` 统一给出。[悬停播放层](../../src/components/media/HoverVideoLayer.tsx) · [资产墙](../../src/components/AtlasView.tsx)
+
 ### 全景溯源
 
 在顶栏切换到「星图」默认直达**全局星图画布**（`panoramaMode` 默认值为 `'canvas'`，由 `useWorkspaceStore` 初始化）；右上分段器仍可切往「每日脉络」（按日/周流式归档或贡献热力日历），各子模块数据与时间口径保持一致。
@@ -83,6 +85,8 @@
 ### 阅读器
 
 **从文件追查变化。** 文件时间线默认按发生时间从新到旧排列，发生日期未知时标出采集时间，也可切换为全按采集时间排序；按日插入分组标头，并在版本徽标旁直接展示变更操作类型短标。只有日期精度的记录保留到天。版本下可展开相关事件，决定事件也可通过载荷中的版本标识关联原文。缺少标识或所指版本未载入的事件单列。快照不可用时保留版本记录。抽屉正文和轻预览都跟随所选版本，等待时显示读取状态。进入历史版本后，阅读器保留与最新版比对的入口，切版由读者决定。[时间线排序](../../src/utils/fileTimeline.ts) · [文件时间线](../../src/components/FileTimelineDrawer.tsx) · [轻预览](../../src/components/QuickPreviewModal.tsx)
+
+**视频的精览与阅读视图。** QuickLook 对视频类只在**最新版本**出 `<video controls>`（播放地址 `fileCurrentMediaUrl` 对应当前磁盘内容，头行明示「播放对应当前磁盘内容」）；选中的是历史版本时落到通用元数据卡——历史版本只有元数据，不用当前内容冒充旧版。解码失败（error 事件）按文件+版本键记账，展示 `VIDEO_DECODE_FALLBACK_HINT` 与「用系统默认播放器打开」；阅读视图的 `resolveNonLegacyPreviewMode` 把视频类路由到新的 `video` 模式（不受快照档位影响，视频恒第三档），同一套兜底。轻预览头行另有「系统播放器」直达按钮（`onOpenWithDefaultApp`，含工作区越狱校验）。[轻预览](../../src/components/QuickPreviewModal.tsx) · [非旧管线预览面板](../../src/components/NonLegacyFilePreviewPanel.tsx)
 
 阅读器标题栏是**恒定单行**：`ReaderFileHeaderSection`（[`readerChromeSections.tsx`](../../src/components/reader/readerChromeSections.tsx)）身份段 + 操作段，`index.css` 的 `.glx-reader-header` 显式 `flex-wrap: nowrap`。容器宽度 ≤980px 时不折行，只按固定顺序让位：变更提示 → 文档日期（`data-reader-header-secondary`，已去掉灰底胶囊；日期同时写进版本轴悬浮说明，隐藏后仍可查）→ 阅读状态文案（保留 `aria-label`）。阅读纸正文用 17px / 1.88 行高与行内 code 底色，长文段落间距沿用既有 `space-y-6`。
 

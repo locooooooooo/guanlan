@@ -24,7 +24,12 @@ import type {
   OfficeEvidenceAnchor,
   Revision,
 } from '../types/guanlan';
-import { fetchRevisionContent, revisionRawUrl } from '../services/workspaceClient';
+import {
+  fetchRevisionContent,
+  fileCurrentMediaUrl,
+  filePosterUrl,
+  revisionRawUrl,
+} from '../services/workspaceClient';
 import { copyTextWithDesktopFallback } from '../services/desktopBridge';
 import type { DesktopFileActionCallbacks } from './FileContextMenu';
 import { HtmlReaderView } from './HtmlReaderView';
@@ -39,6 +44,7 @@ import {
   isStructuredOfficeFormat,
   isUtf8TextFormat,
   snapshotTierDescription,
+  VIDEO_DECODE_FALLBACK_HINT,
 } from '../utils/formatMeta';
 import {
   computeFoldableRanges,
@@ -64,7 +70,7 @@ export interface NonLegacyFilePreviewPanelProps {
   workspaceFiles?: readonly FileRecord[];
 }
 
-export type NonLegacyPreviewMode = 'image' | 'html' | 'text' | 'office' | 'metadata_only';
+export type NonLegacyPreviewMode = 'image' | 'video' | 'html' | 'text' | 'office' | 'metadata_only';
 
 /** 按格式与快照可用性确定 L0/L1/L2 预览模式（与后端三档快照策略对齐） */
 export function resolveNonLegacyPreviewMode(
@@ -72,6 +78,7 @@ export function resolveNonLegacyPreviewMode(
   snapshotAvailable: boolean,
   relativePath?: string
 ): NonLegacyPreviewMode {
+  if (formatClassOf(format) === 'video') return 'video';
   if (!snapshotAvailable) {
     if (relativePath && /\.(env\.example|env\.template|editorconfig|gitignore|gitattributes|npmrc|babelrc|eslintrc)$/i.test(relativePath.replace(/\\/g, '/').split('/').pop() ?? '')) {
       return 'text';
@@ -222,6 +229,7 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
   const [textError, setTextError] = useState<string | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
   const [imageRetrySeq, setImageRetrySeq] = useState(0);
+  const [videoFailedSrc, setVideoFailedSrc] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copiedEvidence, setCopiedEvidence] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
@@ -1076,6 +1084,54 @@ export const NonLegacyFilePreviewPanel: React.FC<NonLegacyFilePreviewPanelProps>
               onClose={() => setLightboxOpen(false)}
             />
           )}
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'video') {
+    const mediaSrc = fileCurrentMediaUrl(activeFile.file_id);
+    const posterSrc = filePosterUrl(activeFile.file_id);
+    const mediaBroken = videoFailedSrc === mediaSrc;
+    return (
+      <div className="glx-fade-in flex-1 min-h-0 flex flex-col overflow-hidden px-4 py-2">
+        <div
+          className={`max-w-[1280px] mx-auto w-full flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden ${cardCls}`}
+        >
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+            {renderFloatingQuickActions()}
+            {!mediaBroken ? (
+              <div className={`flex-1 min-h-0 flex items-center justify-center p-4 ${paperLightMode ? 'bg-[#F8F7F3]' : 'bg-[#151518]'}`}>
+                <video
+                  key={mediaSrc}
+                  src={mediaSrc}
+                  poster={posterSrc}
+                  controls
+                  playsInline
+                  onError={() => setVideoFailedSrc(mediaSrc)}
+                  className="max-h-full max-w-full rounded object-contain"
+                />
+              </div>
+            ) : (
+              <div className="flex-1 p-6 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-3 min-w-0">
+                  <ShieldAlert className="w-4 h-4 text-[#D99B52] shrink-0" />
+                  <span className={mutedCls}>{VIDEO_DECODE_FALLBACK_HINT}</span>
+                </div>
+                {systemActions?.desktopSystemSupported && systemActions.onOpenWithDefaultApp && (
+                  <button
+                    type="button"
+                    onClick={() => systemActions.onOpenWithDefaultApp?.(activeFile.relative_path)}
+                    className={actionBtnCls}
+                  >
+                    <span>用系统默认播放器打开</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {metaExpanded && renderMetadataGrid(true, 'top')}
+          {renderCompactHeaderBar('top')}
         </div>
       </div>
     );

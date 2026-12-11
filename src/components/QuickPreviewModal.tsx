@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Eye,
   FileSpreadsheet,
+  Film,
   FolderSearch,
   Globe,
   Grid,
@@ -33,6 +34,8 @@ import type { EvidencePointer, FileRecord } from '../types/guanlan';
 import {
   fetchRevisionContent,
   fetchRevisionPreview,
+  fileCurrentMediaUrl,
+  filePosterUrl,
   resolveApiUrl,
   revisionRawUrl,
   revisionThumbnailUrl,
@@ -47,6 +50,7 @@ import {
   isPreviewableHtmlFormat,
   isStructuredOfficeFormat,
   snapshotTierDescription,
+  VIDEO_DECODE_FALLBACK_HINT,
 } from '../utils/formatMeta';
 import { formatByteSize } from './NonLegacyFilePreviewPanel';
 import { buildHtmlSandboxDocument } from '../utils/htmlPreview';
@@ -389,6 +393,16 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
   const formatToken = preview?.format || activeFile?.format || 'bin';
   const uiMeta = formatUiMeta(formatToken);
   const isHtmlFormat = isPreviewableHtmlFormat(formatToken);
+  const isVideoClass = uiMeta.formatClass === 'video';
+  const isLatestRevision =
+    Boolean(activeFile && resolvedRevisionId) &&
+    resolvedRevisionId === activeFile?.current_revision_id;
+  const [videoBrokenKey, setVideoBrokenKey] = useState<string | null>(null);
+  const videoSrc =
+    isVideoClass && activeFile ? fileCurrentMediaUrl(activeFile.file_id) : null;
+  const videoPoster =
+    isVideoClass && preview?.poster_url ? resolveApiUrl(preview.poster_url) : null;
+  const videoKey = activeFile ? `${activeFile.file_id}:${resolvedRevisionId}` : '';
 
   const combinedText = preview?.text_slice ?? null;
 
@@ -576,6 +590,75 @@ export const QuickPreviewModal: React.FC<QuickPreviewModalProps> = ({
       return <div role="status" className="m-auto p-6 text-sm text-muted-foreground">
         {resolvedRevisionId ? '正在读取所选版本…' : '这份文件尚未记录版本。'}
       </div>;
+    }
+
+    if (isVideoClass && isLatestRevision && videoSrc) {
+      const videoBroken = videoBrokenKey === videoKey;
+      return (
+        <div className="flex flex-col h-full min-h-[420px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[color:var(--glass-hairline)] bg-muted/50 text-[12px]">
+            <div className="flex items-center gap-2 text-[color:var(--ink-soft)] font-mono tabular-nums">
+              <Film className="w-3.5 h-3.5 text-[color:var(--accent-iris-deep)]" />
+              <span>{formatByteSize(displaySize)}</span>
+              <span aria-hidden="true" className="opacity-40">·</span>
+              <span>{uiMeta.classLabel}（{uiMeta.label}）</span>
+              <span aria-hidden="true" className="opacity-40">·</span>
+              <span>播放对应当前磁盘内容</span>
+            </div>
+            <div className="flex items-center gap-1">
+              {systemActions?.desktopSystemSupported &&
+                systemActions.onOpenWithDefaultApp &&
+                displayPath && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => systemActions.onOpenWithDefaultApp?.(displayPath)}
+                    title="用系统默认播放器打开"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>系统播放器</span>
+                  </Button>
+                )}
+            </div>
+          </div>
+          <div className="flex flex-1 min-h-0 items-center justify-center overflow-auto p-4">
+            {videoBroken ? (
+              <div className="flex max-w-md flex-col items-center gap-3 text-center">
+                <ShieldAlert className="w-8 h-8 text-[color:var(--stage-ink-exec-text)]" />
+                <p className="text-[14px] font-semibold text-[color:var(--ink-strong)]">
+                  无法内联播放
+                </p>
+                <p className="max-w-sm text-[12px] leading-relaxed text-[color:var(--ink-soft)]">
+                  {VIDEO_DECODE_FALLBACK_HINT}
+                </p>
+                {systemActions?.desktopSystemSupported &&
+                  systemActions.onOpenWithDefaultApp &&
+                  displayPath && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => systemActions.onOpenWithDefaultApp?.(displayPath)}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>用系统默认播放器打开</span>
+                    </Button>
+                  )}
+              </div>
+            ) : (
+              <video
+                key={videoKey}
+                src={videoSrc}
+                poster={videoPoster ?? undefined}
+                controls
+                autoPlay
+                playsInline
+                onError={() => setVideoBrokenKey(videoKey)}
+                className="max-h-full max-w-full rounded-lg bg-black shadow-[0_18px_44px_-24px_rgba(0,0,0,0.7)]"
+              />
+            )}
+          </div>
+        </div>
+      );
     }
 
     if (
