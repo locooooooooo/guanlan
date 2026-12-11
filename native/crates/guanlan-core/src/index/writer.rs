@@ -2093,7 +2093,7 @@ impl Writer {
                  WHERE m.content_hash = r.content_hash
                    AND m.kind = 'poster'
                    AND m.rule_version = ?
-                   AND m.status = 'ready'
+                   AND m.status IN ('ready', 'failed')
                )
              ORDER BY r.content_hash ASC
              LIMIT ?"

@@ -16,6 +16,7 @@ pub mod dispatches;
 pub(crate) mod events;
 pub(crate) mod files;
 pub mod longtasks;
+pub mod media;
 pub(crate) mod office;
 pub(crate) mod pdf;
 pub(crate) mod preview;

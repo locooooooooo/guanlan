@@ -204,6 +204,22 @@ pub fn revision_preview_tx(
     let thumbnail_url = (snapshot_path.is_some() && is_thumb_eligible)
         .then(|| format!("/api/v1/revisions/{encoded_id}/thumbnail"));
 
+    let is_video_class = matches!(parsed_format.class(), FormatClass::Video);
+    let poster_url = if is_video_class && super::media::poster_ready(store, &rev.content_hash) {
+        Some(format!(
+            "/api/v1/files/{}/poster",
+            url_path_component(&file.file_id)
+        ))
+    } else {
+        None
+    };
+    let current_media_url = is_video_class.then(|| {
+        format!(
+            "/api/v1/files/{}/current-media",
+            url_path_component(&file.file_id)
+        )
+    });
+
     Ok(RevisionPreviewResponse {
         ok: true,
         index_generation: ws.index_generation,
@@ -227,6 +243,8 @@ pub fn revision_preview_tx(
         blob_missing: false,
         raw_url,
         thumbnail_url,
+        poster_url,
+        current_media_url,
         text_slice: None,
         slice_offset: 0,
         slice_bytes: 0,

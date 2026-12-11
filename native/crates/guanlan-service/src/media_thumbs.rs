@@ -339,6 +339,10 @@ fn generate_one_candidate(
     let Some(ffmpeg) = resolve_ffmpeg() else {
         return Err("ffmpeg 未就位".to_owned());
     };
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("创建封面目录 {} 失败：{err}", parent.display()))?;
+    }
     let ffprobe = resolve_ffprobe(&ffmpeg);
     let generated = generate_poster(
         &ffmpeg,

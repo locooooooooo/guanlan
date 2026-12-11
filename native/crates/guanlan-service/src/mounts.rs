@@ -351,6 +351,18 @@ impl MountRegistry {
         Ok(None)
     }
 
+    /// 文件级读路由溯源：file_id 属于哪个挂载区（点查 files 主键）
+    pub fn find_file(&self, file_id: &str) -> Result<Option<String>, GuanlanError> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        for entry in &inner.entries {
+            let Some(store) = &entry.store else { continue };
+            if query::cross_search::file_exists(store, file_id)? {
+                return Ok(Some(format!("m_{}", entry.mount_key)));
+            }
+        }
+        Ok(None)
+    }
+
     /// 在指定挂载区的只读连接上执行查询（离线 → NOT_FOUND 诚实口径，绝不伪造数据）
     pub fn run_on_mount<T>(
         &self,

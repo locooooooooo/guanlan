@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 工作区 | `GET /bootstrap`、`GET /status`、`GET /stream` | 首屏快照、实例身份与进度、SSE |
 | 文件与版本 | `GET /files`、`GET /files/{id}/revisions`、`GET /files/{id}/detail`、`GET /revisions/{id}/content` | 摘要分页、版本链、阅读器视图、正文 |
-| 预览与阅读 | `GET /revisions/{id}/preview`、`/thumbnail`、`/office`、`/pdf` | 轻预览、缩略图、Office 与 PDF 结构化阅读 |
+| 预览与阅读 | `GET /revisions/{id}/preview`、`/thumbnail`、`/office`、`/pdf`；`GET /files/{id}/poster`、`/files/{id}/current-media` | 轻预览、缩略图、Office 与 PDF 结构化阅读；视频封面与当前内容流式播放 |
 | 事件 | `GET /events`、`/events/days`、`/events/range` | 分页事件、按日分桶、时间范围 |
 | 决定与关系 | `GET /decisions`、`/relations`、`/statements` | 决定列表、引用边、拍板表单数据源 |
 | 文件夹操作 | `/files/{id}/rename`、`/move`、`/trash`、`/files/create`、`/folders*`、批量操作 | 见[工作区写入](workspace-writes.md) |
@@ -75,6 +75,12 @@
 - 单区间返回 206 加 `Content-Range`；多区间或语法不可解析回退全量 200；起点越界返回 416。
 
 预览、Office、PDF 三个端点只支持 ETag 与 304，不支持 Range。
+
+### 视频封面与当前媒体流
+
+`GET /files/{id}/poster` 按**当前版本内容哈希**读 `media_derived`（kind=`poster`、规则版本相同且 `status='ready'`），就绪才返回 WebP 工件（`ETag: "sha256-<哈希>"`，同 [`serve_snapshot_stream`](../../native/crates/guanlan-service/src/http/mod.rs) 的 304/Range 语义）；未生成或哈希缺失返回 `NOT_FOUND`（404，`error` 含「封面尚未生成」），不静默回退。生成见[索引 · 视频封面派生](indexing.md#扫描之后的视频封面派生)。
+
+`GET /files/{id}/current-media` 流式播放视频文件的**当前磁盘内容**，绝不冒充历史版本：路径先过词法沙箱（`validate_workspace_rel_path`），非视频类返回 `UNSUPPORTED_CONTENT`（413），文件不在磁盘上返回 `NOT_FOUND`（404，读取问题不算缺失）。ETag 绑「内容哈希 + 磁盘 mtime」——任一变化即换新值，304 永远对应当前文件；Range 206/416 与 64 KiB 分块复用同一条流式管线。预览 DTO 对视频类下发 `current_media_url`（恒有）与 `poster_url`（仅封面就绪时），与 `src/services/apiTypes.ts` 手工镜像。
 
 ### Git 近期提交（只读）
 

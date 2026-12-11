@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use rusqlite::Connection;
 use tower::ServiceExt;
@@ -168,6 +168,22 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- 媒体派生工件索引（与 writer.rs SCHEMA 同构；夹具需要显式插入封面行）
+CREATE TABLE IF NOT EXISTS media_derived (
+  content_hash         TEXT NOT NULL,
+  kind                 TEXT NOT NULL,
+  file_rel_path        TEXT NOT NULL,
+  width                INTEGER NOT NULL DEFAULT 0,
+  height               INTEGER NOT NULL DEFAULT 0,
+  duration_ms          INTEGER NOT NULL DEFAULT 0,
+  rule_version         INTEGER NOT NULL DEFAULT 0,
+  status               TEXT NOT NULL,
+  error_reason         TEXT,
+  updated_at           TEXT NOT NULL,
+  PRIMARY KEY (content_hash, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_media_status ON media_derived(kind, status);
 -- ===== schema v2 新表（contract-storage.md §4.3；夹具与生产同构） =====
 CREATE TABLE IF NOT EXISTS initiatives (
   initiative_id    TEXT PRIMARY KEY,
@@ -4184,4 +4200,227 @@ async fn git_commits_degrades_honestly_and_reads_real_repo() {
         0,
         "未来 since 过滤后为空：{json}"
     );
+}
+
+#[tokio::test]
+async fn b03_media_poster_and_current_media_endpoints() {
+    fn note_skipped(reason: impl std::fmt::Display) {
+        eprintln!("[skip] {reason}");
+        if let Ok(path) = std::env::var("GUANLAN_TEST_SKIP_LOG") {
+            let current = std::thread::current();
+            let name = current.name().unwrap_or("(未知测试名)");
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                use std::io::Write;
+                let _ = file.write_all(format!("{name}: {reason}\n").as_bytes());
+            }
+        }
+    }
+
+    let fixture_mp4 = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/media/sample-1s-64x64.mp4");
+    let Ok(fixture_bytes) = std::fs::read(&fixture_mp4) else {
+        note_skipped("缺少 native/testdata/media/sample-1s-64x64.mp4 夹具，媒体端点联测跳过");
+        return;
+    };
+
+    let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!(
+        "guanlan-svc-b03-media-{}-{seq}-{nanos}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let ws_root = base.join("workspace");
+    let data_dir = base.join("data");
+    std::fs::create_dir_all(ws_root.join("assets")).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(ws_root.join("assets/demo.mp4"), &fixture_bytes).unwrap();
+    std::fs::write(ws_root.join("notes.md"), b"# notes").unwrap();
+
+    let root = ws_root.to_string_lossy().into_owned();
+    let mut writer = guanlan_core::index::Writer::open_at(&data_dir, &root).unwrap();
+    guanlan_core::index::reconcile(
+        &mut writer,
+        &guanlan_core::index::ReconcileOptions::default(),
+    )
+    .unwrap();
+
+    let jobs = crate::index_jobs::IndexJobManager::start(writer);
+    let mut store = ReadonlyStore::open_at(&data_dir, &root).unwrap();
+    store.claim_workspace(&root).unwrap();
+    let app = crate::http::build_router_with_desktop_cors(AppState {
+        mounts: crate::mounts::MountRegistry::idle(),
+        projects: None,
+        budget: Arc::new(ResponseBudget::new(64 * 1024 * 1024, 8 * 1024 * 1024)),
+        exec: Arc::new(QueryExecutor::with_config(vec![store], test_exec_config())),
+        instance_id: "inst_b03".to_owned(),
+        jobs: jobs.clone(),
+        dist: None,
+        watcher: None,
+        notices: None,
+        runtime_ctl: None,
+    });
+
+    let (st_files, j_files) = get(&app, "/api/v1/files?limit=20").await;
+    assert_eq!(st_files, StatusCode::OK);
+    let items = j_files["items"].as_array().unwrap();
+    let mp4_file = items
+        .iter()
+        .find(|i| i["relative_path"] == "assets/demo.mp4")
+        .expect("文件清单应含 demo.mp4")
+        .clone();
+    let md_file = items
+        .iter()
+        .find(|i| i["relative_path"] == "notes.md")
+        .expect("文件清单应含 notes.md")
+        .clone();
+    let mp4_id = mp4_file["file_id"].as_str().unwrap().to_owned();
+    let md_id = md_file["file_id"].as_str().unwrap().to_owned();
+    let mp4_rev = mp4_file["current_revision_id"].as_str().unwrap().to_owned();
+
+    let (st_preview, j_preview) = get(&app, &format!("/api/v1/revisions/{mp4_rev}/preview")).await;
+    assert_eq!(st_preview, StatusCode::OK, "preview 应 200：{j_preview}");
+    assert_eq!(j_preview["format_class"], "video");
+    assert!(j_preview["current_media_url"]
+        .as_str()
+        .unwrap_or_default()
+        .ends_with("/current-media"));
+    assert!(
+        j_preview["poster_url"].is_null(),
+        "封面未生成时 poster_url 不得下发：{j_preview}"
+    );
+
+    let (st_md_media, j_md_media) =
+        get(&app, &format!("/api/v1/files/{md_id}/current-media")).await;
+    assert_eq!(st_md_media, StatusCode::PAYLOAD_TOO_LARGE, "{j_md_media}");
+
+    let (st_full, headers_full, body_full) = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/files/{mp4_id}/current-media"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        st_full,
+        StatusCode::OK,
+        "整段读取当前文件应 200：{}",
+        String::from_utf8_lossy(&body_full)
+    );
+    assert_eq!(
+        headers_full
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok()),
+        Some(fixture_bytes.len().to_string().as_str())
+    );
+    assert_eq!(body_full.len(), fixture_bytes.len());
+
+    let (st_range, headers_range, body_range) = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/files/{mp4_id}/current-media"))
+            .header(header::RANGE, "bytes=0-9")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_range, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body_range.len(), 10);
+    assert_eq!(&body_range[..], &fixture_bytes[..10]);
+    let content_range = headers_range
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(content_range, format!("bytes 0-9/{}", fixture_bytes.len()));
+    assert_eq!(
+        headers_range
+            .get(header::ACCEPT_RANGES)
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes")
+    );
+
+    let (st_unsat, _j_unsat, _bytes_unsat) = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/files/{mp4_id}/current-media"))
+            .header(header::RANGE, "bytes=999999-")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_unsat, StatusCode::RANGE_NOT_SATISFIABLE);
+
+    let (st_poster_miss, j_poster_miss) =
+        get(&app, &format!("/api/v1/files/{mp4_id}/poster")).await;
+    assert_eq!(st_poster_miss, StatusCode::NOT_FOUND);
+    assert_envelope(&j_poster_miss, "NOT_FOUND");
+    assert!(j_poster_miss["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("封面尚未生成"));
+
+    let (job_id, _merged, _gen) =
+        jobs.submit_kind(crate::index_jobs::JobKind::GenerateMediaThumbnails);
+    wait_job_terminal(&app, &job_id).await;
+    let (_, j_job) = get(&app, &format!("/api/v1/jobs/{job_id}")).await;
+    let skipped_no_ffmpeg = j_job["state"] == "failed"
+        && j_job["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ffmpeg");
+    if skipped_no_ffmpeg {
+        note_skipped("ffmpeg 未就位，封面生成联测跳过（流式端点已全部验证）");
+        jobs.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+        return;
+    }
+    assert_eq!(j_job["state"], "completed", "抽帧任务应完成：{j_job}");
+    eprintln!("B03-DEBUG job={j_job}");
+
+    let (_, j_preview2) = get(&app, &format!("/api/v1/revisions/{mp4_rev}/preview")).await;
+    eprintln!("B03-DEBUG preview2={}", j_preview2["poster_url"]);
+    assert!(j_preview2["poster_url"]
+        .as_str()
+        .unwrap_or_default()
+        .ends_with("/poster"));
+
+    let (st_poster, headers_poster, body_poster) = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/files/{mp4_id}/poster"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_poster, StatusCode::OK);
+    assert_eq!(
+        headers_poster
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/webp")
+    );
+    assert!(
+        std::path::Path::new(&base).join("data/thumbnails").is_dir(),
+        "封面工件应落在数据目录 thumbnails/ 下"
+    );
+    assert!(!body_poster.is_empty(), "封面字节不得为空");
+    assert_eq!(
+        headers_poster
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.starts_with("\"sha256-")),
+        Some(true)
+    );
+
+    jobs.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
 }

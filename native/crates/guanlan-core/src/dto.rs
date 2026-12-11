@@ -1397,6 +1397,12 @@ pub struct RevisionPreviewResponse {
     pub raw_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_url: Option<String>,
+    /// 视频类专用：当前内容封面地址（就绪才下发；流式端点见 query-api.md）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster_url: Option<String>,
+    /// 视频类专用：当前文件流式播放地址（只服务当前磁盘内容，绝不冒充历史版本）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_media_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_slice: Option<String>,
     pub slice_offset: u64,

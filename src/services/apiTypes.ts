@@ -1322,6 +1322,8 @@ export interface RevisionPreviewResponse {
   blob_missing: boolean;
   raw_url?: string;
   thumbnail_url?: string;
+  poster_url?: string;
+  current_media_url?: string;
   text_slice?: string;
   slice_offset: number;
   slice_bytes: number;

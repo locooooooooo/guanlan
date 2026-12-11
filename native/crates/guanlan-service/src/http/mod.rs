@@ -254,6 +254,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/files/create", post(file_create))
         .route("/api/v1/files/batch-move", post(files_batch_move))
         .route("/api/v1/files/batch-trash", post(files_batch_trash))
+        .route("/api/v1/files/{file_id}/poster", get(file_poster))
+        .route(
+            "/api/v1/files/{file_id}/current-media",
+            get(file_current_media),
+        )
         .route("/api/v1/folders", get(folders_list).post(folder_create))
         .route("/api/v1/folders/rename", post(folder_rename))
         .route("/api/v1/folders/move", post(folder_move))
@@ -1953,6 +1958,83 @@ async fn revision_thumbnail(
     let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let if_range = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok());
 
+    Ok(serve_snapshot_stream(path, mime, &etag, if_none_match, range_header, if_range).await)
+}
+
+async fn file_poster(
+    State(state): State<AppState>,
+    Path(file_id): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, ApiError> {
+    let located = run_file_query(&state, &file_id, move |store, fid| {
+        let ctx = query::media::current_media_context(store, fid)?;
+        if !query::media::poster_ready(store, &ctx.content_hash) {
+            return Ok(None);
+        }
+        let path = query::media::poster_artifact(store, &ctx.content_hash)?;
+        Ok(Some((path, ctx.content_hash)))
+    })
+    .await?;
+    let Some((path, hash)) = located else {
+        return Err(ApiError::with_generation(
+            GuanlanError::NotFound(format!("文件 {file_id} 的封面尚未生成")),
+            &state,
+        ));
+    };
+    let etag = range::etag_for_content_hash(&hash);
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok());
+    let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let if_range = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok());
+    Ok(serve_snapshot_stream(
+        path,
+        "image/webp",
+        &etag,
+        if_none_match,
+        range_header,
+        if_range,
+    )
+    .await)
+}
+
+async fn file_current_media(
+    State(state): State<AppState>,
+    Path(file_id): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, ApiError> {
+    let located = run_file_query(&state, &file_id, move |store, fid| {
+        let ctx = query::media::current_media_context(store, fid)?;
+        if !ctx.is_video() {
+            return Err(GuanlanError::UnsupportedContent(format!(
+                "格式 {} 不支持流式播放",
+                ctx.format_token
+            )));
+        }
+        let rel = guanlan_core::storage::sandbox::validate_workspace_rel_path(&ctx.relative_path)?;
+        let abs = std::path::Path::new(&ctx.root_path).join(rel);
+        let meta = std::fs::metadata(&abs).map_err(|_| {
+            GuanlanError::NotFound(format!(
+                "当前文件不在磁盘上：{}（读取问题不算缺失）",
+                ctx.relative_path
+            ))
+        })?;
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let etag = format!("\"current-{}-{mtime_ms}\"", ctx.content_hash);
+        Ok((abs, ctx.mime_type(), etag))
+    })
+    .await?;
+    let (path, mime, etag) = located;
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok());
+    let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let if_range = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok());
     Ok(serve_snapshot_stream(path, mime, &etag, if_none_match, range_header, if_range).await)
 }
 
@@ -4150,6 +4232,36 @@ where
     }
     let rid = revision_id.to_owned();
     run_query(state, move |store| f(store, &rid)).await
+}
+
+async fn run_file_query<T, F>(state: &AppState, file_id: &str, f: F) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: Fn(&guanlan_core::storage::ReadonlyStore, &str) -> Result<T, GuanlanError>
+        + Clone
+        + Send
+        + 'static,
+{
+    let registry = state.active_mounts();
+    let fid = file_id.to_owned();
+    let mount_probe = tokio::task::spawn_blocking(move || registry.find_file(&fid))
+        .await
+        .ok()
+        .and_then(|probed| probed.ok())
+        .flatten();
+    if let Some(mount_id) = mount_probe {
+        let registry = state.active_mounts();
+        let fid = file_id.to_owned();
+        let closure = f.clone();
+        return tokio::task::spawn_blocking(move || {
+            registry.run_on_mount(&mount_id, |store| closure(store, &fid))
+        })
+        .await
+        .map_err(|e| ApiError::from(GuanlanError::Internal(format!("挂载区查询任务失败: {e}"))))?
+        .map_err(ApiError::from);
+    }
+    let fid = file_id.to_owned();
+    run_query(state, move |store| f(store, &fid)).await
 }
 
 async fn cross_write_preflight(state: &AppState, file_id: &str) -> Result<(), ApiError> {
