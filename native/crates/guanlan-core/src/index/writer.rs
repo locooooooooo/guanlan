@@ -82,6 +82,39 @@ pub struct CachedPdfRow {
     pub plain_text: String,
 }
 
+/// 视频封面生成候选（active 文件最新版本；同内容哈希在 SQL 侧只出一个）
+#[derive(Debug, Clone)]
+pub struct MediaPosterCandidate {
+    pub file_id: String,
+    pub relative_path: String,
+    pub format_token: String,
+    pub content_hash: String,
+}
+
+/// `media_derived` 派生工件行（视频封面等；按 content_hash + kind 内容寻址）
+#[derive(Debug, Clone)]
+pub struct MediaDerivedRow {
+    pub content_hash: String,
+    pub kind: String,
+    /// 生成时的文件相对路径（诊断与重建提示用；工件本体按哈希寻址，不依赖它）
+    pub file_rel_path: String,
+    pub width: u64,
+    pub height: u64,
+    pub duration_ms: u64,
+    pub rule_version: u64,
+    /// ready | failed
+    pub status: String,
+    pub error_reason: Option<String>,
+    pub updated_at: String,
+}
+
+/// 媒体派生规则版本。升版本触发全量重生成（可丢弃重建的派生工件），
+/// 属独立变更，不与其他改动混在一次提交里。
+pub const MEDIA_DERIVED_RULE_VERSION: u64 = 1;
+
+/// `media_derived.kind` 取值：单帧封面
+pub const MEDIA_KIND_POSTER: &str = "poster";
+
 /// 文件最新版本里身份识别与版本规划用得到的字段，见 [`Writer::latest_revision_heads`]。
 #[derive(Debug, Clone)]
 pub struct LatestRevisionHead {
@@ -419,6 +452,23 @@ CREATE TABLE IF NOT EXISTS pdf_extracts (
   updated_at           TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pdf_status ON pdf_extracts(status);
+
+-- 视频派生工件索引（封面/雪碧图）：按内容哈希寻址、可丢弃重建，
+-- 不进对拍七表、不推进 index_generation（先例：search_index / *_extracts）。
+CREATE TABLE IF NOT EXISTS media_derived (
+  content_hash         TEXT NOT NULL,
+  kind                 TEXT NOT NULL,
+  file_rel_path        TEXT NOT NULL,
+  width                INTEGER NOT NULL DEFAULT 0,
+  height               INTEGER NOT NULL DEFAULT 0,
+  duration_ms          INTEGER NOT NULL DEFAULT 0,
+  rule_version         INTEGER NOT NULL DEFAULT 0,
+  status               TEXT NOT NULL,
+  error_reason         TEXT,
+  updated_at           TEXT NOT NULL,
+  PRIMARY KEY (content_hash, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_media_status ON media_derived(kind, status);
 
 -- ④ 候选事项（多信号编织产物；采纳后才建正式 initiative 行）
 CREATE TABLE IF NOT EXISTS initiative_candidates (
@@ -1885,6 +1935,201 @@ impl Writer {
             )
             .ok();
         Ok(row)
+    }
+
+    /// 读取 `media_derived` 派生工件行（同一规则版本内有效）
+    pub fn get_media_derived(
+        &self,
+        content_hash: &str,
+        kind: &str,
+        rule_version: u64,
+    ) -> Option<MediaDerivedRow> {
+        self.conn
+            .query_row(
+                "SELECT content_hash, kind, file_rel_path, width, height, duration_ms,
+                        rule_version, status, error_reason, updated_at
+                 FROM media_derived
+                 WHERE content_hash = ? AND kind = ? AND rule_version = ?",
+                params![content_hash, kind, rule_version as i64],
+                |r| {
+                    Ok(MediaDerivedRow {
+                        content_hash: r.get(0)?,
+                        kind: r.get(1)?,
+                        file_rel_path: r.get(2)?,
+                        width: r.get::<_, i64>(3)?.max(0) as u64,
+                        height: r.get::<_, i64>(4)?.max(0) as u64,
+                        duration_ms: r.get::<_, i64>(5)?.max(0) as u64,
+                        rule_version: r.get::<_, i64>(6)?.max(0) as u64,
+                        status: r.get(7)?,
+                        error_reason: r.get(8)?,
+                        updated_at: r.get(9)?,
+                    })
+                },
+            )
+            .ok()
+    }
+
+    /// 写入/更新媒体派生工件索引（按 content_hash + kind 内容寻址幂等）
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_media_derived(
+        &self,
+        content_hash: &str,
+        kind: &str,
+        file_rel_path: &str,
+        width: u64,
+        height: u64,
+        duration_ms: u64,
+        rule_version: u64,
+        status: &str,
+        error_reason: Option<&str>,
+        updated_at: &str,
+    ) -> Result<(), GuanlanError> {
+        self.conn
+            .execute(
+                "INSERT INTO media_derived (
+                    content_hash, kind, file_rel_path, width, height, duration_ms,
+                    rule_version, status, error_reason, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (content_hash, kind) DO UPDATE SET
+                    file_rel_path = excluded.file_rel_path,
+                    width = excluded.width,
+                    height = excluded.height,
+                    duration_ms = excluded.duration_ms,
+                    rule_version = excluded.rule_version,
+                    status = excluded.status,
+                    error_reason = excluded.error_reason,
+                    updated_at = excluded.updated_at",
+                params![
+                    content_hash,
+                    kind,
+                    file_rel_path,
+                    width as i64,
+                    height as i64,
+                    duration_ms as i64,
+                    rule_version as i64,
+                    status,
+                    error_reason,
+                    updated_at,
+                ],
+            )
+            .map_err(internal_sql)?;
+        Ok(())
+    }
+
+    /// 列出指定规则版本下全部封面就绪条目（GC 与对账用）
+    pub fn list_media_derived(
+        &self,
+        kind: &str,
+        rule_version: u64,
+    ) -> Result<Vec<MediaDerivedRow>, GuanlanError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT content_hash, kind, file_rel_path, width, height, duration_ms,
+                        rule_version, status, error_reason, updated_at
+                 FROM media_derived
+                 WHERE kind = ? AND rule_version = ?
+                 ORDER BY updated_at ASC",
+            )
+            .map_err(internal_sql)?;
+        let rows = stmt
+            .query_map(params![kind, rule_version as i64], |r| {
+                Ok(MediaDerivedRow {
+                    content_hash: r.get(0)?,
+                    kind: r.get(1)?,
+                    file_rel_path: r.get(2)?,
+                    width: r.get::<_, i64>(3)?.max(0) as u64,
+                    height: r.get::<_, i64>(4)?.max(0) as u64,
+                    duration_ms: r.get::<_, i64>(5)?.max(0) as u64,
+                    rule_version: r.get::<_, i64>(6)?.max(0) as u64,
+                    status: r.get(7)?,
+                    error_reason: r.get(8)?,
+                    updated_at: r.get(9)?,
+                })
+            })
+            .map_err(internal_sql)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal_sql)?;
+        Ok(rows)
+    }
+
+    /// 删除 `media_derived` 行（GC 丢弃派生工件时配套）
+    pub fn delete_media_derived(&self, content_hash: &str, kind: &str) -> Result<(), GuanlanError> {
+        self.conn
+            .execute(
+                "DELETE FROM media_derived WHERE content_hash = ? AND kind = ?",
+                params![content_hash, kind],
+            )
+            .map_err(internal_sql)?;
+        Ok(())
+    }
+
+    /// 媒体封面工件路径（布局见 [`crate::storage::poster_artifact_path`]）
+    pub fn poster_path_for(&self, hash: &str) -> Result<PathBuf, GuanlanError> {
+        crate::storage::poster_artifact_path(self.data_dir(), hash)
+    }
+
+    /// 列出尚无就绪封面的视频文件候选（active 文件的最新版本；同内容哈希只出一个）。
+    /// 派生封面生成循环的取数入口：SQL 只圈视频扩展名，与
+    /// [`crate::index::file_format::VIDEO_TOKENS`] 同源。
+    pub fn list_media_poster_candidates(
+        &self,
+        workspace_id: &str,
+        rule_version: u64,
+        limit: usize,
+    ) -> Result<Vec<MediaPosterCandidate>, GuanlanError> {
+        use crate::index::file_format::VIDEO_TOKENS;
+        let placeholders = vec!["?"; VIDEO_TOKENS.len()].join(", ");
+        let sql = format!(
+            "SELECT f.file_id, f.current_path, f.format, r.content_hash
+             FROM files f
+             JOIN revisions r ON r.revision_id = f.last_revision_id
+             WHERE f.workspace_id = ?
+               AND f.status = 'active'
+               AND f.last_revision_id IS NOT NULL
+               AND f.format IN ({placeholders})
+               AND NOT EXISTS (
+                 SELECT 1 FROM media_derived m
+                 WHERE m.content_hash = r.content_hash
+                   AND m.kind = 'poster'
+                   AND m.rule_version = ?
+                   AND m.status = 'ready'
+               )
+             ORDER BY r.content_hash ASC
+             LIMIT ?"
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(internal_sql)?;
+        let bind = |stmt: &mut rusqlite::Statement| -> rusqlite::Result<()> {
+            let mut idx = 1;
+            stmt.raw_bind_parameter(idx, workspace_id)?;
+            idx += 1;
+            for token in VIDEO_TOKENS {
+                stmt.raw_bind_parameter(idx, token)?;
+                idx += 1;
+            }
+            stmt.raw_bind_parameter(idx, rule_version as i64)?;
+            idx += 1;
+            stmt.raw_bind_parameter(idx, limit as i64)?;
+            Ok(())
+        };
+        bind(&mut stmt).map_err(internal_sql)?;
+        let mut out = Vec::new();
+        {
+            let mut rows = stmt.raw_query();
+            while let Some(row) = rows.next().map_err(internal_sql)? {
+                let item = (|| {
+                    rusqlite::Result::Ok(MediaPosterCandidate {
+                        file_id: row.get(0)?,
+                        relative_path: row.get(1)?,
+                        format_token: row.get(2)?,
+                        content_hash: row.get(3)?,
+                    })
+                })()
+                .map_err(internal_sql)?;
+                out.push(item);
+            }
+        }
+        Ok(out)
     }
 
     /// 写入/更新 PDF 页级提取缓存（按 content_hash 内容寻址幂等）

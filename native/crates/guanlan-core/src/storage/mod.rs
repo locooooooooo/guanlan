@@ -1071,6 +1071,26 @@ pub(crate) fn is_valid_content_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// 媒体派生工件目录 `<dataDir>/thumbnails`（可丢弃重建；GC 语义独立于 blobs）
+pub fn thumbnails_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("thumbnails")
+}
+
+/// 媒体封面工件路径：`<thumbnailsDir>/<hash 前 2 位>/<完整 hash>.webp`。
+/// 布局与 blobs 两级路径同构；hash 形态非法时返回明确错误，不让进程崩在
+/// UTF-8 边界切分上（与 [`ReadonlyStore::blob_path_for`] 同一纪律）。
+pub fn poster_artifact_path(data_dir: &Path, hash: &str) -> Result<PathBuf, GuanlanError> {
+    if !is_valid_content_hash(hash) {
+        return Err(GuanlanError::Internal(format!(
+            "content_hash 格式非法（期望 64 位十六进制）：{}",
+            redact_hash(hash)
+        )));
+    }
+    Ok(thumbnails_dir(data_dir)
+        .join(&hash[..2])
+        .join(format!("{hash}.webp")))
+}
+
 fn redact_hash(hash: &str) -> String {
     let shown: String = hash.chars().take(16).collect();
     if hash.chars().count() > 16 {

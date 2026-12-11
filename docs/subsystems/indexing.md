@@ -19,6 +19,7 @@
 | 结构化抽取 | `office.rs` 与 `pdf.rs` 把 `.docx`、`.xlsx`、`.pdf` 解析成带锚点的文本，结果缓存在 `office_extracts`、`pdf_extracts`。 | [`office.rs`](../../native/crates/guanlan-core/src/index/office.rs)、[`pdf.rs`](../../native/crates/guanlan-core/src/index/pdf.rs) |
 | 状态机 | `state_machine` 是无 IO 的纯函数规则；`state_engine` 负责读库内行、落库与 checkpoint 受理。 | [`state_machine.rs`](../../native/crates/guanlan-core/src/index/state_machine.rs)、[`state_engine.rs`](../../native/crates/guanlan-core/src/index/state_engine.rs) |
 | 检索索引 | `search_index` 维护可随时丢弃重建的混合倒排索引。 | [`search_index.rs`](../../native/crates/guanlan-core/src/index/search_index.rs) |
+| 媒体封面派生 | `media_thumbs` 在写线程空闲窗口逐个视频抽帧生成 WebP 封面，工件落 `thumbnails/`、索引落 `media_derived` 表。可丢弃重建，不进对拍七表、不推进代际。 | [`media_thumbs.rs`](../../native/crates/guanlan-service/src/media_thumbs.rs)、[`writer.rs`](../../native/crates/guanlan-core/src/index/writer.rs) |
 
 ## 运行路径
 
@@ -59,6 +60,15 @@
 
 `Writer::insert_event` 遇到唯一约束冲突返回 `Ok(false)` 并跳过，不中断整轮事务。属于封存类型的事件在同一个事务里由 `seal_event_in_ledger` 写入哈希链，见[存储](storage.md)。
 
+### 扫描之后的视频封面派生
+
+视频文件恒为第三档（仅元数据），封面是**派生工件**而非快照：
+
+1. **触发**。`VerifyAll` / `ChangedPaths` 跑完后，`writer_loop` 若发现还有无封面的视频（`media_thumbs::has_pending_media`），点亮空闲排空标志。启动时**不**自动排空，严守零启动写入契约。也可经 `media_thumbnails` 任务显式触发（每批至多 4 个候选）。
+2. **空闲步**。命令通道空闲 40 毫秒（与 L4A 排空同一窗口）后处理**一个**视频：ffprobe 读头部时长 → ffmpeg `-ss` 输入端关键帧跳读只解 1 帧 → 缩放进 480×360 框 → 输出 WebP 到 `thumbnails/<哈希前两位>/<完整哈希>.webp`。期间到达的命令照常入队，下一个窗口继续；停机信号会在等待循环里提前杀掉 ffmpeg。
+3. **ffmpeg 定位**。`GUANLAN_FFMPEG_PATH` → 程序同目录 → PATH；未就位时整条管线停用（`has_pending_media` 恒 false），不写任何行——装好 ffmpeg 后下一轮扫描自然开始生成。
+4. **登记**。结果按 content_hash 幂等写入 `media_derived`（kind=`poster`，`MEDIA_DERIVED_RULE_VERSION`），并广播 SSE `media.updated`。`ready` / `failed` 都是终态：损坏或超时的视频不会在每个空闲窗口反复重试；内容变化产生新哈希时自然重生成。升规则版本触发全量重生成，属独立变更。
+
 ## 状态
 
 任务的四态、合并规则、取消与重启恢复见[服务运行时](service-runtime.md)。文档与事项的六态、五槽位与 checkpoint 见[长任务引擎](longtask-engine.md)。
@@ -75,7 +85,8 @@
 - **不完整的范围不得判定缺失。** 触顶、定向对账、目录读不到、协作式取消中止，都不得判定缺失。读不到的目录保留原有记录并报告问题；`ReconcileOptions.cancel` 置位后，在事务提交点前（采集、身份规划、快照落盘与解析阶段）返回 `GuanlanError::Cancelled`，不留半成品行、不推进代际；进入 SQLite 事务后不再中断。
 - **读取不稳定就不落版本。** 采集期间或写快照期间被改写的文件按读取问题记账，等下一轮对账恢复；绝不写入与哈希不符的快照。
 - **版本行存在，意味着快照已在磁盘。** `insert_revision` 对引用了未登记快照的版本报错；`snapshot_available = 0` 的版本是唯一例外，它们本来就不存字节。
-- **解析器不能拖垮写线程。** Office 与 PDF 解析包在 `catch_unwind` 里，并设有硬上限：PDF 每页文本累计 256 KiB（`MAX_PAGE_TEXT_ACCUM`）、单页 Form XObject 至多调用 256 次（`MAX_FORM_INVOCATIONS`）、单个流解压至多 16 MiB（`MAX_STREAM_DECODE_BYTES`）。解压与解析计算不进写锁持有期。这些上限都对应过真实事故：词法器在畸形 PDF 上原地打转，曾把进程内存推到数十 GB 后崩溃。
+- **解析器不能拖垮写线程。** Office 与 PDF 解析包在 `catch_unwind` 里，并设有硬上限：PDF 每页文本累计 256 KiB（`MAX_PAGE_TEXT_ACCUM`）、单页 Form XObject 至多调用 256 次（`MAX_FORM_INVOCATIONS`）、单个流解压至多 16 MiB（`MAX_STREAM_DECODE_BYTES`）。解压与解析计算不进写锁持有期。这些上限都对应过真实事故：词法器在畸形 PDF 上原地打转，曾把进程内存推到数十 GB 后崩溃。视频抽帧同理：解析在 ffmpeg **子进程**里做（崩溃随进程消亡），单文件 15 秒硬超时，输出超过 512 KiB 按不可信输入清理，等待循环响应停机信号。
+- **媒体封面不冒充快照。** `media_derived` 与 `thumbnails/` 是可丢弃的派生工件：不写 `blobs` 行、不推进代际、不在对拍七表里；历史版本视频仍然只有元数据，「仅记身份、尺寸与 SHA-256」的第三档承诺不变。熔断子树里的视频根本不入库，因此也没有封面——前端对 `skipped_dirs` 的既有标注已说明这一点。
 - **快照档位一经判定不再变。** 阈值可以按工作区或环境变量上调，但已有版本的 `snapshot_available` 保持原值。
 - **忽略规则只决定「少看哪些文件」。** 没有实现 `core.excludesFile`、`.git/info/exclude` 与索引内的忽略规则，这些只会少收文件，不会错误入库。定向通道同样遵守 `.gitignore`，否则会把整树扫描排除掉的文件又塞回库里，造成「收录 / 缺失」来回抖动。
 - **排除名单只排构建产物、依赖缓存与系统目录**，绝不排用户可能放资料的目录名。

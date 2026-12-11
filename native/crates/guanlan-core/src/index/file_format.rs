@@ -212,6 +212,18 @@ impl FileFormat {
             "wav" => "audio/wav",
             "mp4" | "m4v" => "video/mp4",
             "webm" => "video/webm",
+            "mkv" => "video/x-matroska",
+            "mov" | "qt" => "video/quicktime",
+            "avi" => "video/x-msvideo",
+            "wmv" | "asf" => "video/x-ms-wmv",
+            "flv" | "f4v" => "video/x-flv",
+            "mpg" | "mpeg" | "mpe" | "vob" => "video/mpeg",
+            "3gp" => "video/3gpp",
+            "3g2" => "video/3gpp2",
+            "m2ts" => "video/mp2t",
+            "rmvb" => "application/vnd.rn-realmedia-vbr",
+            "rm" => "application/vnd.rn-realmedia",
+            "ogv" => "video/ogg",
             _ if self.is_utf8_text() => "text/plain; charset=utf-8",
             _ => "application/octet-stream",
         }
@@ -226,6 +238,12 @@ impl FileFormat {
         self.class == other.class
     }
 }
+
+/// 视频扩展名全集（`class_of_token` 的 Video 分支与派生封面候选查询共用同一来源）。
+pub const VIDEO_TOKENS: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "mov", "qt", "avi", "wmv", "flv", "f4v", "mpg", "mpeg", "mpe",
+    "3gp", "3g2", "m2ts", "vob", "rmvb", "rm", "asf", "ogv",
+];
 
 /// 由 token（扩展名）判定格式族。
 pub fn class_of_token(token: &str) -> FormatClass {
@@ -414,6 +432,52 @@ mod tests {
         assert_eq!(FileFormat::of_extension("pdf").as_str(), "pdf");
         assert_eq!(FileFormat::of_extension("MD").as_str(), "md");
         assert_eq!(FileFormat::of_extension("markdown").as_str(), "markdown");
+    }
+
+    #[test]
+    fn video_tokens_const_stays_in_sync_with_class_arm() {
+        assert!(!VIDEO_TOKENS.is_empty());
+        for token in VIDEO_TOKENS {
+            assert_eq!(
+                FileFormat::of_extension(token).class(),
+                FormatClass::Video,
+                "VIDEO_TOKENS 里的 {token} 必须仍被判为 Video 类"
+            );
+        }
+        assert_eq!(
+            VIDEO_TOKENS.len(),
+            21,
+            "增删视频扩展名时同步更新 VIDEO_TOKENS"
+        );
+    }
+
+    #[test]
+    fn video_mime_map_covers_streaming_playback() {
+        let cases: &[(&str, &str)] = &[
+            ("mp4", "video/mp4"),
+            ("m4v", "video/mp4"),
+            ("webm", "video/webm"),
+            ("mkv", "video/x-matroska"),
+            ("mov", "video/quicktime"),
+            ("avi", "video/x-msvideo"),
+            ("wmv", "video/x-ms-wmv"),
+            ("flv", "video/x-flv"),
+            ("mpg", "video/mpeg"),
+            ("m2ts", "video/mp2t"),
+            ("ogv", "video/ogg"),
+            ("rmvb", "application/vnd.rn-realmedia-vbr"),
+        ];
+        for (token, mime) in cases {
+            assert_eq!(
+                FileFormat::of_extension(token).mime_type(),
+                *mime,
+                "扩展名 {token} 的 MIME 映射"
+            );
+        }
+        assert_ne!(
+            FileFormat::of_extension("mkv").mime_type(),
+            "application/octet-stream"
+        );
     }
 
     #[test]

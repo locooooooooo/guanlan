@@ -14,7 +14,7 @@
 | 决定账本 | `seal_event_in_ledger` 在写事务内追加链节点；`verify_decision_ledger` 只读审计。 | [`storage/ledger.rs`](../../native/crates/guanlan-core/src/storage/ledger.rs) |
 | 路径沙箱 | `validate_workspace_rel_path` 做词法校验；`resolve_existing_file_in_dir_jail` 做磁盘校验；`audit_workspace_file_paths` 审计库里全部路径。 | [`storage/sandbox.rs`](../../native/crates/guanlan-core/src/storage/sandbox.rs) |
 
-数据目录里其余的文件：`service.lock` 与 `service.lock.info`（工作区锁）、`mounts.json`（只读挂载的侧车）、`backups/`（迁移前备份，至多 5 份）、`diagnostics/`（诊断包）、`exports/`（开放导出）。
+数据目录里其余的文件：`service.lock` 与 `service.lock.info`（工作区锁）、`mounts.json`（只读挂载的侧车）、`backups/`（迁移前备份，至多 5 份）、`diagnostics/`（诊断包）、`exports/`（开放导出）、`thumbnails/<哈希前两位>/<完整哈希>.webp`（视频封面派生工件，可丢弃重建，由 `media_derived` 表登记，见[索引](indexing.md#扫描之后的视频封面派生)）。
 
 ## 运行路径
 

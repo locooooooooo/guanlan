@@ -13,6 +13,7 @@ pub mod folders;
 pub mod http;
 pub mod index_jobs;
 pub mod mcp;
+pub mod media_thumbs;
 pub mod mounts;
 pub mod projects;
 pub mod runtime;

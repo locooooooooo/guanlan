@@ -119,6 +119,7 @@ pub enum JobKind {
         action: String,
         note: Option<String>,
     },
+    GenerateMediaThumbnails,
 }
 
 impl JobKind {
@@ -130,6 +131,7 @@ impl JobKind {
             "changed_paths" => Some(JobKind::ChangedPaths(Vec::new())),
             "l4a_summary" => Some(JobKind::L4ASummary),
             "set_initiative_dirs" => Some(JobKind::SetInitiativeDirs(Vec::new())),
+            "media_thumbnails" => Some(JobKind::GenerateMediaThumbnails),
             _ => None,
         }
     }
@@ -153,6 +155,7 @@ impl JobKind {
             JobKind::ReopenInitiative { .. } => "reopen_initiative",
             JobKind::RebuildSearchIndex => "rebuild_search_index",
             JobKind::RepairOrphan { .. } => "repair_orphan",
+            JobKind::GenerateMediaThumbnails => "media_thumbnails",
         }
     }
 
@@ -164,6 +167,7 @@ impl JobKind {
                 | JobKind::ChangedPaths(_)
                 | JobKind::L4ASummary
                 | JobKind::SetInitiativeDirs(_)
+                | JobKind::GenerateMediaThumbnails
         )
     }
 
@@ -172,6 +176,7 @@ impl JobKind {
             JobKind::VerifyAll => Some("verify_all"),
             JobKind::ChangedPaths(_) => Some("changed_paths"),
             JobKind::SetInitiativeDirs(_) => Some("set_initiative_dirs"),
+            JobKind::GenerateMediaThumbnails => Some("media_thumbnails"),
             _ => None,
         }
     }
@@ -254,6 +259,9 @@ impl JobKind {
                 "kind": "reopen_initiative", "initiative_id": initiative_id,
             }),
             JobKind::RebuildSearchIndex => serde_json::json!({ "kind": "rebuild_search_index" }),
+            JobKind::GenerateMediaThumbnails => {
+                serde_json::json!({ "kind": "media_thumbnails" })
+            }
             JobKind::RepairOrphan {
                 initiative_id,
                 node_id,
@@ -337,6 +345,7 @@ impl JobKind {
                 action: text("action")?,
                 note: text("note"),
             }),
+            "media_thumbnails" => Some(JobKind::GenerateMediaThumbnails),
             _ => None,
         }
     }
@@ -1050,6 +1059,7 @@ impl IndexJobManager {
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 const L4A_IDLE_DRAIN_MS: u64 = 40;
 const L4A_MAX_ATTEMPTS: i64 = 3;
+const MEDIA_JOB_CHUNK: usize = 4;
 
 fn has_pending_l4a(writer: &mut Writer) -> bool {
     let Ok(ws) = writer.workspace() else {
@@ -1105,6 +1115,7 @@ fn writer_loop(
     unblock: Arc<crate::unblock_engine::UnblockCoordinator>,
 ) {
     let mut l4a_pending = auto_drain_l4a_on_startup && has_pending_l4a(&mut writer);
+    let mut media_pending = false;
 
     loop {
         if shutting_down.load(std::sync::atomic::Ordering::Acquire) {
@@ -1114,7 +1125,7 @@ fn writer_loop(
             Ok(cmd) => Some(cmd),
             Err(mpsc::TryRecvError::Disconnected) => break,
             Err(mpsc::TryRecvError::Empty) => {
-                if l4a_pending {
+                if l4a_pending || media_pending {
                     match receiver.recv_timeout(std::time::Duration::from_millis(L4A_IDLE_DRAIN_MS))
                     {
                         Ok(cmd) => Some(cmd),
@@ -1122,7 +1133,18 @@ fn writer_loop(
                             if shutting_down.load(std::sync::atomic::Ordering::Acquire) {
                                 break;
                             }
-                            l4a_pending = drain_l4a_idle_step(&mut writer, &notices);
+                            if l4a_pending {
+                                l4a_pending = drain_l4a_idle_step(&mut writer, &notices);
+                            }
+                            if media_pending
+                                && !shutting_down.load(std::sync::atomic::Ordering::Acquire)
+                            {
+                                media_pending = crate::media_thumbs::drain_media_idle_step(
+                                    &mut writer,
+                                    &notices,
+                                    &shutting_down,
+                                );
+                            }
                             None
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1165,6 +1187,12 @@ fn writer_loop(
                     && has_pending_l4a(&mut writer)
                 {
                     l4a_pending = true;
+                }
+                if ran_scan
+                    && !shutting_down.load(std::sync::atomic::Ordering::Acquire)
+                    && crate::media_thumbs::has_pending_media(&mut writer)
+                {
+                    media_pending = true;
                 }
             }
             JobCommand::CheckpointCommit { payload, reply } => {
@@ -2019,6 +2047,23 @@ fn execute_job(
         JobKind::L4ASummary => {
             let result = process_l4a_batch(writer)?;
             Ok((None, Some(result), vec!["l4a".to_owned()]))
+        }
+        JobKind::GenerateMediaThumbnails => {
+            let (generated, failed) =
+                crate::media_thumbs::generate_media_batch(writer, &cancel_flag, MEDIA_JOB_CHUNK)
+                    .map_err(GuanlanError::Internal)?;
+            let pending = crate::media_thumbs::has_pending_media(writer);
+            Ok((
+                None,
+                Some(serde_json::json!({
+                    "media_thumbnails": {
+                        "generated": generated,
+                        "failed": failed,
+                        "pending": pending,
+                    }
+                })),
+                vec!["media".to_owned()],
+            ))
         }
         JobKind::SetInitiativeDirs(dirs) => {
             if dirs.is_empty() {
