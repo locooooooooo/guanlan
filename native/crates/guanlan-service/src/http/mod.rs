@@ -379,6 +379,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/dispatches/{dispatch_id}/wake",
             post(dispatches_wake),
         )
+        .route(
+            "/api/v1/dispatches/{dispatch_id}/open-in-orca",
+            post(dispatches_open_in_orca),
+        )
+        .route("/api/v1/orca/status", get(orca_status_get))
         .route("/api/v1/dispatch/adapters", get(dispatch_adapters_list))
         .route(
             "/api/v1/workspace/resume-context",
@@ -3747,6 +3752,76 @@ async fn dispatches_wake(
         "detail": outcome.detail,
         "fallback_prompt": outcome.fallback_prompt,
         "dispatch": updated_dispatch,
+    })))
+}
+
+async fn orca_status_get(
+    Query(params): Query<HashMap<String, String>>,
+) -> Json<crate::dispatch_adapters::OrcaStatusResponse> {
+    let force_refresh = matches!(
+        param(&params, "refresh")
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes")
+    );
+    let resp = tokio::task::spawn_blocking(move || {
+        crate::dispatch_adapters::probe_orca_status(force_refresh)
+    })
+    .await
+    .unwrap_or_else(|_| crate::dispatch_adapters::OrcaStatusResponse {
+        ok: false,
+        cached: false,
+        installed: false,
+        running: false,
+        runtime_ready: false,
+        executable: None,
+        app_version: None,
+        default_agent: None,
+        agents: Vec::new(),
+        hint: "探活 Orca 状态失败".to_owned(),
+    });
+    Json(resp)
+}
+
+async fn dispatches_open_in_orca(
+    State(state): State<AppState>,
+    Path(dispatch_id): Path<String>,
+    body: Option<Json<crate::dispatch_adapters::OpenInOrcaRequest>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let did_lookup = dispatch_id.clone();
+    let detail = run_query(&state, move |store| {
+        query::get_dispatch_detail(store, &did_lookup, None, None)
+    })
+    .await?;
+
+    let worktree = detail.dispatch.worktree_path.clone();
+    let branch = detail.dispatch.branch.clone();
+    let mode = req.mode.clone();
+    let dry_run = req.dry_run;
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::dispatch_adapters::open_dispatch_in_orca(
+            worktree.as_deref(),
+            branch.as_deref(),
+            mode.as_deref(),
+            dry_run,
+        )
+    })
+    .await
+    .map_err(|e| {
+        ApiError::with_generation(
+            GuanlanError::Internal(format!("执行 Orca 工作树聚焦异常：{e}")),
+            &state,
+        )
+    })?;
+
+    Ok(Json(serde_json::json!({
+        "ok": outcome.ok,
+        "opened": outcome.opened,
+        "dry_run": outcome.dry_run,
+        "command_preview": outcome.command_preview,
+        "detail": outcome.detail,
+        "dispatch_id": detail.dispatch.dispatch_id,
     })))
 }
 

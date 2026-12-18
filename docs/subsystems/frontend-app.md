@@ -7,7 +7,7 @@
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
 | 入口 | 导入 `index.css`，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
-| 派发任务单中心 | 抽屉支持「派发新任务 / 活跃任务单」切换、主库目录规矩提取、三档派发底栏、6 宿主 MCP 配置（含 `include_hooks` / `uninstall_hooks` 生命周期 Hook 挂载清理）、一键安装 `SKILL.md` 与「拍板解锁后自动唤醒 Orca 挂起终端（默认关闭）」开关；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
+| 派发任务单中心 | 抽屉收敛为「证据篮 / 活跃任务单 / MCP 配置 / SKILL 安装 / 离线 3 行短令兜底」：移除自定义命令行模板与非 Orca CLI 直发按钮，仅保留 Orca 隔离 Worktree 直发与「拍板解锁后自动唤醒 Orca（默认关闭）」开关；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
 | 安全深链与 Orca 只读插件 | `deepLink.ts` 解析与白名单校验 `guanlan://open?...` 并由 `useWorkspaceStore.tsx` 执行只读跳转高亮；独立轻包 `packages/orca-plugin-guanlan/`（<400 行零写接口）读取 `runtime.json` 展示「待拍板 N / DISP-xxx · 进行中」角标并唤起深链。 | [`deepLink.ts`](../../src/utils/deepLink.ts)、[`packages/orca-plugin-guanlan`](../../packages/orca-plugin-guanlan/src/index.ts) |
 | 跨目录任务单验看台 | 4 段式只读验看抽屉（摘要与上下文漂移分级警告、暂停态 `ai_recommendation` 与原位拍板、散落新建文件顺手归位/回收站清理、五类语义角色分组与工具噪音折叠）；对 `!in_main_worktree` 变更诚实标示未合并状态，绝不伪造版本对比。 | [`DispatchReviewDrawer.tsx`](../../src/components/modals/DispatchReviewDrawer.tsx)、[`dispatchReview.ts`](../../src/utils/dispatchReview.ts) |
 | 装配层 | `App` 是**唯一**调用 `useWorkspaceStore()` 的地方。它只做装配：顶栏、工作区门禁、五个分节、弹窗栈。 | [`src/App.tsx`](../../src/App.tsx) |
@@ -70,11 +70,11 @@
 
 | 视距 | 组件与入口 | 核心职责与视觉约束 |
 | --- | --- | --- |
-| 近景 · 案头单页台历 | [DeskCalendarView](../../src/components/DeskCalendarView.tsx)（`data-home-mode="calendar"`） | 顶部悬 1..31 **月微缩刻度眉**（迭代青点、拍板琥珀点、今日圈环）与 `退后看整月挂历 (M)`；下方在微暗衬底（`--desk-backdrop`）上居中展示 920px 暖白宣纸页（`--desk-paper`，深色模式下对应深暖炭灰纸面），按虚线三原色顺序呈现：**待你拍板（琥珀，含历史遗留 `源自 MM-DD 遗留` 与原位 `QuickResolveForm`）→ 今日推进回合（青蓝）→ 新立长期记忆（苔绿与全量规则抽屉）**；有提交未验收时顶部展示回棒核对条。 |
+| 近景 · 案头单页台历 | [DeskCalendarView](../../src/components/DeskCalendarView.tsx)（`data-home-mode="calendar"`） | 顶部悬 1..31 **月微缩刻度眉**（迭代青点、拍板琥珀点、今日圈环）与 `退后看整月挂历 (M)`；下方在微暗衬底（`--desk-backdrop`）上居中展示 920px 暖白宣纸页（`--desk-paper`，深色模式下对应深暖炭灰纸面）。今日视图顶部内嵌单行「交代一件事」派单条（`D` 键聚焦、`⌘↵`/`Ctrl↵` 直发 Orca 并可选已装 Agent 胶囊，自动注入现行铁律与证据篮批注；Orca 离线时自动退化为 `[复制交棒单]`），右侧显示 `Orca 运行中` 状态微标；主体按虚线三原色顺序呈现：**待你拍板（琥珀，含历史遗留 `源自 MM-DD 遗留` 与原位 `QuickResolveForm`）→ 今日推进回合（青蓝，含进行中 Orca 沙盒行与 `[跳去车间 ↗]`）→ 新立长期记忆（苔绿与全量规则抽屉）**；有提交未验收时顶部展示回棒核对条。 |
 | 今日清平诚实空态 | `isPeacefulEmpty`（同在 `DeskCalendarView`） | 严格遵循自然日时间诚实原则——历史工作回合绝不冒充今日。当「今日」无待拍板、无定案、无当日回合、无新立记忆、无当日服务端索引事件且无回执任务单时，呈现留白「今日清平」卡面（不叠三张写着「暂无」的盒子），页脚提供 `[← 翻看上一活跃日]` 便签与至多 3 份核心卷宗入口。 |
 | 远景 · 墙上整月挂历 | [WallCalendarView](../../src/components/WallCalendarView.tsx)（`data-home-mode="wall"`） | 按 `M` 键、点击日期眉或 `退后看整月挂历 (M)` 切换（`120ms ease-out` `.glx-calendar-zoom-enter` 微缩放，支持 `prefers-reduced-motion` 降级）。7 列周一对齐月历格严格只放 3 样东西：**左上日期+微印、居中 `≤12` 字 `dailySign` 日签、底部 1..3 格青蓝脉冲条**，空白周日绝不填废话；顶条提供 `全部 / 仅看拍板日 / 记忆演进` 筛查胶囊；点击历史格跳转至该日台历存档页并挂出右上 `历史回放 · 回到今日 (T)` 书签；经 `onOpenDailyCalendar(date)` 唤起的日历跳转统一收敛回主页。 |
 
-**首页日历快捷键。** 在非输入态且无修饰键时支持全局单键巡检：`M` 在单页台历与整月挂历间缩放切换、`T` 一键跳回今天、`[` / `]` 在案头台历视图下严格按有内容的活跃日索引前后跳转（自动跳过空白周末与无提交日）。
+**首页日历快捷键。** 在非输入态且无修饰键时支持全局单键巡检：`D` 在今日单页台历聚焦「交代一件事」派单输入框（处于月挂历或历史日时自动切回今日）、`M` 在单页台历与整月挂历间缩放切换、`T` 一键跳回今天、`[` / `]` 在案头台历视图下严格按有内容的活跃日索引前后跳转（自动跳过空白周末与无提交日）。
 
 首页预取记忆载体正文与近期提交，经 `buildDeskDayPageModel` 与 `buildWallMonthModel` 生成只读投影，不消费服务端全库未决总数 `decisionsUnresolvedTotal`（待决计数与卡片列表完全同源）。**拍板优先序与 `QuickResolveForm` 写法不变**：冲突来源最先，其次阻塞项、悬置天数与编号。[排序与分组](../../src/utils/decisionLists.ts) · [QuickResolveForm](../../src/components/QuickResolveForm.tsx) · [工作区写入](workspace-writes.md)
 

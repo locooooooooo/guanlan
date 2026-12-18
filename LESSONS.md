@@ -150,6 +150,7 @@
   - 发布标签只在后继提交上有绿色 CI 时能否验收，历史文字有两种口径。提交 `74128a6` 的代码规范写「标签所在提交」，同一提交的发布手册也接受「之后包含它的提交」。`09eca03` 明确了 CI 停用期间须在标签提交上跑本地全量门禁。后继提交的适用条件仍待统一。[发布判定](docs/subsystems/release-pipeline.md#发布判定)
   - 安装包里没有随附许可文件：`tauri.conf.json` 与 `tauri.release.conf.json` 没有配置 `bundle.resources`、`license` 或 `licenseFile`，仓库里的 `LICENSE` 与 `THIRD_PARTY_NOTICES` 都不会装到用户机器上。要不要随安装包带上、以什么形式带，由维护者定。安装包按 `embedBootstrapper` 内嵌了 WebView2 引导程序（微软的安装器，约 1.8 MB），它的再分发条款没有核实过。
   - GitHub 上的 `ci` 工作流已停用。它唯一一次运行（`main` 上）五个作业一个都没启动，失败注解是「recent account payments have failed or your spending limit needs to be increased」。恢复要处理账户的 Actions 额度或付款方式；恢复之前，验证以本地 `npm run gate -- --full` 为准（见[构建与发布](docs/subsystems/release-pipeline.md#ci)）。
+  - 派发抽屉收敛为仅 Orca 直发后，`WorkspaceSettingsModal` 里的自定义命令行模板编辑成了无人消费的死配置：用户改了模板不会有任何效果。要么把设置项与 `dispatchBrief.ts` 的模板解析一并撤下，要么给直发流程恢复消费点，由维护者定。来源：`src/components/modals/WorkspaceSettingsModal.tsx`、`src/utils/dispatchBrief.ts`。
 - **CI 工具链路径。** `ci.yml` 的 `rust-core` 和 `rust-desktop` 作业从 `native/` 运行 shell，但工具链解析步骤读取 `native/rust-toolchain.toml`。从作业目录执行已复现 `No such file or directory`。恢复远程 CI 时需修正这两步并确认实际选中的 Rust 版本。
 - **靠别名认领一个仍在原路径上活跃的文件时，那一轮照样把它标成缺失。** 文件出现在一个有别名的路径上、原路径已经不在磁盘上时，身份靠别名认对了，内容没变就不出新版本；但文件行的路径没有跟着改，随后的缺失判定按库里的旧路径找不到它，于是先出一条缺失事件，下一轮才恢复并改路径。这个行为在批量预载之前就有，两种身份读法一致，对拍场景的最后几步就是它（别名是手工登记的）。[一轮对账](docs/subsystems/indexing.md#一轮对账)
 - **大库上的界面加载，下一步的方向：**

@@ -2081,6 +2081,30 @@ export async function postLaunchDispatch(
   );
 }
 
+/** 探活本地 Orca 运行态与已装 Agent 列表 */
+export async function fetchOrcaStatus(
+  forceRefresh = false,
+  signal?: AbortSignal
+): Promise<ApiResult<import('./apiTypes').OrcaStatusResponse>> {
+  const suffix = forceRefresh ? '?refresh=1' : '';
+  return toResult<import('./apiTypes').OrcaStatusResponse>(
+    await requestJson(`/api/v1/orca/status${suffix}`, signal)
+  );
+}
+
+/** 触发 Orca 激活对应任务单的 Worktree 或打开变更 Diff 标签页 */
+export async function postOpenDispatchInOrca(
+  dispatchId: string,
+  req: import('./apiTypes').OpenInOrcaRequest = {}
+): Promise<ApiResult<import('./apiTypes').OpenInOrcaResponse>> {
+  return toResult<import('./apiTypes').OpenInOrcaResponse>(
+    await requestJsonPost(
+      `/api/v1/dispatches/${encodeURIComponent(dispatchId)}/open-in-orca`,
+      req
+    )
+  );
+}
+
 export async function fetchWorkspaceConstitution(
   signal?: AbortSignal
 ): Promise<ApiResult<import('./apiTypes').WorkspaceConstitutionResponse>> {

@@ -17,3 +17,14 @@ export function safeStorageGet(key: string): string | null {
     return null;
   }
 }
+
+/** localStorage 容错写入（与 safeStorageGet 同口径）。 */
+export function safeStorageSet(key: string, value: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
