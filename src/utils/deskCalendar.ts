@@ -79,6 +79,7 @@ export interface DeskDayPageModel {
   bursts: WorkBurst[];
   newMemories: DeskMemoryItem[];
   dispatches: DispatchSummaryDto[];
+  runningDispatches: DispatchSummaryDto[];
   totalActivePrinciplesCount: number;
   serverEventCountForDay: number;
   isPeacefulEmpty: boolean;
@@ -480,6 +481,10 @@ export function buildDeskDayPageModel(input: {
     return localDay(new Date(d.updated_at_ms).toISOString()) === input.selectedDate;
   });
 
+  const runningDispatches = isToday
+    ? (input.dispatches ?? []).filter((d) => d.status === 'in_progress')
+    : [];
+
   const serverEventCountForDay =
     input.eventDays?.groups?.find((g) => g.date === input.selectedDate)?.count ?? 0;
 
@@ -497,7 +502,8 @@ export function buildDeskDayPageModel(input: {
     resolvedDecisions.length > 0 ||
     dayBursts.length > 0 ||
     newMemories.length > 0 ||
-    dayDispatches.length > 0;
+    dayDispatches.length > 0 ||
+    runningDispatches.length > 0;
   const isPeacefulEmpty = isToday && !hasAnyContent && serverEventCountForDay === 0;
 
   let summaryLine: string;
@@ -505,11 +511,16 @@ export function buildDeskDayPageModel(input: {
     summaryLine = '今日清平 · 案头无阻塞卡点，智能体今日尚无新提交。';
   } else if (isToday) {
     const parts: string[] = [];
-    if (dayBursts.length > 0) parts.push(`智能体今日完成 ${dayBursts.length} 个工作回合`);
-    else parts.push('智能体今日尚无新工作回合');
+    if (runningDispatches.length > 0) {
+      parts.push(`Orca 正在 ${runningDispatches.length} 个独立沙盒中推进任务`);
+    } else if (dayBursts.length > 0) {
+      parts.push(`智能体今日完成 ${dayBursts.length} 个工作回合`);
+    } else {
+      parts.push('智能体今日尚无新工作回合');
+    }
     if (pendingDecisions.length > 0) parts.push(`当前有 ${pendingDecisions.length} 项待你拍板`);
     else if (dayDispatches.length > 0) parts.push(`有 ${dayDispatches.length} 份任务单待验看`);
-    else parts.push('当前无阻塞卡点');
+    else if (runningDispatches.length === 0) parts.push('当前无阻塞卡点');
     summaryLine = `${parts.join('，')}。`;
   } else {
     const parts: string[] = [];
@@ -537,6 +548,7 @@ export function buildDeskDayPageModel(input: {
     bursts: dayBursts,
     newMemories,
     dispatches: dayDispatches,
+    runningDispatches,
     totalActivePrinciplesCount: input.ruleWall.activeCount,
     serverEventCountForDay,
     isPeacefulEmpty,

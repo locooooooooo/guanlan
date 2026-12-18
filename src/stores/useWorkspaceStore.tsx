@@ -28,8 +28,11 @@ import {
 } from '../utils/guanlanEngine';
 import {
   buildDispatchRecoveryPrompt,
+  buildDispatchShortCommand,
+  extractDirectoryRulesFromConstitution,
   readAutoWakeBridgeEnabled,
 } from '../utils/dispatchBrief';
+import { safeStorageGet, safeStorageSet } from '../utils/safeStorage';
 import type { GuanlanDeepLink } from '../utils/deepLink';
 import {
   fetchBootstrap,
@@ -37,9 +40,11 @@ import {
   fetchEventPage,
   fetchAllFileSummaries,
   fetchIndexJobStatus,
+  fetchOrcaStatus,
   fetchRelations,
   fetchFileHistory,
   fetchRevisionContent,
+  fetchWorkspaceConstitution,
   fetchWorkspaceStatus,
   fileSummaryToFileRecord,
   revisionsFromHistory,
@@ -55,9 +60,12 @@ import {
   fetchCheckpoints,
   fetchServerReadingStates,
   postBatchReadingState,
+  postCreateDispatch,
   postDecisionResolve,
   postInitiativeArchive,
   postInitiativeReopen,
+  postLaunchDispatch,
+  postOpenDispatchInOrca,
   postRepairOrphan,
   postWakeDispatch,
   extractJobBranch,
@@ -85,6 +93,7 @@ import {
 } from '../services/workspaceClient';
 import type {
   DispatchSummaryDto,
+  OrcaStatusResponse,
   OrphanRepairAction,
   ReviewBoardDraftBrief,
   ReviewBoardPendingStatement,
@@ -658,6 +667,10 @@ export function useWorkspaceStore() {
   const [decisionRadarSignal, setDecisionRadarSignal] = useState<number>(0);
   const [contextPointers, setContextPointers] = useState<EvidencePointer[]>([]);
   const [dispatches, setDispatches] = useState<DispatchSummaryDto[]>([]);
+  const [orcaStatus, setOrcaStatus] = useState<OrcaStatusResponse | null>(null);
+  const [selectedOrcaAgentRaw, setSelectedOrcaAgentRaw] = useState<string>(() =>
+    safeStorageGet('guanlan.orca.selectedAgent.v1') ?? ''
+  );
   const [dispatchDraft, setDispatchDraft] = useState<{
     title?: string;
     decisionId?: string;
@@ -1709,6 +1722,52 @@ export function useWorkspaceStore() {
     const res = await fetchDispatches({ limit: 50 });
     if (res.ok) setDispatches(res.data.items);
   }, [hasActiveBackend]);
+
+  const refreshOrcaStatus = useCallback(
+    async (forceRefresh = false) => {
+      if (!hasActiveBackend || switchingWorkspaceRef.current) return;
+      const res = await fetchOrcaStatus(forceRefresh);
+      if (res.ok) setOrcaStatus(res.data);
+    },
+    [hasActiveBackend]
+  );
+
+  useEffect(() => {
+    if (!hasActiveBackend || switchingWorkspace) return;
+    void refreshOrcaStatus(false);
+    if (activeTab !== 'home') return;
+    const timer = window.setInterval(() => {
+      void refreshOrcaStatus(true);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, hasActiveBackend, refreshOrcaStatus, switchingWorkspace, workspaceEpoch]);
+
+  const selectedOrcaAgent = useMemo(() => {
+    const agents = orcaStatus?.agents ?? [];
+    if (selectedOrcaAgentRaw && agents.some((a) => a.id === selectedOrcaAgentRaw)) {
+      return selectedOrcaAgentRaw;
+    }
+    return orcaStatus?.default_agent ?? agents[0]?.id ?? '';
+  }, [orcaStatus, selectedOrcaAgentRaw]);
+
+  const handleSelectOrcaAgent = useCallback((agentId: string) => {
+    setSelectedOrcaAgentRaw(agentId);
+    safeStorageSet('guanlan.orca.selectedAgent.v1', agentId);
+  }, []);
+
+  const activeAnnotationCount = useMemo(() => {
+    const store = loadAnnotationStore();
+    let count = 0;
+    for (const file of files) {
+      const rev = file.revisions.find((r) => r.revision_id === file.current_revision_id);
+      if (!rev?.content_sha256) continue;
+      const notes = annotationsOfVersion(store, file.file_id, rev.content_sha256).filter(
+        (a) => !a.converted && a.note.trim().length > 0
+      );
+      count += notes.length;
+    }
+    return count;
+  }, [files, activeTab, activeFileId]);
 
   const activeDispatchesCount = useMemo(
     () =>
@@ -2852,6 +2911,127 @@ export function useWorkspaceStore() {
   };
 
   const handleDismissHandback = () => setHandbackRecord(null);
+
+  const handleQuickDispatchToOrca = async (
+    intentText: string,
+    agentOverride?: string | null
+  ): Promise<{ ok: boolean; fallbackCopied?: boolean; dispatchId?: string }> => {
+    const trimmed = intentText.trim();
+    if (!trimmed) return { ok: false };
+
+    if (!orcaStatus?.running || !orcaStatus.runtime_ready) {
+      const copied = await handleCopyHandoff();
+      return { ok: copied, fallbackCopied: true };
+    }
+
+    const chosenAgent = (agentOverride ?? selectedOrcaAgent).trim() || null;
+    const annotationStore = loadAnnotationStore();
+    const correctionFileIds: string[] = [];
+    const correctionSummaries: string[] = [];
+    for (const file of files) {
+      const rev = file.revisions.find((r) => r.revision_id === file.current_revision_id);
+      if (!rev?.content_sha256) continue;
+      const notes = annotationsOfVersion(annotationStore, file.file_id, rev.content_sha256).filter(
+        (a) => !a.converted && a.note.trim().length > 0
+      );
+      if (notes.length > 0) {
+        correctionFileIds.push(file.file_id);
+        for (const n of notes.slice(0, 3)) {
+          correctionSummaries.push(`${file.relative_path}: ${n.note.trim()}`);
+        }
+      }
+    }
+
+    const constitutionRes = await fetchWorkspaceConstitution();
+    const directoryRules = constitutionRes.ok
+      ? extractDirectoryRulesFromConstitution(constitutionRes.data.markdown)
+      : [];
+
+    const pointerFileIds = Array.from(
+      new Set([
+        ...contextPointers.map((p) => p.file_id).filter(Boolean),
+        ...correctionFileIds,
+      ])
+    );
+    const pointerFilePaths = Array.from(
+      new Set(contextPointers.map((p) => p.relative_path).filter(Boolean))
+    );
+    const goalSummary =
+      correctionSummaries.length > 0
+        ? `${trimmed}\n\n附带划词批注：\n- ${correctionSummaries.slice(0, 5).join('\n- ')}`
+        : trimmed;
+
+    const created = await postCreateDispatch({
+      title: trimmed,
+      goal_summary: goalSummary,
+      target_platform: 'orca',
+      agent_name: chosenAgent,
+      file_ids: pointerFileIds,
+      file_paths: pointerFilePaths,
+      directory_rules: directoryRules,
+    });
+    if (!created.ok) {
+      toastManager.add({
+        title: '创建任务单失败',
+        description: created.error || '无法创建 Orca 任务单',
+      });
+      return { ok: false };
+    }
+
+    const dispatch = created.data.dispatch;
+    const launched = await postLaunchDispatch(dispatch.dispatch_id, {
+      adapter: 'orca',
+      agent: chosenAgent,
+    });
+    void refreshDispatches();
+
+    if (launched.ok && launched.data.launched) {
+      const targetIds = Array.from(
+        new Set([...pointerFileIds, ...handoffBlockerDecisions(decisions).flatMap((d) => d.impactBlocked)])
+      );
+      setHandbackRecord({
+        handedAtMs: Date.now(),
+        targetFileRevisions: handbackTargetRevisions(files, targetIds),
+        blockerIds: handoffBlockerDecisions(decisions).map((d) => d.decision_id),
+      });
+      toastManager.add({
+        title: `已派给 Orca 沙盒（${dispatch.dispatch_id}）`,
+        description: launched.data.branch_slug
+          ? `分支 ${launched.data.branch_slug}${chosenAgent ? ` · ${chosenAgent}` : ''}`
+          : '已在独立 Worktree 启动任务',
+      });
+      return { ok: true, dispatchId: dispatch.dispatch_id };
+    }
+
+    const fallback = launched.ok
+      ? launched.data.fallback_command
+      : buildDispatchShortCommand({
+          dispatchId: dispatch.dispatch_id,
+          title: trimmed,
+          directoryRules,
+        });
+    const copied = await copyTextWithDesktopFallback(fallback);
+    const reason = launched.ok ? launched.data.message || 'Orca 暂未接单' : launched.error || '派发调用失败';
+    toastManager.add({
+      title: copied.ok ? 'Orca 未接单，已复制 3 行交棒短令' : 'Orca 派发未成功',
+      description: reason,
+    });
+    return { ok: false, fallbackCopied: copied.ok, dispatchId: dispatch.dispatch_id };
+  };
+
+  const handleOpenInOrca = async (
+    dispatchId: string,
+    mode: 'activate' | 'diff' = 'activate'
+  ): Promise<boolean> => {
+    const res = await postOpenDispatchInOrca(dispatchId, { mode });
+    if (res.ok && res.data.opened) return true;
+    const reason = res.ok ? res.data.detail : res.error || '无法在 Orca 中打开对应工作树';
+    toastManager.add({
+      title: '跳去车间未完成',
+      description: reason,
+    });
+    return false;
+  };
 
   const handleMarkFullyRead = (fileId: string, revisionId: string) => {
     if (readingWorkspaceIdRef.current) {
@@ -5100,6 +5280,8 @@ export function useWorkspaceStore() {
     handlePaletteOpenFile, handlePaletteLocate, handlePaletteAddToBasket, handlePaletteAction,
     unreadFilesCount, contextPointers, setContextPointers,
     dispatches, activeDispatchesCount, refreshDispatches, dispatchDraft, setDispatchDraft,
+    orcaStatus, refreshOrcaStatus, selectedOrcaAgent, handleSelectOrcaAgent, activeAnnotationCount,
+    handleQuickDispatchToOrca, handleOpenInOrca,
     activeReviewDispatchId, setActiveReviewDispatchId,
     searchHits, searchHitsTruncated: searchResult.truncated, recentItems, activeFile, packageList, activePackage,
     stateOverviewIndex, activeInitiative, agentContextPreset, presetPointers, recommendedMounts,

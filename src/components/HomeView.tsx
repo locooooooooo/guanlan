@@ -14,7 +14,7 @@ import type {
   RelationEdge,
   TimelineEvent,
 } from '../types/guanlan';
-import type { DispatchSummaryDto, EventDaysResult } from '../services/apiTypes';
+import type { DispatchSummaryDto, EventDaysResult, OrcaStatusResponse } from '../services/apiTypes';
 import { fetchRecentCommits, fetchRevisionContentsBatch } from '../services/workspaceClient';
 import { isNoiseFilePath } from '../utils/assetRoles';
 import { buildDailyReviewStream } from '../utils/dailyReview';
@@ -84,6 +84,16 @@ export interface HomeViewProps {
   onRetryConnection?: () => void;
   dispatches?: readonly DispatchSummaryDto[];
   onInspectDispatch?: (dispatchId: string) => void;
+  orcaStatus?: OrcaStatusResponse | null;
+  selectedOrcaAgent?: string;
+  onSelectOrcaAgent?: (agentId: string) => void;
+  evidenceCount?: number;
+  onQuickDispatchToOrca?: (
+    intentText: string,
+    agentOverride?: string | null
+  ) => Promise<{ ok: boolean; fallbackCopied?: boolean; dispatchId?: string }>;
+  onCopyHandoff?: () => Promise<boolean> | boolean;
+  onOpenInOrca?: (dispatchId: string, mode?: 'activate' | 'diff') => Promise<boolean> | void;
   initialCalendarMode?: CalendarViewMode;
   initialSelectedDate?: string;
   calendarFocusRequest?: { date: string; seq: number } | null;
@@ -150,6 +160,13 @@ const HomeView: React.FC<HomeViewProps> = ({
   onRetryConnection,
   dispatches = [],
   onInspectDispatch,
+  orcaStatus = null,
+  selectedOrcaAgent = '',
+  onSelectOrcaAgent,
+  evidenceCount = 0,
+  onQuickDispatchToOrca,
+  onCopyHandoff,
+  onOpenInOrca,
   initialCalendarMode = 'day',
   initialSelectedDate,
   calendarFocusRequest = null,
@@ -157,6 +174,7 @@ const HomeView: React.FC<HomeViewProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const todayKey = localTodayKey();
   const [viewMode, setViewMode] = useState<CalendarViewMode>(initialCalendarMode);
+  const [quickDispatchFocusSeq, setQuickDispatchFocusSeq] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(
     initialSelectedDate ?? calendarFocusRequest?.date ?? todayKey
   );
@@ -397,6 +415,15 @@ const HomeView: React.FC<HomeViewProps> = ({
         jumpToToday();
         return;
       }
+      if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        const t = localTodayKey();
+        setSelectedDate(t);
+        setWallYearMonth(parseYearMonth(t));
+        setViewMode('day');
+        setQuickDispatchFocusSeq((seq) => seq + 1);
+        return;
+      }
       if (viewMode === 'day' && e.key === '[' && dayModel.prevActiveDay) {
         e.preventDefault();
         selectDateAndShowDay(dayModel.prevActiveDay.date);
@@ -598,6 +625,14 @@ const HomeView: React.FC<HomeViewProps> = ({
             onDispatchBurst={handleDispatchBurst}
             onDispatchDecision={handleDispatchDecision}
             onInspectDispatch={onInspectDispatch}
+            orcaStatus={orcaStatus}
+            selectedOrcaAgent={selectedOrcaAgent}
+            onSelectOrcaAgent={onSelectOrcaAgent}
+            evidenceCount={evidenceCount}
+            quickDispatchFocusSeq={quickDispatchFocusSeq}
+            onQuickDispatchToOrca={onQuickDispatchToOrca}
+            onCopyHandoff={onCopyHandoff}
+            onOpenInOrca={onOpenInOrca}
             onPrevActiveDay={(day) => selectDateAndShowDay(day.date)}
             onNextActiveDay={(day) => selectDateAndShowDay(day.date)}
           />

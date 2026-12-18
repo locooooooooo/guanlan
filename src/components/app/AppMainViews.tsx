@@ -343,6 +343,13 @@ export function AppMainViews({ ctx }: { ctx: WorkspaceStoreCtx }) {
             hasInitiatives={(stateOverview?.initiatives.length ?? 0) > 0}
             dispatches={ctx.dispatches}
             onInspectDispatch={(did) => ctx.setActiveReviewDispatchId(did)}
+            orcaStatus={ctx.orcaStatus}
+            selectedOrcaAgent={ctx.selectedOrcaAgent}
+            onSelectOrcaAgent={ctx.handleSelectOrcaAgent}
+            evidenceCount={ctx.contextPointers.length + ctx.activeAnnotationCount}
+            onQuickDispatchToOrca={ctx.handleQuickDispatchToOrca}
+            onCopyHandoff={ctx.handleCopyHandoff}
+            onOpenInOrca={ctx.handleOpenInOrca}
           />
         </main>
       )}

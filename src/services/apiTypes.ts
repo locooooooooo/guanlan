@@ -2285,9 +2285,43 @@ export interface DispatchAdaptersResponse {
 
 export interface LaunchDispatchRequest {
   adapter: 'orca' | 'claude' | 'codex' | 'custom';
+  agent?: string | null;
   custom_command?: string[];
   prompt_override?: string | null;
   dry_run?: boolean;
+}
+
+export interface OrcaInstalledAgentDto {
+  id: string;
+  name: string;
+  default: boolean;
+}
+
+export interface OrcaStatusResponse {
+  ok: boolean;
+  cached: boolean;
+  installed: boolean;
+  running: boolean;
+  runtime_ready: boolean;
+  executable: string | null;
+  app_version: string | null;
+  default_agent: string | null;
+  agents: OrcaInstalledAgentDto[];
+  hint: string;
+}
+
+export interface OpenInOrcaRequest {
+  mode?: 'activate' | 'diff';
+  dry_run?: boolean;
+}
+
+export interface OpenInOrcaResponse {
+  ok: boolean;
+  opened: boolean;
+  dry_run?: boolean;
+  command_preview: string;
+  detail: string;
+  dispatch_id: string;
 }
 
 export interface LaunchDispatchResponse {
