@@ -7,7 +7,7 @@
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
 | 入口 | 导入 `index.css`，首帧之前同步水合明暗主题，挂载 `App`。 | [`src/main.tsx`](../../src/main.tsx) |
-| 派发任务单中心 | 抽屉支持「派发新任务 / 活跃任务单」切换、主库目录规矩提取、三档派发底栏、6 宿主 MCP 配置（含 `include_hooks` / `uninstall_hooks` 生命周期 Hook 挂载清理）、一键安装 `SKILL.md` 与「拍板解锁后自动唤醒 Orca 挂起终端（默认关闭）」开关；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
+| 派发任务单中心 | 抽屉收敛为「证据篮 / 活跃任务单 / MCP 配置 / SKILL 安装 / 离线 3 行短令兜底」：移除自定义命令行模板与非 Orca CLI 直发按钮，仅保留 Orca 隔离 Worktree 直发与「拍板解锁后自动唤醒 Orca（默认关闭）」开关；纯函数 `dispatchBrief.ts` 提供分支名清洗与三行短令构建。 | [`AgentContextDrawer.tsx`](../../src/components/modals/AgentContextDrawer.tsx)、[`dispatchBrief.ts`](../../src/utils/dispatchBrief.ts) |
 | 安全深链与 Orca 只读插件 | `deepLink.ts` 解析与白名单校验 `guanlan://open?...` 并由 `useWorkspaceStore.tsx` 执行只读跳转高亮；独立轻包 `packages/orca-plugin-guanlan/`（<400 行零写接口）读取 `runtime.json` 展示「待拍板 N / DISP-xxx · 进行中」角标并唤起深链。 | [`deepLink.ts`](../../src/utils/deepLink.ts)、[`packages/orca-plugin-guanlan`](../../packages/orca-plugin-guanlan/src/index.ts) |
 | 跨目录任务单验看台 | 4 段式只读验看抽屉（摘要与上下文漂移分级警告、暂停态 `ai_recommendation` 与原位拍板、散落新建文件顺手归位/回收站清理、五类语义角色分组与工具噪音折叠）；对 `!in_main_worktree` 变更诚实标示未合并状态，绝不伪造版本对比。 | [`DispatchReviewDrawer.tsx`](../../src/components/modals/DispatchReviewDrawer.tsx)、[`dispatchReview.ts`](../../src/utils/dispatchReview.ts) |
 | 装配层 | `App` 是**唯一**调用 `useWorkspaceStore()` 的地方。它只做装配：顶栏、工作区门禁、五个分节、弹窗栈。 | [`src/App.tsx`](../../src/App.tsx) |

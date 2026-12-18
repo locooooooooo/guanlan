@@ -34,9 +34,7 @@ import type {
 } from "../../services/apiTypes";
 import {
   buildDispatchShortCommand,
-  CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY,
   extractDirectoryRulesFromConstitution,
-  parseCustomLaunchTemplateJson,
   readAutoWakeBridgeEnabled,
   writeAutoWakeBridgeEnabled,
 } from "../../utils/dispatchBrief";
@@ -551,18 +549,6 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     }
   };
 
-  const customLaunchTemplate = (() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const raw = window.localStorage.getItem(CUSTOM_DISPATCH_TEMPLATE_STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = parseCustomLaunchTemplateJson(raw);
-      return parsed.ok ? parsed.args : null;
-    } catch {
-      return null;
-    }
-  })();
-
   const effectiveRules = directoryRulesText
     .split(/[；;\n]+/)
     .map((s) => s.trim())
@@ -609,10 +595,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     });
   };
 
-  const handleLaunchWithAdapter = async (
-    adapter: 'orca' | 'claude' | 'codex' | 'custom',
-    customCommand?: string[]
-  ) => {
+  const handleLaunchWithAdapter = async (adapter: 'orca') => {
     setDispatchBusy(true);
     setDispatchNotice(null);
     const createdRes = await createTrackedDispatch(adapter);
@@ -629,7 +612,6 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
     });
     const launchedRes = await postLaunchDispatch(dispatch.dispatch_id, {
       adapter,
-      custom_command: customCommand,
       prompt_override: shortCmd,
     });
     setDispatchBusy(false);
@@ -667,7 +649,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
   const trackedActiveDispatches = activeDispatches.filter((d) =>
     ['issued', 'in_progress', 'suspended_hitl', 'ready_for_review'].includes(d.status)
   );
-  const availableAdapters = adapters.filter((a) => a.available);
+  const availableAdapters = adapters.filter((a) => a.id === 'orca' && a.available);
 
   const tokenRatio = Math.min(
     100,
@@ -1500,7 +1482,7 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
             <Send className="w-4 h-4" />
             <span>{dispatchBusy ? '正在签发…' : '签发任务单并复制 3 行短令'}</span>
           </Button>
-          {(availableAdapters.length > 0 || customLaunchTemplate) && (
+          {availableAdapters.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5" data-dispatch-tier2-bar="">
               {availableAdapters.map((ad) => (
                 <Button
@@ -1508,30 +1490,15 @@ export const AgentContextDrawer: React.FC<AgentContextDrawerProps> = ({
                   variant="secondary"
                   size="sm"
                   disabled={dispatchBusy}
-                  onClick={() =>
-                    void handleLaunchWithAdapter(ad.id as 'orca' | 'claude' | 'codex')
-                  }
+                  onClick={() => void handleLaunchWithAdapter('orca')}
                   data-dispatch-adapter-btn={ad.id}
                   title={ad.hint}
                   className="cursor-pointer"
                 >
                   <Play className="w-3 h-3" />
-                  <span>{ad.id === 'orca' ? '派给 Orca（隔离 Worktree）' : `派给 ${ad.label}`}</span>
+                  <span>派给 Orca（隔离 Worktree）</span>
                 </Button>
               ))}
-              {customLaunchTemplate && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={dispatchBusy}
-                  onClick={() => void handleLaunchWithAdapter('custom', customLaunchTemplate)}
-                  data-dispatch-adapter-btn="custom"
-                  className="cursor-pointer"
-                >
-                  <Play className="w-3 h-3" />
-                  <span>用自定义命令派发</span>
-                </Button>
-              )}
             </div>
           )}
           <label className="flex items-center gap-2 text-[11px] text-[color:var(--ink-soft)] cursor-pointer select-none">
