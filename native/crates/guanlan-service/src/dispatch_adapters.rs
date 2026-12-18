@@ -20,18 +20,47 @@ use guanlan_core::dto::{DispatchDetailResponse, TransitionDispatchRequest};
 use guanlan_core::error::GuanlanError;
 
 const ADAPTER_CACHE_TTL: Duration = Duration::from_secs(60);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
+const ORCA_STATUS_CACHE_TTL: Duration = Duration::from_secs(20);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const OPEN_ORCA_TIMEOUT: Duration = Duration::from_secs(5);
 const WAKE_COOLDOWN: Duration = Duration::from_secs(10);
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 const MAX_SLUG_TOTAL_LEN: usize = 48;
+const MAX_WORKTREE_NAME_LEN: usize = 40;
 
 type AdapterCacheEntry = (Instant, Vec<DispatchAdapterInfo>);
+type OrcaStatusCacheEntry = (Instant, OrcaStatusResponse);
 
 static ADAPTER_CACHE: OnceLock<Mutex<Option<AdapterCacheEntry>>> = OnceLock::new();
+static ORCA_STATUS_CACHE: OnceLock<Mutex<Option<OrcaStatusCacheEntry>>> = OnceLock::new();
 static WAKE_COOLDOWN_LOCK: OnceLock<Mutex<std::collections::HashMap<String, Instant>>> =
     OnceLock::new();
+
+/// Orca 已安装智能体条目（来自 `orca agent installed --json`）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OrcaInstalledAgent {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "default")]
+    pub is_default: bool,
+}
+
+/// `GET /api/v1/orca/status` 响应体。
+#[derive(Debug, Clone, Serialize)]
+pub struct OrcaStatusResponse {
+    pub ok: bool,
+    pub cached: bool,
+    pub installed: bool,
+    pub running: bool,
+    pub runtime_ready: bool,
+    pub executable: Option<String>,
+    pub app_version: Option<String>,
+    pub default_agent: Option<String>,
+    pub agents: Vec<OrcaInstalledAgent>,
+    pub hint: String,
+}
 
 /// 单个本地分发展开适配器探测信息（`GET /api/v1/dispatch/adapters` 列表项）。
 #[derive(Debug, Clone, Serialize)]
@@ -57,6 +86,8 @@ pub struct DispatchAdaptersResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct LaunchDispatchRequest {
     pub adapter: String,
+    #[serde(default)]
+    pub agent: Option<String>,
     #[serde(default)]
     pub custom_command: Option<Vec<String>>,
     #[serde(default)]
@@ -172,6 +203,36 @@ pub fn sanitize_branch_slug(dispatch_id: &str, title: &str) -> String {
     let mut combined = format!("{prefix}{tail_final}");
     if combined.len() > MAX_SLUG_TOTAL_LEN {
         combined.truncate(MAX_SLUG_TOTAL_LEN);
+    }
+    combined.trim_end_matches('-').to_owned()
+}
+
+/// 将任意任务标题收敛为安全的 ASCII Worktree 名称（严格匹配 `^[a-z0-9-]+$`，总长 ≤40）。
+pub fn sanitize_worktree_name(dispatch_id: &str, title: &str) -> String {
+    let id_clean = collapse_ascii_alnum(dispatch_id, true);
+    let id_final = if id_clean.is_empty() {
+        "disp-001".to_owned()
+    } else {
+        id_clean
+    };
+    let title_clean = collapse_ascii_alnum(title, false);
+    let prefix = format!("{id_final}-");
+    let max_tail = MAX_WORKTREE_NAME_LEN.saturating_sub(prefix.len()).max(4);
+    let raw_tail = if title_clean.is_empty() {
+        "task"
+    } else {
+        title_clean.as_str()
+    };
+    let tail: String = raw_tail.chars().take(max_tail).collect();
+    let tail_trimmed = tail.trim_end_matches('-');
+    let tail_final = if tail_trimmed.is_empty() {
+        "task"
+    } else {
+        tail_trimmed
+    };
+    let mut combined = format!("{prefix}{tail_final}");
+    if combined.len() > MAX_WORKTREE_NAME_LEN {
+        combined.truncate(MAX_WORKTREE_NAME_LEN);
     }
     combined.trim_end_matches('-').to_owned()
 }
@@ -303,7 +364,7 @@ pub fn build_short_command(detail: &DispatchDetailResponse) -> String {
         .take(2)
         .collect();
     let line1 = format!(
-        "请先通过观澜 MCP `get_dispatch_brief(dispatch_id=\"{id}\")`（或 CLI `guanlan agent context --dispatch {id} --json`）读取任务单目标、基准版本与主库现行铁律。"
+        "请先通过观澜 MCP `get_dispatch_brief(dispatch_id=\"{id}\")`（或 CLI `guanlan agent context --dispatch {id} --json`）读取任务单目标、基准版本与主库现行铁律（含开工前与遇分歧时调用 `get_context_bundle` 对齐最新铁律）。"
     );
     let line2 = if rules.is_empty() {
         format!("任务目标：{title}。")
@@ -351,15 +412,47 @@ pub fn prepare_launch_plan(
     };
 
     let template: Vec<String> = match request.adapter.trim().to_ascii_lowercase().as_str() {
-        "orca" => vec![
-            "orca".to_owned(),
-            "worktree".to_owned(),
-            "create".to_owned(),
-            "--branch".to_owned(),
-            "{{branch_slug}}".to_owned(),
-            "--prompt".to_owned(),
-            short_command.clone(),
-        ],
+        "orca" => {
+            let worktree_name =
+                sanitize_worktree_name(&detail.dispatch.dispatch_id, &detail.dispatch.title);
+            let explicit_agent = request
+                .agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                })
+                .map(str::to_owned);
+            let resolved_agent = if explicit_agent.is_some() {
+                explicit_agent
+            } else if !request.dry_run {
+                probe_orca_status(false).default_agent
+            } else {
+                None
+            };
+            let mut args = vec![
+                "orca".to_owned(),
+                "worktree".to_owned(),
+                "create".to_owned(),
+                "--name".to_owned(),
+                worktree_name,
+                "--repo".to_owned(),
+                format!("path:{workspace_root}"),
+                "--branch".to_owned(),
+                "{{branch_slug}}".to_owned(),
+                "--no-parent".to_owned(),
+                "--json".to_owned(),
+            ];
+            if let Some(agent_id) = resolved_agent {
+                args.push("--agent".to_owned());
+                args.push(agent_id);
+            }
+            args.push("--prompt".to_owned());
+            args.push(short_command.clone());
+            args
+        }
         "claude" => vec!["claude".to_owned(), "-p".to_owned(), short_command.clone()],
         "codex" => vec!["codex".to_owned(), short_command.clone()],
         "custom" => request.custom_command.clone().ok_or_else(|| {
@@ -526,7 +619,10 @@ pub fn build_in_progress_transition(
     }
 }
 
-fn extract_launch_json_fields(stdout: &str) -> (Option<String>, Option<String>, Option<String>) {
+/// 解析 `orca worktree create --json` 或扁平 JSON 返回体中的 worktree_path / branch / session_id。
+pub fn extract_launch_json_fields(
+    stdout: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
         return (None, None, None);
@@ -534,19 +630,330 @@ fn extract_launch_json_fields(stdout: &str) -> (Option<String>, Option<String>, 
     let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
         return (None, None, None);
     };
-    let str_field = |key: &str| {
-        parsed
-            .get(key)
-            .and_then(Value::as_str)
+    let clean_str = |val: Option<&Value>| -> Option<String> {
+        val.and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
-    (
-        str_field("worktree_path").or_else(|| str_field("path")),
-        str_field("branch"),
-        str_field("session_id"),
+    let result = parsed.get("result");
+    let worktree_obj = result.and_then(|r| r.get("worktree"));
+    let worktree_path = clean_str(worktree_obj.and_then(|w| w.get("path")))
+        .or_else(|| clean_str(result.and_then(|r| r.get("worktreePath"))))
+        .or_else(|| clean_str(result.and_then(|r| r.get("path"))))
+        .or_else(|| clean_str(parsed.get("worktree_path")))
+        .or_else(|| clean_str(parsed.get("path")));
+    let branch = clean_str(worktree_obj.and_then(|w| w.get("branch")))
+        .or_else(|| clean_str(result.and_then(|r| r.get("branch"))))
+        .or_else(|| clean_str(parsed.get("branch")))
+        .map(|b| b.strip_prefix("refs/heads/").unwrap_or(&b).to_owned());
+    let session_id = clean_str(
+        result
+            .and_then(|r| r.get("launch"))
+            .and_then(|l| l.get("outcome"))
+            .and_then(|o| o.get("handle")),
     )
+    .or_else(|| clean_str(result.and_then(|r| r.get("agentTerminalHandle"))))
+    .or_else(|| clean_str(result.and_then(|r| r.get("sessionId"))))
+    .or_else(|| clean_str(parsed.get("session_id")));
+    (worktree_path, branch, session_id)
+}
+
+/// 解析 `orca status --json` 返回体，产出 `(running, runtime_ready, app_version)`。
+pub fn parse_orca_status_json(raw: &str) -> (bool, bool, Option<String>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (false, false, None);
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
+        return (false, false, None);
+    };
+    if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
+        return (false, false, None);
+    }
+    let result = parsed.get("result");
+    let running = result
+        .and_then(|r| r.get("app"))
+        .and_then(|a| a.get("running"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let runtime = result.and_then(|r| r.get("runtime"));
+    let state = runtime
+        .and_then(|rt| rt.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let reachable = runtime
+        .and_then(|rt| rt.get("reachable"))
+        .and_then(Value::as_bool)
+        .unwrap_or(state == "ready");
+    let runtime_ready = state == "ready" && reachable;
+    let app_version = runtime
+        .and_then(|rt| rt.get("appVersion"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    (running, runtime_ready, app_version)
+}
+
+/// 解析 `orca agent installed --json` 返回体，返回已装 Agent 列表与默认 Agent ID。
+pub fn parse_orca_installed_agents_json(raw: &str) -> (Vec<OrcaInstalledAgent>, Option<String>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (Vec::new(), None);
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
+        return (Vec::new(), None);
+    };
+    if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
+        return (Vec::new(), None);
+    }
+    let Some(items) = parsed
+        .get("result")
+        .and_then(|r| r.get("agents"))
+        .and_then(Value::as_array)
+    else {
+        return (Vec::new(), None);
+    };
+    let mut agents = Vec::new();
+    for item in items {
+        let Some(id) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        let is_default = item
+            .get("default")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        agents.push(OrcaInstalledAgent {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            is_default,
+        });
+    }
+    let default_agent = agents
+        .iter()
+        .find(|a| a.is_default)
+        .or_else(|| agents.first())
+        .map(|a| a.id.clone());
+    (agents, default_agent)
+}
+
+fn run_command_captured(
+    executable: &Path,
+    args: &[&str],
+    cwd: Option<&Path>,
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
+    let mut cmd = Command::new(executable);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = cwd.filter(|p| p.is_dir()) {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("{e}"))?;
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => return Err(format!("{err}")),
+        }
+    };
+    let stdout_raw = read_capped(child.stdout.take());
+    let stderr_raw = read_capped(child.stderr.take());
+    let stdout = String::from_utf8_lossy(&stdout_raw).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&stderr_raw).trim().to_owned();
+    if timed_out {
+        return Err("timeout".to_owned());
+    }
+    Ok((status.is_some_and(|s| s.success()), stdout, stderr))
+}
+
+/// 探活本地 Orca 桌面与运行时状态（绝不调用 `orca open`，结果带 20 秒缓存）。
+pub fn probe_orca_status(force_refresh: bool) -> OrcaStatusResponse {
+    let lock = ORCA_STATUS_CACHE.get_or_init(|| Mutex::new(None));
+    if !force_refresh {
+        if let Ok(guard) = lock.lock() {
+            if let Some((captured_at, ref resp)) = *guard {
+                if captured_at.elapsed() < ORCA_STATUS_CACHE_TTL {
+                    let mut cached = resp.clone();
+                    cached.cached = true;
+                    return cached;
+                }
+            }
+        }
+    }
+
+    let resp = match resolve_orca_executable() {
+        None => OrcaStatusResponse {
+            ok: true,
+            cached: false,
+            installed: false,
+            running: false,
+            runtime_ready: false,
+            executable: None,
+            app_version: None,
+            default_agent: None,
+            agents: Vec::new(),
+            hint: "未检测到 Orca CLI，可在退化模式下复制交棒单".to_owned(),
+        },
+        Some(exe) => {
+            let exe_str = exe.to_string_lossy().into_owned();
+            match run_command_captured(&exe, &["status", "--json"], None, PROBE_TIMEOUT) {
+                Ok((true, stdout, _)) => {
+                    let (running, runtime_ready, app_version) = parse_orca_status_json(&stdout);
+                    if running && runtime_ready {
+                        let (agents, default_agent) = match run_command_captured(
+                            &exe,
+                            &["agent", "installed", "--json"],
+                            None,
+                            PROBE_TIMEOUT,
+                        ) {
+                            Ok((true, agent_out, _)) => {
+                                parse_orca_installed_agents_json(&agent_out)
+                            }
+                            _ => (Vec::new(), None),
+                        };
+                        OrcaStatusResponse {
+                            ok: true,
+                            cached: false,
+                            installed: true,
+                            running: true,
+                            runtime_ready: true,
+                            executable: Some(exe_str),
+                            app_version,
+                            default_agent,
+                            agents,
+                            hint: "Orca 运行中，可直接创建隔离 Worktree 沙盒".to_owned(),
+                        }
+                    } else {
+                        OrcaStatusResponse {
+                            ok: true,
+                            cached: false,
+                            installed: true,
+                            running,
+                            runtime_ready,
+                            executable: Some(exe_str),
+                            app_version,
+                            default_agent: None,
+                            agents: Vec::new(),
+                            hint: "已安装 Orca，但桌面客户端尚未运行".to_owned(),
+                        }
+                    }
+                }
+                _ => OrcaStatusResponse {
+                    ok: true,
+                    cached: false,
+                    installed: true,
+                    running: false,
+                    runtime_ready: false,
+                    executable: Some(exe_str),
+                    app_version: None,
+                    default_agent: None,
+                    agents: Vec::new(),
+                    hint: "已安装 Orca，但当前未响应 status 探活".to_owned(),
+                },
+            }
+        }
+    };
+
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), resp.clone()));
+    }
+    resp
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path_obj = Path::new(name);
+    if path_obj.components().count() > 1 {
+        return path_obj.is_file().then(|| path_obj.to_path_buf());
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                let with_ext = dir.join(format!("{name}.{ext}"));
+                if with_ext.is_file() {
+                    return Some(with_ext);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 按 Orca 规范解析本地 Orca CLI 可执行文件：`ORCA_CLI_COMMAND` → 平台名（Linux `orca-ide`）→ Windows 默认安装目录兜底。
+pub fn resolve_orca_executable() -> Option<PathBuf> {
+    if let Ok(override_cmd) = std::env::var("ORCA_CLI_COMMAND") {
+        let trimmed = override_cmd.trim();
+        if !trimmed.is_empty() {
+            if let Some(found) = find_in_path(trimmed) {
+                return Some(found);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    let default_name = "orca-ide";
+    #[cfg(not(target_os = "linux"))]
+    let default_name = "orca";
+
+    if let Some(found) = find_in_path(default_name) {
+        return Some(found);
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            let base = PathBuf::from(local_app_data);
+            for parts in [
+                &["Programs", "orca", "resources", "bin", "orca.exe"][..],
+                &["Programs", "orca", "resources", "bin", "orca.cmd"][..],
+                &["Orca", "resources", "bin", "orca.exe"][..],
+            ] {
+                let mut candidate = base.clone();
+                for part in parts {
+                    candidate.push(part);
+                }
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn probe_single_cli(bin_name: &str) -> Option<(String, Option<String>)> {
@@ -592,27 +999,10 @@ fn probe_single_cli(bin_name: &str) -> Option<(String, Option<String>)> {
 }
 
 fn resolve_executable(name: &str) -> Option<PathBuf> {
-    let path_obj = Path::new(name);
-    if path_obj.components().count() > 1 {
-        return path_obj.is_file().then(|| path_obj.to_path_buf());
+    if name.eq_ignore_ascii_case("orca") {
+        return resolve_orca_executable();
     }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            for ext in ["exe", "cmd", "bat"] {
-                let with_ext = dir.join(format!("{name}.{ext}"));
-                if with_ext.is_file() {
-                    return Some(with_ext);
-                }
-            }
-        }
-    }
-    None
+    find_in_path(name)
 }
 
 /// `POST /api/v1/dispatches/{dispatch_id}/wake` 请求体。
@@ -651,7 +1041,37 @@ pub fn try_acquire_wake_cooldown(dispatch_id: &str) -> bool {
     true
 }
 
-/// 经参数化 `orca` CLI（无 shell、5 秒硬超时）向已解锁挂起终端发送恢复短令；离线或不可用时诚实返回回退短令。
+/// 按 Orca 会话句柄类型构造真实唤醒命令参数（Chat 走 `agent send`，终端走 `terminal send`）。
+pub fn build_orca_wake_args(session_id: Option<&str>, prompt: &str) -> Result<Vec<String>, String> {
+    let sid = session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "任务单缺少 Orca 会话句柄（orca_session_id 或 terminal handle），无法自动注入，请复制恢复短令手动发送".to_owned()
+        })?;
+    if sid.starts_with("orca_session_id:") {
+        Ok(vec![
+            "agent".to_owned(),
+            "send".to_owned(),
+            sid.to_owned(),
+            prompt.to_owned(),
+            "--json".to_owned(),
+        ])
+    } else {
+        Ok(vec![
+            "terminal".to_owned(),
+            "send".to_owned(),
+            "--terminal".to_owned(),
+            sid.to_owned(),
+            "--text".to_owned(),
+            prompt.to_owned(),
+            "--enter".to_owned(),
+            "--json".to_owned(),
+        ])
+    }
+}
+
+/// 经参数化 `orca` CLI（无 shell、5 秒硬超时）向已解锁挂起终端或对话发送恢复短令；离线或缺少句柄时诚实返回回退短令。
 pub fn wake_orca_session(
     dispatch_id: &str,
     worktree_path: Option<&str>,
@@ -672,19 +1092,12 @@ pub fn wake_orca_session(
         };
     }
 
-    let mut args = vec!["session".to_owned(), "send".to_owned()];
-    if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("--session".to_owned());
-        args.push(sid.to_owned());
-    }
-    if let Some(wt) = worktree_path.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("--worktree".to_owned());
-        args.push(wt.to_owned());
-    }
-    args.push("--prompt".to_owned());
-    args.push(fallback_prompt.clone());
-
+    let args_res = build_orca_wake_args(session_id, &fallback_prompt);
     if dry_run {
+        let detail = match &args_res {
+            Ok(args) => format!("dry_run 预览将调用 orca {}", args.join(" ")),
+            Err(reason) => format!("dry_run 预览：{reason}"),
+        };
         return WakeDispatchOutcome {
             ok: true,
             delivered: false,
@@ -692,10 +1105,26 @@ pub fn wake_orca_session(
             dry_run: true,
             adapter: "orca".to_owned(),
             dispatch_id: dispatch_id.to_owned(),
-            detail: format!("dry_run 预览将调用 orca {}", args.join(" ")),
+            detail,
             fallback_prompt,
         };
     }
+
+    let args = match args_res {
+        Ok(v) => v,
+        Err(reason) => {
+            return WakeDispatchOutcome {
+                ok: false,
+                delivered: false,
+                idempotent_skipped: false,
+                dry_run: false,
+                adapter: "orca".to_owned(),
+                dispatch_id: dispatch_id.to_owned(),
+                detail: reason,
+                fallback_prompt,
+            };
+        }
+    };
 
     let Some(orca_exe) = resolve_executable("orca") else {
         return WakeDispatchOutcome {
@@ -710,97 +1139,191 @@ pub fn wake_orca_session(
         };
     };
 
-    let mut cmd = Command::new(&orca_exe);
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(wt) = worktree_path
+    let cwd = worktree_path
         .map(str::trim)
-        .filter(|s| !s.is_empty() && Path::new(s).is_dir())
-    {
-        cmd.current_dir(wt);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(err) => {
-            return WakeDispatchOutcome {
-                ok: false,
-                delivered: false,
-                idempotent_skipped: false,
-                dry_run: false,
-                adapter: "orca".to_owned(),
-                dispatch_id: dispatch_id.to_owned(),
-                detail: format!("启动 orca 唤醒进程失败：{err}"),
-                fallback_prompt,
-            };
-        }
-    };
-
-    let deadline = Instant::now() + WAKE_TIMEOUT;
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    timed_out = true;
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => break None,
-        }
-    };
-
-    let stdout_raw = read_capped(child.stdout.take());
-    let stderr_raw = read_capped(child.stderr.take());
-    let stdout = String::from_utf8_lossy(&stdout_raw).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&stderr_raw).trim().to_owned();
-
-    if timed_out {
-        return WakeDispatchOutcome {
+        .filter(|s| !s.is_empty())
+        .map(Path::new);
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    match run_command_captured(&orca_exe, &arg_refs, cwd, WAKE_TIMEOUT) {
+        Ok((true, stdout, _)) => WakeDispatchOutcome {
+            ok: true,
+            delivered: true,
+            idempotent_skipped: false,
+            dry_run: false,
+            adapter: "orca".to_owned(),
+            dispatch_id: dispatch_id.to_owned(),
+            detail: if stdout.is_empty() {
+                format!("已向 Orca 会话投递 {dispatch_id} 恢复短令")
+            } else {
+                stdout
+            },
+            fallback_prompt,
+        },
+        Ok((false, _, stderr)) => WakeDispatchOutcome {
             ok: false,
             delivered: false,
             idempotent_skipped: false,
             dry_run: false,
             adapter: "orca".to_owned(),
             dispatch_id: dispatch_id.to_owned(),
-            detail: "orca 唤醒命令执行超过 5 秒超时".to_owned(),
+            detail: if stderr.is_empty() {
+                "Orca 终端/会话当前不可注入（离线或会话已关闭），请复制恢复短令".to_owned()
+            } else {
+                format!("Orca 唤醒返回错误：{stderr}")
+            },
             fallback_prompt,
+        },
+        Err(reason) => WakeDispatchOutcome {
+            ok: false,
+            delivered: false,
+            idempotent_skipped: false,
+            dry_run: false,
+            adapter: "orca".to_owned(),
+            dispatch_id: dispatch_id.to_owned(),
+            detail: if reason == "timeout" {
+                "orca 唤醒命令执行超过 5 秒超时".to_owned()
+            } else {
+                format!("启动 orca 唤醒进程失败：{reason}")
+            },
+            fallback_prompt,
+        },
+    }
+}
+
+/// `POST /api/v1/dispatches/{dispatch_id}/open-in-orca` 请求体。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OpenInOrcaRequest {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// 在 Orca 中打开对应工作树或变更标签页的执行回执。
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenInOrcaOutcome {
+    pub ok: bool,
+    pub opened: bool,
+    pub dry_run: bool,
+    pub command_preview: String,
+    pub detail: String,
+}
+
+/// 构造「跳去车间」Orca CLI 参数：`activate`（聚焦工作树）或 `diff`（打开变更 Diff 标签页）。
+pub fn build_orca_open_args(
+    worktree_path: Option<&str>,
+    branch: Option<&str>,
+    mode: &str,
+) -> Result<Vec<String>, String> {
+    let selector = worktree_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|p| format!("path:{p}"))
+        .or_else(|| {
+            branch
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|b| format!("branch:{}", b.strip_prefix("refs/heads/").unwrap_or(b)))
+        })
+        .ok_or_else(|| "该任务单尚未绑定 Orca Worktree 路径或分支".to_owned())?;
+
+    if mode.eq_ignore_ascii_case("diff") {
+        Ok(vec![
+            "file".to_owned(),
+            "open-changed".to_owned(),
+            "--mode".to_owned(),
+            "diff".to_owned(),
+            "--worktree".to_owned(),
+            selector,
+            "--focus".to_owned(),
+            "--json".to_owned(),
+        ])
+    } else {
+        Ok(vec![
+            "worktree".to_owned(),
+            "activate".to_owned(),
+            "--worktree".to_owned(),
+            selector,
+            "--json".to_owned(),
+        ])
+    }
+}
+
+/// 通过 Orca CLI 激活并聚焦指定任务单对应的 Worktree 或变更标签页（不修改工作区文件）。
+pub fn open_dispatch_in_orca(
+    worktree_path: Option<&str>,
+    branch: Option<&str>,
+    mode: Option<&str>,
+    dry_run: bool,
+) -> OpenInOrcaOutcome {
+    let resolved_mode = mode
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("activate");
+    let args = match build_orca_open_args(worktree_path, branch, resolved_mode) {
+        Ok(v) => v,
+        Err(reason) => {
+            return OpenInOrcaOutcome {
+                ok: false,
+                opened: false,
+                dry_run,
+                command_preview: String::new(),
+                detail: reason,
+            };
+        }
+    };
+    let preview = format!("orca {}", args.join(" "));
+    if dry_run {
+        return OpenInOrcaOutcome {
+            ok: true,
+            opened: false,
+            dry_run: true,
+            command_preview: preview,
+            detail: "dry_run 预览完成".to_owned(),
         };
     }
 
-    let ok = status.is_some_and(|s| s.success());
-    let detail = if ok {
-        if stdout.is_empty() {
-            format!("已向 Orca 终端投递 {dispatch_id} 恢复短令")
-        } else {
-            stdout
-        }
-    } else if stderr.is_empty() {
-        "Orca 终端当前不可注入（离线或会话已关闭），请复制恢复短令".to_owned()
-    } else {
-        format!("Orca 唤醒返回错误：{stderr}")
+    let Some(orca_exe) = resolve_executable("orca") else {
+        return OpenInOrcaOutcome {
+            ok: false,
+            opened: false,
+            dry_run: false,
+            command_preview: preview,
+            detail: "本机未检测到 orca CLI，请手动切换到 Orca 查看".to_owned(),
+        };
     };
 
-    WakeDispatchOutcome {
-        ok,
-        delivered: ok,
-        idempotent_skipped: false,
-        dry_run: false,
-        adapter: "orca".to_owned(),
-        dispatch_id: dispatch_id.to_owned(),
-        detail,
-        fallback_prompt,
+    let cwd = worktree_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Path::new);
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    match run_command_captured(&orca_exe, &arg_refs, cwd, OPEN_ORCA_TIMEOUT) {
+        Ok((true, _, _)) => OpenInOrcaOutcome {
+            ok: true,
+            opened: true,
+            dry_run: false,
+            command_preview: preview,
+            detail: "已在 Orca 中定位到对应工作树".to_owned(),
+        },
+        Ok((false, _, stderr)) => OpenInOrcaOutcome {
+            ok: false,
+            opened: false,
+            dry_run: false,
+            command_preview: preview,
+            detail: if stderr.is_empty() {
+                "Orca 未完成工作树聚焦，请确认 Orca 桌面端正在运行".to_owned()
+            } else {
+                format!("Orca 聚焦失败：{stderr}")
+            },
+        },
+        Err(reason) => OpenInOrcaOutcome {
+            ok: false,
+            opened: false,
+            dry_run: false,
+            command_preview: preview,
+            detail: format!("启动 Orca 聚焦命令失败：{reason}"),
+        },
     }
 }
 
@@ -811,4 +1334,152 @@ fn read_capped<R: Read>(reader: Option<R>) -> Vec<u8> {
     let mut out = Vec::new();
     let _ = r.take(MAX_CAPTURE_BYTES as u64).read_to_end(&mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_orca_status_json_handles_ready_offline_and_malformed() {
+        let ready = r#"{
+            "ok": true,
+            "result": {
+                "app": { "running": true, "pid": 80708 },
+                "runtime": { "state": "ready", "reachable": true, "appVersion": "1.4.312" }
+            }
+        }"#;
+        assert_eq!(
+            parse_orca_status_json(ready),
+            (true, true, Some("1.4.312".to_owned()))
+        );
+
+        let offline = r#"{
+            "ok": true,
+            "result": {
+                "app": { "running": false },
+                "runtime": { "state": "stopped", "reachable": false }
+            }
+        }"#;
+        assert_eq!(parse_orca_status_json(offline), (false, false, None));
+        assert_eq!(parse_orca_status_json("{not json"), (false, false, None));
+    }
+
+    #[test]
+    fn parse_orca_installed_agents_json_picks_default() {
+        let raw = r#"{
+            "ok": true,
+            "result": {
+                "agents": [
+                    { "id": "codex", "name": "Codex", "default": false },
+                    { "id": "antigravity", "name": "Antigravity", "default": true }
+                ]
+            }
+        }"#;
+        let (agents, def) = parse_orca_installed_agents_json(raw);
+        assert_eq!(agents.len(), 2);
+        assert_eq!(def.as_deref(), Some("antigravity"));
+    }
+
+    #[test]
+    fn extract_launch_json_fields_reads_nested_orca_1_4_result_and_flat_legacy() {
+        let nested = r#"{
+            "ok": true,
+            "result": {
+                "worktree": {
+                    "path": "C:/orca/ws/disp-001",
+                    "branch": "refs/heads/guanlan/disp-001-task"
+                },
+                "launch": {
+                    "outcome": {
+                        "kind": "chat",
+                        "handle": "orca_session_id:3540ecf3-47c3-4876-b825-81bf5d6b3595"
+                    }
+                }
+            }
+        }"#;
+        assert_eq!(
+            extract_launch_json_fields(nested),
+            (
+                Some("C:/orca/ws/disp-001".to_owned()),
+                Some("guanlan/disp-001-task".to_owned()),
+                Some("orca_session_id:3540ecf3-47c3-4876-b825-81bf5d6b3595".to_owned()),
+            )
+        );
+
+        let flat = r#"{"worktree_path":"F:/wt","branch":"feat-x","session_id":"term_9"}"#;
+        assert_eq!(
+            extract_launch_json_fields(flat),
+            (
+                Some("F:/wt".to_owned()),
+                Some("feat-x".to_owned()),
+                Some("term_9".to_owned()),
+            )
+        );
+    }
+
+    #[test]
+    fn build_orca_wake_args_routes_chat_vs_terminal_and_never_uses_session_send() {
+        let chat =
+            build_orca_wake_args(Some("orca_session_id:abc-123"), "continue").expect("chat args");
+        assert_eq!(
+            chat,
+            vec![
+                "agent",
+                "send",
+                "orca_session_id:abc-123",
+                "continue",
+                "--json"
+            ]
+        );
+
+        let term = build_orca_wake_args(Some("term_42"), "continue").expect("term args");
+        assert_eq!(
+            term,
+            vec![
+                "terminal",
+                "send",
+                "--terminal",
+                "term_42",
+                "--text",
+                "continue",
+                "--enter",
+                "--json"
+            ]
+        );
+        assert!(build_orca_wake_args(None, "continue").is_err());
+    }
+
+    #[test]
+    fn build_orca_open_args_supports_activate_and_diff() {
+        let act = build_orca_open_args(Some("F:/wt/1"), Some("guanlan/d1"), "activate")
+            .expect("activate");
+        assert_eq!(
+            act,
+            vec![
+                "worktree",
+                "activate",
+                "--worktree",
+                "path:F:/wt/1",
+                "--json"
+            ]
+        );
+
+        let diff = build_orca_open_args(None, Some("refs/heads/guanlan/d1"), "diff").expect("diff");
+        assert_eq!(
+            diff,
+            vec![
+                "file",
+                "open-changed",
+                "--mode",
+                "diff",
+                "--worktree",
+                "branch:guanlan/d1",
+                "--focus",
+                "--json"
+            ]
+        );
+
+        assert!(build_orca_open_args(None, None, "activate").is_err());
+    }
 }

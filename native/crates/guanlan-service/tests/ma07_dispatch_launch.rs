@@ -237,11 +237,25 @@ async fn launch_endpoint_writes_temp_brief_and_handles_success_and_fallback() {
         &format!("/api/v1/dispatches/{dispatch_id}/launch"),
         Some(&json!({
             "adapter": "orca",
+            "agent": "codex",
             "dry_run": true,
         })),
     );
     assert_eq!(dry_st, 200);
     assert_eq!(dry_body["dry_run"], true);
+    let dry_args: Vec<&str> = dry_body["args"]
+        .as_array()
+        .expect("orca launch args")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(dry_args.contains(&"worktree"));
+    assert!(dry_args.contains(&"create"));
+    assert!(dry_args.contains(&"--name"));
+    assert!(dry_args.contains(&"--no-parent"));
+    assert!(dry_args.contains(&"--json"));
+    assert!(dry_args.contains(&"--agent"));
+    assert!(dry_args.contains(&"codex"));
     let slug = dry_body["branch_slug"].as_str().expect("branch_slug");
     assert!(!slug.contains(';'));
     assert!(!slug.contains('&'));
@@ -257,6 +271,21 @@ async fn launch_endpoint_writes_temp_brief_and_handles_success_and_fallback() {
         "{{brief_file}} 必须落于系统临时目录：{}",
         brief_path.display()
     );
+
+    let (orca_st, orca_body) = http_json(&svc.endpoint, "GET", "/api/v1/orca/status", None);
+    assert_eq!(orca_st, 200);
+    assert_eq!(orca_body["ok"], true);
+    assert!(orca_body["installed"].is_boolean());
+    assert!(orca_body["running"].is_boolean());
+
+    let (open_miss_st, open_miss_body) = http_json(
+        &svc.endpoint,
+        "POST",
+        &format!("/api/v1/dispatches/{dispatch_id}/open-in-orca"),
+        Some(&json!({ "dry_run": true })),
+    );
+    assert_eq!(open_miss_st, 200);
+    assert_eq!(open_miss_body["ok"], false);
 
     let (fail_st, fail_body) = http_json(
         &svc.endpoint,
@@ -296,6 +325,30 @@ async fn launch_endpoint_writes_temp_brief_and_handles_success_and_fallback() {
     assert_eq!(ok_body["ok"], true);
     assert_eq!(ok_body["launched"], true);
     assert_eq!(ok_body["dispatch"]["status"], "in_progress");
+
+    let (tr_st, _) = http_json(
+        &svc.endpoint,
+        "POST",
+        &format!("/api/v1/dispatches/{dispatch_id}/transition"),
+        Some(&json!({
+            "status": "in_progress",
+            "branch": slug,
+        })),
+    );
+    assert_eq!(tr_st, 200);
+
+    let (open_ok_st, open_ok_body) = http_json(
+        &svc.endpoint,
+        "POST",
+        &format!("/api/v1/dispatches/{dispatch_id}/open-in-orca"),
+        Some(&json!({ "mode": "diff", "dry_run": true })),
+    );
+    assert_eq!(open_ok_st, 200);
+    assert_eq!(open_ok_body["ok"], true);
+    assert_eq!(open_ok_body["dry_run"], true);
+    assert!(open_ok_body["command_preview"]
+        .as_str()
+        .is_some_and(|s| s.contains("file open-changed") && s.contains("--focus")));
 
     let _ = std::fs::remove_file(&brief_path);
     svc.shutdown().await;

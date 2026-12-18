@@ -7,7 +7,7 @@
 | 部分 | 职责 | 出处 |
 | --- | --- | --- |
 | 启动编排 | `start_readonly_service` 读 `ServeConfig` 并调用 `start_service_with_projects_file` / `start_service_with_deep_link`，后者是 CLI 与桌面壳共用的唯一启动实现。 | [`lib.rs`](../../native/crates/guanlan-service/src/lib.rs) |
-| 拍板解锁防抖 | `UnblockCoordinator` 在最后一条关联 P0/P1 清零后经 3 秒防抖窗（`GUANLAN_UNBLOCK_DEBOUNCE_MS`）与 10 秒 `dispatch_id` 幂等锁发送 `dispatch.unblocked`，联动 `/api/v1/dispatches/{id}/wake` 唤醒挂起终端。 | [`unblock_engine.rs`](../../native/crates/guanlan-service/src/unblock_engine.rs)、[`dispatch_adapters.rs`](../../native/crates/guanlan-service/src/dispatch_adapters.rs) |
+| 拍板解锁防抖 | `UnblockCoordinator` 在最后一条关联 P0/P1 清零后经 3 秒防抖窗（`GUANLAN_UNBLOCK_DEBOUNCE_MS`）与 10 秒 `dispatch_id` 幂等锁发送 `dispatch.unblocked`，联动 `/api/v1/dispatches/{id}/wake` 按句柄类型双路唤醒挂起终端或 Orca 对话（`orca_session_id:*` 走 `agent send`，终端句柄走 `terminal send`；缺句柄或离线诚实回退短令）。 | [`unblock_engine.rs`](../../native/crates/guanlan-service/src/unblock_engine.rs)、[`dispatch_adapters.rs`](../../native/crates/guanlan-service/src/dispatch_adapters.rs) |
 | 安全深链转发 | `POST /api/v1/runtime/deep-link` 凭 `X-Guanlan-Runtime-Secret` 鉴权并复验 `guanlan://open?...` 白名单，通过 `deep_link_tx` 转发至已存活桌面实例。 | [`deep_link.rs`](../../native/crates/guanlan-service/src/deep_link.rs)、[`http/mod.rs`](../../native/crates/guanlan-service/src/http/mod.rs) |
 | 工作区排他锁 | `acquire_workspace_lock` 在 `<数据目录>/service.lock` 上取 OS 级排他锁（Windows `LockFileEx`、Unix `flock`）。占用判定只看锁，不看文件内容；pid 与取锁时间写进 `service.lock.info`，仅供诊断。 | [`runtime/mod.rs`](../../native/crates/guanlan-service/src/runtime/mod.rs) |
 | 数据目录 | `default_data_dir` 解析为 `<base>/<rootKey>`。`base` 是 `GUANLAN_DATA_DIR`（整体替换，不是追加）或 `%LOCALAPPDATA%\Guanlan\workspaces`。 | [`storage/mod.rs`](../../native/crates/guanlan-core/src/storage/mod.rs) |

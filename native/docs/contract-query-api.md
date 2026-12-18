@@ -615,9 +615,13 @@ Markdown = 模式 A `<guanlan_context>` XML；payload = 模式 B `guanlan-mcp/v1
 
 ---
 
-## 9. 协同任务单与安全派发扩展（MA-07）
+## 9. 协同任务单与 Orca 薄桥接器扩展（MA-07）
 
-- **适配器探测**：`GET /api/v1/dispatch/adapters[?refresh=1]`。以 2 秒硬超时探测本机 `orca`、`claude`、`codex` CLI 可用性与版本（进程内缓存 60 秒，`refresh=1` 强制重探）。
-- **安全派发入口**：`POST /api/v1/dispatches/{dispatch_id}/launch`。请求体 `{ adapter: "orca"|"claude"|"codex"|"custom", custom_command?: string[], prompt_override?: string, dry_run?: bool }`。
-  - **防命令注入红线**：`sanitize_branch_slug` 将任意标题折叠为 ASCII `[a-z0-9/-]`（上限 48 字符，前缀 `guanlan/<id>-`）；`expand_launch_args` 拒绝一切壳解释器（`sh`、`bash`、`cmd.exe`、`powershell`、`pwsh` 等），严禁拼接 shell 字符串，直调 `Command::new(program).args(args)`；`{{brief_file}}` 仅写入系统临时目录 `%TEMP%/guanlan-dispatches/<dispatch_id>.json`，绝不落入用户工作区。
-  - **状态语义**：`dry_run=true` 返回展开后的 `(program, args, branch_slug, brief_file, fallback_command)`；实际派发带 10 秒超时，成功退出后若任务单仍为 `issued` 则经唯一写线程推进至 `in_progress` 并回填 stdout JSON 元数据（`worktree_path`/`branch`/`session_id`）；失败或超时保持任务单 `issued` 原态不丢单，并返回 HTTP 200 `{ ok: false, launched: false, fallback_command }` 供前端降级复制 3 行短令。
+- **Orca CLI 解析与无焦点探活**：`resolve_orca_executable` 依次按 `ORCA_CLI_COMMAND` → 平台默认名（Linux `orca-ide` 避开 GNOME 屏幕朗读器，Win/macOS `orca`）→ Windows 默认安装目录定位；`GET /api/v1/orca/status[?refresh=1]` 以 `PROBE_TIMEOUT`（带 Windows `CREATE_NO_WINDOW`）静默运行 `orca status --json` 与 `orca agent installed --json`（20 秒缓存），**严禁调 `orca open` 抢焦点**。
+- **适配器探测**：`GET /api/v1/dispatch/adapters[?refresh=1]`。以硬超时探测本机 `orca`、`claude`、`codex` CLI 可用性与版本（进程内缓存 60 秒，`refresh=1` 强制重探）。
+- **安全派发入口**：`POST /api/v1/dispatches/{dispatch_id}/launch`。请求体 `{ adapter: "orca"|"claude"|"codex"|"custom", agent?: string, custom_command?: string[], prompt_override?: string, dry_run?: bool }`。
+  - `adapter="orca"` 按 Orca CLI 真实契约构造 `orca worktree create --name <ascii> --repo path:<root> --branch <branch_slug> --no-parent --json [--agent <id>] --prompt <short_command>`，并从嵌套 `result.worktree` / `result.launch.outcome.handle` 回填 `worktree_path`、`branch`、`session_id`。
+  - **防命令注入红线**：`sanitize_branch_slug` 与 `sanitize_worktree_name` 将任意标题折叠为安全 ASCII；`expand_launch_args` 拒绝一切壳解释器（`sh`、`bash`、`cmd.exe`、`powershell`、`pwsh` 等），严禁拼接 shell 字符串，直调 `Command::new(program).args(args)`；`{{brief_file}}` 仅写入系统临时目录 `%TEMP%/guanlan-dispatches/<dispatch_id>.json`，绝不落入用户工作区。
+  - **状态语义**：`dry_run=true` 返回展开后的 `(program, args, branch_slug, brief_file, fallback_command)`；实际派发带超时控制，成功退出后若任务单仍为 `issued` 则经唯一写线程推进至 `in_progress` 并回填元数据；失败或超时保持任务单 `issued` 原态不丢单，并返回 HTTP 200 `{ ok: false, launched: false, fallback_command }` 供前端降级复制 3 行短令。
+- **拍板解锁双路唤醒**：`POST /api/v1/dispatches/{dispatch_id}/wake` 经 `build_orca_wake_args` 按句柄类型路由：`orca_session_id:*` 走 `orca agent send <id> <text> --json`，终端句柄走 `orca terminal send --terminal <handle> --text <text> --enter --json`；缺句柄或离线时诚实返回 `fallback_prompt`。
+- **跳去车间聚焦**：`POST /api/v1/dispatches/{dispatch_id}/open-in-orca`（请求体 `{ mode?: "activate"|"diff", dry_run?: bool }`），按 `path:<worktree_path>` 或 `branch:<branch>` 调用 `orca worktree activate` 或 `orca file open-changed --mode diff --focus`。
